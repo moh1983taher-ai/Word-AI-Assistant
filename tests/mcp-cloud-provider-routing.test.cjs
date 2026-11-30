@@ -167,6 +167,9 @@ assert.match(source, /async function postGeminiInteractionSync\(requestBody, api
 assert.match(source, /stream: false/);
 assert.match(source, /return \/gemini\[-_\.\]\?4\//);
 assert.match(source, /type: "tool_search"/);
+assert.match(source, /function getGeminiGenerationConfig\(model\)/);
+assert.match(source, /requestBody\.generation_config = generationConfig/);
+
 assert.match(source, /defer_loading: true/);
 assert.match(
   source,
@@ -188,8 +191,17 @@ const helperEnd = source.indexOf("  function validateResearchResult(", helperSta
 assert.ok(helperStart >= 0 && helperEnd > helperStart, "Gemini response helpers must be testable");
 const helperSource = "function normalizeSelectedServerIds(serverIds) { return Array.isArray(serverIds) ? serverIds : []; }\n" +
   source.slice(helperStart, helperEnd) +
-  "\nglobalThis.__geminiResponseHelpers = { getGeminiInteraction, getGeminiSteps, extractText, extractGeminiAnswer, describeGeminiResponse, parseGeminiSseFrame, createGeminiStreamState, applyGeminiStreamEvent, buildGeminiStreamPayload, extractGeminiToolCalls };";
-const helperContext = {};
+  "\nglobalThis.__geminiResponseHelpers = { getGeminiInteraction, getGeminiSteps, extractText, extractGeminiAnswer, describeGeminiResponse, parseGeminiSseFrame, createGeminiStreamState, applyGeminiStreamEvent, buildGeminiStreamPayload, extractGeminiToolCalls, isGeminiOverloadError, withGeminiOverloadRetry };";
+const retryDelays = [];
+const helperContext = {
+  window: {
+    setTimeout: function (callback, delay) {
+      retryDelays.push(delay);
+      callback();
+      return retryDelays.length;
+    }
+  }
+};
 vm.runInNewContext(helperSource, helperContext);
 const responseHelpers = helperContext.__geminiResponseHelpers;
 
@@ -469,5 +481,32 @@ const shortPrompt = buildResearchInput([
 ], ["internet_archive"]);
 assert.match(shortPrompt, /سجل المحادثة:\nالباحث: سؤال حديث\n\nالمساعد: جواب حديث/);
 assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
+
+const thinkingConfigStart = source.indexOf("  function getGeminiGenerationConfig(model) {");
+const thinkingConfigEnd = source.indexOf("\n  function getGeminiTools(", thinkingConfigStart);
+assert.ok(thinkingConfigStart >= 0 && thinkingConfigEnd > thinkingConfigStart,
+  "Gemini model-specific thinking configuration must be testable");
+const thinkingConfigContext = {};
+vm.runInNewContext(
+  source.slice(thinkingConfigStart, thinkingConfigEnd) +
+    "\nglobalThis.__getGeminiGenerationConfig = getGeminiGenerationConfig;",
+  thinkingConfigContext
+);
+assert.deepEqual(
+  Object.assign({}, thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash-lite")),
+  { thinking_level: "medium" }
+);
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.6-flash"), null);
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash"), null);
+
+assert.equal(
+  responseHelpers.isGeminiOverloadError(new Error("service_unavailable: high demand")),
+  true
+);
+assert.equal(
+  responseHelpers.isGeminiOverloadError(new Error("Gemini POST أعاد HTTP 503: unavailable")),
+  true
+);
+assert.equal(responseHelpers.isGeminiOverloadError(new Error("429 RESOURCE_EXHAUSTED")), false);
 
 console.log("Cloud MCP provider routing tests passed.");
