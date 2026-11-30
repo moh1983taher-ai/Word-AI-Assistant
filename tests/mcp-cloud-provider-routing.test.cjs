@@ -177,7 +177,7 @@ assert.match(
 );
 assert.match(
   source,
-  /supportsGeminiToolRetrieval\(settings\.model\)\s*\)/
+  /supportsGeminiToolRetrieval\(settings\.model\),\s*settings\.model\s*\)/
 );
 assert.match(source, /environment: "remote"/);
 assert.doesNotMatch(source, /\n\s*store\s*:\s*false,/);
