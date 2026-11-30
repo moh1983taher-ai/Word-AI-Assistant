@@ -380,6 +380,11 @@ assert.deepEqual(Array.from(internetArchiveGroqTool.allowed_tools), [
 const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
 assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
 assert.equal(internetArchiveGeminiTool.name, "internet_archive");
+assert.deepEqual(
+  Object.assign({}, internetArchiveGeminiTool.headers),
+  { Origin: "http://localhost" },
+  "Gemini must send a loopback Origin to the public no-auth server because its default origin guard is loopback-only."
+);
 
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 assert.equal(JSON.stringify(selectionHelpers.getGeminiTools(["shamela"]).map(function (tool) { return tool.name; })), JSON.stringify(["shamela"]));
