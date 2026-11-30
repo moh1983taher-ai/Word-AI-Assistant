@@ -679,14 +679,15 @@
     return null;
   }
 
-  function getGeminiTools(selectedServerIds, useToolRetrieval) {
+  function getGeminiTools(selectedServerIds, useToolRetrieval, requireToolCall) {
     const serverTools = getSelectedMcpServers(selectedServerIds).map(function (server) {
       const tool = {
         type: "mcp_server",
         name: server.id,
         url: server.url,
         allowed_tools: [{
-          mode: "auto",
+          // Flash-Lite should not skip the selected research source.
+          mode: requireToolCall ? "any" : "auto",
           tools: server.tools.slice()
         }]
       };
@@ -1451,7 +1452,8 @@
       environment: "remote",
       tools: getGeminiTools(
         selectedServerIds,
-        supportsGeminiToolRetrieval(settings.model)
+        supportsGeminiToolRetrieval(settings.model),
+        requiresSynchronousGeminiInteraction(settings.model)
       )
     };
     const generationConfig = getGeminiGenerationConfig(settings.model);
