@@ -887,6 +887,31 @@
       (errors.length ? "؛ أخطاء الوكيل=" + errors.join(" | ") : "");
   }
 
+  function isGeminiOverloadError(error) {
+    const message = String(error && error.message ? error.message : error || "");
+    return /\\bservice_unavailable\\b/i.test(message) ||
+      /\\bHTTP\\s*503\\b/i.test(message) ||
+      /\\b503\\s+Service Unavailable\\b/i.test(message);
+  }
+
+  async function withGeminiOverloadRetry(operation, onRetry) {
+    // Retry only provider-capacity failures. Do not replay requests for
+    // authentication, invalid input, quota or MCP configuration errors.
+    const delays = [1500, 3000];
+    let retryIndex = 0;
+    while (true) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!isGeminiOverloadError(error) || retryIndex >= delays.length) throw error;
+        const delay = delays[retryIndex];
+        retryIndex += 1;
+        if (typeof onRetry === "function") onRetry(retryIndex, delay);
+        await new Promise(function (resolve) { window.setTimeout(resolve, delay); });
+      }
+    }
+  }
+
   function parseGeminiSseFrame(frame) {
     const lines = String(frame || "").split(/\r\n|\n|\r/);
     let eventName = "";
@@ -1418,9 +1443,24 @@
         supportsGeminiToolRetrieval(settings.model)
       )
     };
-    const payload = requiresSynchronousGeminiInteraction(settings.model)
-      ? await postGeminiInteractionSync(requestBody, settings.key)
-      : await postGeminiInteractionStream(requestBody, settings.key);
+    let payload;
+    try {
+      payload = await withGeminiOverloadRetry(
+        function () {
+          return requiresSynchronousGeminiInteraction(settings.model)
+            ? postGeminiInteractionSync(requestBody, settings.key)
+            : postGeminiInteractionStream(requestBody, settings.key);
+        },
+        function (retryNumber, delayMs) {
+          showNotice("خوادم Gemini مشغولة حاليًا؛ ستعيد أدوات الباحث المحاولة تلقائيًا (" +
+            retryNumber + " من 2) بعد " + Math.ceil(delayMs / 1000) + " ثانية.");
+        }
+      );
+    } catch (error) {
+      hideNotice();
+      throw error;
+    }
+    hideNotice();
 
     const interaction = getGeminiInteraction(payload);
     const interactionStatus = interaction.status || payload.status;
