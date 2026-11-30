@@ -173,7 +173,11 @@ assert.match(source, /requestBody\.generation_config = generationConfig/);
 assert.match(source, /defer_loading: true/);
 assert.match(
   source,
-  /function getGeminiTools\(selectedServerIds, useToolRetrieval\)[\s\S]*?allowed_tools: \[\{\s*mode: "auto",\s*tools: server\.tools\.slice\(\)\s*\}\][\s\S]*?if \(!useToolRetrieval\) return serverTools/
+  /function getGeminiTools\(selectedServerIds, useToolRetrieval, requireToolCall\)[\s\S]*?allowed_tools: \[\{[\s\S]*?mode: requireToolCall \? "any" : "auto",[\s\S]*?tools: server\.tools\.slice\(\)[\s\S]*?if \(!useToolRetrieval\) return serverTools/
+);
+assert.match(
+  source,
+  /supportsGeminiToolRetrieval\(settings\.model\),\s*requiresSynchronousGeminiInteraction\(settings\.model\)/
 );
 assert.match(source, /environment: "remote"/);
 assert.doesNotMatch(source, /\n\s*store\s*:\s*false,/);
