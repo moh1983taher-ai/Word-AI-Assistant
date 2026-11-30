@@ -287,7 +287,7 @@ assert.doesNotMatch(source, /mcp\.mcpbundles\.com|archive_metadata_search|archiv
   "search", "list_books", "get_book", "get_page",
   "list_authors", "list_categories", "list_libraries",
   "shamela_find", "shamela_find_scoped", "shamela_open", "shamela_open_many",
-  "ia_search_items", "ia_get_item", "ia_get_text", "ia_find_snapshots", "ia_get_snapshot"
+  "ia_search_items", "ia_get_item", "ia_get_text"
 ].forEach(function (tool) {
   assert.ok(source.includes('"' + tool + '"'), "Read-only MCP tool must be allowlisted: " + tool);
 });
@@ -375,7 +375,7 @@ assert.equal(JSON.stringify(selectionHelpers.normalizeSelectedServerIds(["intern
 const internetArchiveGroqTool = selectionHelpers.getGroqTools(["internet_archive"])[0];
 assert.equal(internetArchiveGroqTool.server_url, "https://internet-archive.caseyjhand.com/mcp");
 assert.deepEqual(Array.from(internetArchiveGroqTool.allowed_tools), [
-  "ia_search_items", "ia_get_item", "ia_get_text", "ia_find_snapshots", "ia_get_snapshot"
+  "ia_search_items", "ia_get_item", "ia_get_text"
 ]);
 const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
 assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
@@ -399,7 +399,8 @@ const buildStart = source.indexOf("  function buildResearchInput(messages, selec
 const buildEnd = source.indexOf("  function getGroqTools(selectedServerIds) {", buildStart);
 assert.ok(buildStart >= 0 && buildEnd > buildStart, "Research prompt builder must be testable");
 const buildContextSource = [
-  "const MAX_RESEARCH_HISTORY_CHARS = 80000;",
+  "const MAX_RESEARCH_HISTORY_CHARS = 10000;",
+  "const MAX_RESEARCH_HISTORY_MESSAGES = 8;",
   "function getSelectedMcpServers(ids) { return (ids || []).map(function (id) { return { id: id, label: id === 'internet_archive' ? 'أرشيف الإنترنت' : id }; }); }",
   source.slice(buildStart, buildEnd),
   "globalThis.__buildResearchInput = buildResearchInput;"
@@ -414,11 +415,24 @@ const boundedPrompt = buildResearchInput([
   { role: "user", text: "السؤال الحالي عن الموافقات للشاطبي." }
 ], ["internet_archive"]);
 const boundedHistory = boundedPrompt.slice(boundedPrompt.indexOf("سجل المحادثة:\n") + "سجل المحادثة:\n".length);
-assert.ok(boundedHistory.length <= 80200, "Research history must stay below its character budget.");
+assert.ok(boundedHistory.length <= 10200, "Research history must stay below its character budget.");
 assert.ok(boundedHistory.includes("السؤال الحالي عن الموافقات للشاطبي."), "The current question must always be preserved.");
 assert.ok(boundedHistory.includes("ملخص حديث محفوظ للسياق."), "Recent context must be preserved before older context.");
 assert.ok(!boundedHistory.includes("نص قديم ينبغي استبعاده"), "Oversized older history must be omitted.");
 assert.match(boundedHistory, /حُذف جزء من سجل المحادثة الأقدم/);
+
+const manyRecentMessages = Array.from({ length: 12 }, function (_, index) {
+  return { role: index % 2 ? "assistant" : "user", text: "رسالة محادثة رقم " + index };
+});
+const cappedRecentPrompt = buildResearchInput(manyRecentMessages, ["internet_archive"]);
+const cappedRecentHistory = cappedRecentPrompt.slice(
+  cappedRecentPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length
+);
+assert.ok(cappedRecentHistory.includes("رسالة محادثة رقم 11"), "The newest message must remain in context.");
+assert.ok(cappedRecentHistory.includes("رسالة محادثة رقم 4"), "The last eight messages should remain available.");
+assert.ok(!cappedRecentHistory.includes("رسالة محادثة رقم 3"), "Messages older than the recent-message window must be omitted.");
+assert.match(cappedRecentHistory, /حُذف جزء من سجل المحادثة الأقدم/);
+
 
 const veryLongLatestQuestion = "بداية السؤال الحالي " + "محتوى طويل ".repeat(12000) + "النهاية المميزة للسؤال";
 const truncatedLatestPrompt = buildResearchInput([
@@ -427,10 +441,11 @@ const truncatedLatestPrompt = buildResearchInput([
 const truncatedLatestHistory = truncatedLatestPrompt.slice(
   truncatedLatestPrompt.indexOf("سجل المحادثة:\n") + "سجل المحادثة:\n".length
 );
-assert.ok(truncatedLatestHistory.length <= 80200, "A single oversized latest message must also be bounded.");
+assert.ok(truncatedLatestHistory.length <= 10200, "A single oversized latest message must also be bounded.");
 assert.ok(truncatedLatestHistory.includes("بداية السؤال الحالي"), "Truncation must retain the start of the current question.");
 assert.ok(truncatedLatestHistory.includes("النهاية المميزة للسؤال"), "Truncation must retain the end of the current question.");
 assert.match(truncatedLatestHistory, /اختُصر طول الرسالة لتناسب حد سياق Gemini/);
+assert.match(truncatedLatestHistory, /حُذف جزء من سجل المحادثة الأقدم/);
 
 const shortPrompt = buildResearchInput([
   { role: "user", text: "سؤال حديث" },
