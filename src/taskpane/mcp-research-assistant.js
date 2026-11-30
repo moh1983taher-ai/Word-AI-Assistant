@@ -655,8 +655,15 @@
     });
   }
 
-  function getGeminiTools(selectedServerIds) {
-    return getSelectedMcpServers(selectedServerIds).map(function (server) {
+  function supportsGeminiToolRetrieval(model) {
+    const modelId = String(model || "").trim().toLowerCase();
+    // Google documents server-side Tool Retrieval for Gemini 3.6+ and Gemini 4.
+    return /gemini[-_.]?4/.test(modelId) ||
+      /gemini[-_.]?3[._-]?6(?:[._-]|$)/.test(modelId);
+  }
+
+  function getGeminiTools(selectedServerIds, useToolRetrieval) {
+    const serverTools = getSelectedMcpServers(selectedServerIds).map(function (server) {
       const tool = {
         type: "mcp_server",
         name: server.id,
@@ -678,6 +685,14 @@
 
       return tool;
     });
+
+    if (!useToolRetrieval) return serverTools;
+
+    // Tool Retrieval leaves each MCP server's parameter schemas out of the initial
+    // context and loads a schema only when Gemini decides to call that tool.
+    return [{ type: "tool_search" }].concat(serverTools.map(function (tool) {
+      return Object.assign({}, tool, { defer_loading: true });
+    }));
   }
 
   async function postCloudJson(url, headers, body, providerLabel) {
@@ -1343,7 +1358,10 @@
       model: settings.model,
       input: buildResearchInput(messages, selectedServerIds),
       environment: "remote",
-      tools: getGeminiTools(selectedServerIds)
+      tools: getGeminiTools(
+        selectedServerIds,
+        supportsGeminiToolRetrieval(settings.model)
+      )
     }, settings.key);
 
     const interaction = getGeminiInteraction(payload);
