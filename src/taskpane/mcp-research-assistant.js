@@ -900,9 +900,9 @@
 
   function isGeminiOverloadError(error) {
     const message = String(error && error.message ? error.message : error || "");
-    return /\\bservice_unavailable\\b/i.test(message) ||
-      /\\bHTTP\\s*503\\b/i.test(message) ||
-      /\\b503\\s+Service Unavailable\\b/i.test(message);
+    return /\bservice_unavailable\b/i.test(message) ||
+      /\bHTTP\s*503\b/i.test(message) ||
+      /\b503\s+Service Unavailable\b/i.test(message);
   }
 
   async function withGeminiOverloadRetry(operation, onRetry) {
