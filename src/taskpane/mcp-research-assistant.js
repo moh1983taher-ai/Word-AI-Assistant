@@ -875,8 +875,9 @@
     });
     const errors = Array.isArray(interaction.errors) ? interaction.errors.map(function (item) {
       if (!item) return "خطأ غير مفصل";
-      return [item.message, item.code || item.status].filter(Boolean).join(" (") +
-        (item.code || item.status ? ")" : "");
+      const message = String(item.message || "");
+      const code = String(item.code || item.status || "");
+      return code ? (message ? message + " (" + code + ")" : code) : message;
     }).filter(Boolean).slice(0, 3) : [];
     const keys = Object.keys(interaction).slice(0, 16);
     return "تشخيص Gemini: الحالة=" + status +
