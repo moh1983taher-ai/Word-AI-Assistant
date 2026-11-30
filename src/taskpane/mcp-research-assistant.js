@@ -607,7 +607,7 @@
 
   function getGeminiTools(selectedServerIds) {
     return getSelectedMcpServers(selectedServerIds).map(function (server) {
-      return {
+      const tool = {
         type: "mcp_server",
         name: server.id,
         url: server.url,
@@ -616,6 +616,17 @@
           tools: server.tools.slice()
         }]
       };
+
+      // The public cyanheads host runs without auth but defaults to a loopback-only
+      // Origin allowlist when MCP_ALLOWED_ORIGINS is not configured. Gemini's
+      // server-side MCP gateway may forward a non-loopback Origin; pin a harmless
+      // loopback Origin for this server so its DNS-rebinding guard does not reject
+      // the request. This is a server-to-server request, not a browser-origin grant.
+      if (server.id === "internet_archive") {
+        tool.headers = { Origin: "http://localhost" };
+      }
+
+      return tool;
     });
   }
 
