@@ -668,6 +668,17 @@
     return /gemini[-_.]?3[._-]?5[-_.]flash[-_.]lite(?:[-_.]|$)/.test(modelId);
   }
 
+  function getGeminiGenerationConfig(model) {
+    const modelId = String(model || "").trim().toLowerCase();
+    // Flash-Lite defaults to minimal thinking, which Google warns can stop
+    // before completing multi-step external-tool calls. Medium is recommended
+    // for agentic tasks that call external APIs.
+    if (/gemini[-_.]?3[._-]?5[-_.]flash[-_.]lite(?:[-_.]|$)/.test(modelId)) {
+      return { thinking_level: "medium" };
+    }
+    return null;
+  }
+
   function getGeminiTools(selectedServerIds, useToolRetrieval) {
     const serverTools = getSelectedMcpServers(selectedServerIds).map(function (server) {
       const tool = {
@@ -1443,6 +1454,8 @@
         supportsGeminiToolRetrieval(settings.model)
       )
     };
+    const generationConfig = getGeminiGenerationConfig(settings.model);
+    if (generationConfig) requestBody.generation_config = generationConfig;
     let payload;
     try {
       payload = await withGeminiOverloadRetry(
