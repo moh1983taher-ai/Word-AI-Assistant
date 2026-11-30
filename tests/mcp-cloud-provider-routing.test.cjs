@@ -161,6 +161,10 @@ assert.match(source, /type: "mcp_server"/);
 assert.match(source, /name: server\.id/);
 assert.match(source, /url: server\.url/);
 assert.match(source, /function supportsGeminiToolRetrieval\(model\)/);
+assert.match(source, /function requiresSynchronousGeminiInteraction\(model\)/);
+assert.match(source, /gemini\[-_\.\]\?3\[._-\]\?5\[-_\.\]flash\[-_\.\]lite/);
+assert.match(source, /async function postGeminiInteractionSync\(requestBody, apiKey\)/);
+assert.match(source, /stream: false/);
 assert.match(source, /return \/gemini\[-_\.\]\?4\//);
 assert.match(source, /type: "tool_search"/);
 assert.match(source, /defer_loading: true/);
@@ -170,7 +174,7 @@ assert.match(
 );
 assert.match(source, /environment: "remote"/);
 assert.doesNotMatch(source, /\n\s*store\s*:\s*false,/);
-assert.match(source, /function callGeminiResearch[\s\S]*?postGeminiInteractionStream\([\s\S]*?supportsGeminiToolRetrieval\(settings\.model\)/);
+assert.match(source, /function callGeminiResearch[\s\S]*?requiresSynchronousGeminiInteraction\(settings\.model\)[\s\S]*?postGeminiInteractionSync\(requestBody, settings\.key\)[\s\S]*?postGeminiInteractionStream\(requestBody, settings\.key\)/);
 assert.match(source, /function callGroqResearch[\s\S]*?postCloudJson\(/);
 
 assert.match(source, /function getGeminiInteraction\(payload\)/);
@@ -467,3 +471,4 @@ assert.match(shortPrompt, /سجل المحادثة:\nالباحث: سؤال حد
 assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
 
 console.log("Cloud MCP provider routing tests passed.");
+\n
