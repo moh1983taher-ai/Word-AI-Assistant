@@ -426,12 +426,18 @@ const manyRecentMessages = Array.from({ length: 12 }, function (_, index) {
 });
 const cappedRecentPrompt = buildResearchInput(manyRecentMessages, ["internet_archive"]);
 const cappedRecentHistory = cappedRecentPrompt.slice(
-  cappedRecentPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length
+  cappedRecentPrompt.indexOf("سجل المحادثة:\n") + "سجل المحادثة:\n".length
 );
 assert.ok(cappedRecentHistory.includes("رسالة محادثة رقم 11"), "The newest message must remain in context.");
 assert.ok(cappedRecentHistory.includes("رسالة محادثة رقم 4"), "The last eight messages should remain available.");
 assert.ok(!cappedRecentHistory.includes("رسالة محادثة رقم 3"), "Messages older than the recent-message window must be omitted.");
 assert.match(cappedRecentHistory, /حُذف جزء من سجل المحادثة الأقدم/);
+assert.match(source, /MAX_RESEARCH_HISTORY_CHARS = 10000/);
+assert.match(source, /MAX_RESEARCH_HISTORY_MESSAGES = 8/);
+assert.match(source, /max_chars لا يتجاوز 6000 حرف/);
+assert.match(source, /max_files لا يتجاوز 10/);
+assert.doesNotMatch(source, /"ia_find_snapshots"|"ia_get_snapshot"/);
+
 
 
 const veryLongLatestQuestion = "بداية السؤال الحالي " + "محتوى طويل ".repeat(12000) + "النهاية المميزة للسؤال";
