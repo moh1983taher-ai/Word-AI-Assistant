@@ -281,10 +281,13 @@ assert.equal(streamState.lastEventId, "evt-completed");
 
 assert.match(source, /https:\/\/aljam3\.com\/mcp/);
 assert.match(source, /https:\/\/mcp\.shamela\.ws/);
+assert.match(source, /https:\/\/internet-archive\.caseyjhand\.com\/mcp/);
+assert.doesNotMatch(source, /mcp\.mcpbundles\.com|archive_metadata_search|archive_fulltext_search|archive_search_inside/);
 [
   "search", "list_books", "get_book", "get_page",
   "list_authors", "list_categories", "list_libraries",
-  "shamela_find", "shamela_find_scoped", "shamela_open", "shamela_open_many"
+  "shamela_find", "shamela_find_scoped", "shamela_open", "shamela_open_many",
+  "ia_search_items", "ia_get_item", "ia_get_text", "ia_find_snapshots", "ia_get_snapshot"
 ].forEach(function (tool) {
   assert.ok(source.includes('"' + tool + '"'), "Read-only MCP tool must be allowlisted: " + tool);
 });
@@ -313,7 +316,7 @@ const mentionEnd = source.indexOf("  function getCloudProviderStatus(settings) {
 assert.ok(mentionStart >= 0 && mentionEnd > mentionStart, "Composer selection helpers must be testable");
 const mentionContext = {};
 vm.runInNewContext(
-  `function normalizeSelectedServerIds(ids) { return Array.isArray(ids) ? Array.from(new Set(ids)).filter(function (id) { return id === 'aljam3' || id === 'shamela' || id === 'shamela_direct'; }) : []; }
+  `function normalizeSelectedServerIds(ids) { return Array.isArray(ids) ? Array.from(new Set(ids)).filter(function (id) { return id === 'aljam3' || id === 'shamela' || id === 'internet_archive' || id === 'shamela_direct'; }) : []; }
 ${source.slice(mentionStart, mentionEnd)}
 globalThis.__mentionHelpers = { getMentionContext, updateSourceTokenRanges, getSelectedServerIds, stripSelectedSourceLabels };`,
   mentionContext
@@ -368,6 +371,16 @@ const selectionContext = {};
 vm.runInNewContext(selectionHelperSource, selectionContext);
 const selectionHelpers = selectionContext.__mcpSelectionHelpers;
 assert.equal(JSON.stringify(selectionHelpers.normalizeSelectedServerIds(["shamela", "unknown", "shamela"])), JSON.stringify(["shamela"]));
+assert.equal(JSON.stringify(selectionHelpers.normalizeSelectedServerIds(["internet_archive", "unknown"])), JSON.stringify(["internet_archive"]));
+const internetArchiveGroqTool = selectionHelpers.getGroqTools(["internet_archive"])[0];
+assert.equal(internetArchiveGroqTool.server_url, "https://internet-archive.caseyjhand.com/mcp");
+assert.deepEqual(Array.from(internetArchiveGroqTool.allowed_tools), [
+  "ia_search_items", "ia_get_item", "ia_get_text", "ia_find_snapshots", "ia_get_snapshot"
+]);
+const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
+assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
+assert.equal(internetArchiveGeminiTool.name, "internet_archive");
+
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 assert.equal(JSON.stringify(selectionHelpers.getGeminiTools(["shamela"]).map(function (tool) { return tool.name; })), JSON.stringify(["shamela"]));
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3", "shamela"]));
