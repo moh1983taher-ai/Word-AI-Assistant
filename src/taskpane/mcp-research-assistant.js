@@ -567,6 +567,7 @@
     const allMessages = Array.isArray(messages) ? messages : [];
     const recentMessages = allMessages.slice(-MAX_RESEARCH_HISTORY_MESSAGES);
     const omittedMessageCount = Math.max(0, allMessages.length - recentMessages.length);
+    let historyWasTrimmed = omittedMessageCount > 0;
     const rawMessages = recentMessages.map(function (message, index) {
       const role = message && message.role === "assistant" ? "المساعد" : "الباحث";
       const text = String(message && message.text || "").trim();
@@ -575,7 +576,8 @@
       const perMessageLimit = isCurrentTurn ? 5000 :
         (role === "المساعد" ? 1400 : 2200);
       if (text.length <= perMessageLimit) return role + ": " + text;
-      const marker = "\\n[… اختُصر هذا الجزء من سياق المحادثة …]\\n";
+      historyWasTrimmed = true;
+      const marker = "\n[… اختُصر طول الرسالة لتناسب حد سياق Gemini …]\n";
       const room = Math.max(0, perMessageLimit - marker.length);
       const headLength = isCurrentTurn ? Math.floor(room * 0.7) : room;
       const tailLength = isCurrentTurn ? Math.max(0, room - headLength) : 0;
@@ -585,7 +587,6 @@
     }).filter(Boolean);
     const newestFirst = [];
     let historyCharsLeft = MAX_RESEARCH_HISTORY_CHARS;
-    let historyWasTrimmed = false;
     for (let index = rawMessages.length - 1; index >= 0; index -= 1) {
       const entry = rawMessages[index];
       const separatorLength = newestFirst.length ? 2 : 0;
