@@ -397,6 +397,12 @@ assert.equal(internetArchiveGroqTool.server_url, "https://internet-archive.casey
 assert.deepEqual(Array.from(internetArchiveGroqTool.allowed_tools), [
   "ia_search_items", "ia_get_item", "ia_get_text"
 ]);
+const flashLiteRequiredTool = selectionHelpers.getGeminiTools(["shamela"], false, true)[0];
+assert.equal(flashLiteRequiredTool.allowed_tools[0].mode, "any",
+  "Flash-Lite must call at least one tool from the selected source.");
+const defaultGeminiTool = selectionHelpers.getGeminiTools(["shamela"], false, false)[0];
+assert.equal(defaultGeminiTool.allowed_tools[0].mode, "auto",
+  "Other Gemini models retain automatic tool choice.");
 const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
 assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
 assert.equal(internetArchiveGeminiTool.name, "internet_archive");
