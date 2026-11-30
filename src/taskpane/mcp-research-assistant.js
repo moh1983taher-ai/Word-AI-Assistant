@@ -12,6 +12,7 @@
   const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
   const GEMINI_STREAM_TIMEOUT_MS = 20 * 60 * 1000;
   const GEMINI_STREAM_RECONNECT_LIMIT = 3;
+  const MAX_RESEARCH_HISTORY_CHARS = 80000;
 
   const GROQ_REMOTE_MCP_MODELS = Object.freeze([
     "openai/gpt-oss-20b",
@@ -560,13 +561,46 @@
       throw new Error("لم تحدد مصدرًا. اكتب @ في مربع المراسلة واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
     const selectedLabels = selectedServers.map(function (server) { return server.label; });
-    const history = (Array.isArray(messages) ? messages : [])
-      .map(function (message) {
-        const role = message && message.role === "assistant" ? "المساعد" : "الباحث";
-        const text = String(message && message.text || "");
-        return role + ": " + text;
-      })
-      .join("\n\n");
+    // Gemini has a hard input-token ceiling. Re-sending the entire Word chat
+    // on every research turn can exceed it even when the current question is short.
+    // Keep the newest context first and cap history by characters, leaving a wide
+    // safety margin for Arabic tokenization, system instructions and remote MCP tools.
+    const rawMessages = (Array.isArray(messages) ? messages : []).map(function (message) {
+      const role = message && message.role === "assistant" ? "المساعد" : "الباحث";
+      const text = String(message && message.text || "").trim();
+      return text ? role + ": " + text : "";
+    }).filter(Boolean);
+    const newestFirst = [];
+    let historyCharsLeft = MAX_RESEARCH_HISTORY_CHARS;
+    let historyWasTrimmed = false;
+    for (let index = rawMessages.length - 1; index >= 0; index -= 1) {
+      const entry = rawMessages[index];
+      const separatorLength = newestFirst.length ? 2 : 0;
+      const available = historyCharsLeft - separatorLength;
+      if (available <= 0) {
+        historyWasTrimmed = true;
+        break;
+      }
+      if (entry.length <= available) {
+        newestFirst.push(entry);
+        historyCharsLeft -= entry.length + separatorLength;
+        continue;
+      }
+
+      historyWasTrimmed = true;
+      if (newestFirst.length === 0) {
+        // The newest item is the current user turn. Preserve both its beginning
+        // and ending rather than silently dropping the actual question.
+        const headLength = Math.floor(available * 0.7);
+        const tailLength = Math.max(0, available - headLength - 32);
+        newestFirst.push(entry.slice(0, headLength) +
+          "\n[… اختُصر طول الرسالة لتناسب حد سياق Gemini …]\n" +
+          (tailLength ? entry.slice(-tailLength) : ""));
+      }
+      break;
+    }
+    const history = newestFirst.reverse().join("\n\n") +
+      (historyWasTrimmed ? "\n\n[حُذف جزء من سجل المحادثة الأقدم لتجنب تجاوز حد سياق Gemini؛ أولوية السياق للأحدث.]": "");
 
     return [
       "أنت مساعد بحث علمي في «أدوات الباحث». استخدم أدوات MCP باستقلالية، واختر المصادر ومسار البحث وفق طلب المستخدم، وقدّر بنفسك مدى كفاية النتائج.",
