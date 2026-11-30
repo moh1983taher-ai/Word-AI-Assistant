@@ -173,7 +173,7 @@ assert.match(source, /requestBody\.generation_config = generationConfig/);
 assert.match(source, /defer_loading: true/);
 assert.match(
   source,
-  /function getGeminiTools\(selectedServerIds, useToolRetrieval\)[\s\S]*?allowed_tools: \[\{\s*mode: "auto",\s*tools: server\.tools\.slice\(\)\s*\}\][\s\S]*?if \(!useToolRetrieval\) return serverTools/
+  /function getGeminiTools\(selectedServerIds, useToolRetrieval, model\)[\s\S]*?mode: "auto",[\s\S]*?server\.id === "internet_archive" && isGeminiFlashLite\(model\)[\s\S]*?name === "ia_search_items" \|\| name === "ia_get_text"[\s\S]*?server\.tools\.slice\(\)[\s\S]*?if \(!useToolRetrieval\) return serverTools/
 );
 assert.match(
   source,
@@ -434,14 +434,14 @@ assert.equal(selectionHelpers.getSelectedMcpServers(["shamela_direct"]).length, 
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela_direct"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 
 
-const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds) {");
+const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds, model) {");
 const buildEnd = source.indexOf("  function getGroqTools(selectedServerIds) {", buildStart);
 assert.ok(buildStart >= 0 && buildEnd > buildStart, "Research prompt builder must be testable");
 const buildContextSource = [
   "const MAX_RESEARCH_HISTORY_CHARS = 10000;",
   "const MAX_RESEARCH_HISTORY_MESSAGES = 8;",
   "function getSelectedMcpServers(ids) { return (ids || []).map(function (id) { return { id: id, label: id === 'internet_archive' ? 'أرشيف الإنترنت' : id }; }); }",
-  source.slice(source.indexOf("  function isGeminiFlashLite(model) {"), source.indexOf("\\n  function requiresSynchronousGeminiInteraction", source.indexOf("  function isGeminiFlashLite(model) {"))),
+  source.slice(source.indexOf("  function isGeminiFlashLite(model) {"), source.indexOf("\n  function requiresSynchronousGeminiInteraction", source.indexOf("  function isGeminiFlashLite(model) {"))),
   source.slice(buildStart, buildEnd),
   "globalThis.__buildResearchInput = buildResearchInput;"
 ].join("\n");
