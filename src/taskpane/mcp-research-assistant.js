@@ -554,7 +554,7 @@
       if (!["Shift","Control","Alt"].includes(event.key)) updateMentionMenu(input);
     });
   }
-  function buildResearchInput(messages, selectedServerIds) {
+  function buildResearchInput(messages, selectedServerIds, model) {
     const selectedServers = getSelectedMcpServers(selectedServerIds);
     if (!selectedServers.length) {
       throw new Error("لم تحدد مصدرًا. اكتب @ في مربع المراسلة واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
@@ -626,7 +626,9 @@
       "- صغ استعلامات موجزة بألفاظ المصادر ومصطلحاتها، ونوّع صيغ المصطلح وألفاظه القريبة. ابدأ بالبحث العام، ثم ضيّق النطاق بالكتب أو المؤلفين أو الأقسام عند الحاجة. تحقق من معرّفاتها عبر أدوات الفهرسة قبل استخدامها في البحث المقيّد، وإذا ضعفت النتائج فجرّب صيغًا أبسط.",
       "- لا تعتمد على مقتطفات البحث في نقل الأقوال أو الاستدلال؛ افتح الصفحة أو الموضع المحيط بالنتيجة مع سياقه القريب، لا الكتاب كله، وتحقق منه قبل الاقتباس أو النسبة. انقل النص حرفيًا، وأظهر الحذف بـ[…].",
       ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
-        "- في أرشيف الإنترنت، استخدم ia_search_items للبحث في الفهرس مع rows لا يتجاوز 10، ثم ia_get_item عند الحاجة إلى بيانات الكتاب أو اختيار ملف النص؛ اطلب max_files لا يتجاوز 10، وفضّل format: \\"DjVuTXT\\" عند اختيار ملفات OCR. استخدم ia_get_text للبحث عن العبارة بمعامل find، واجعل max_chars لا يتجاوز 6000 حرف، واكتفِ بثلاث قراءات نصية محددة للمسألة ما لم يطلب المستخدم استقصاءً أوسع. لا تطلب النص الكامل للكتاب أو تقرأ دفعات كثيرة إلا إذا طلب المستخدم ذلك صراحة. أداة ia_get_text تعيد موضع الأحرف لا رقم الصفحة المطبوعة؛ فلا تحوّل char_offset إلى رقم صفحة ولا تخمّن الجزء أو الصفحة. اذكر الجزء أو بيانات الطبعة إذا وردت صراحة، وصرّح بأن رقم الصفحة غير متاح عند غياب دليل صريح عليه."
+        isGeminiFlashLite(model)
+          ? "- في أرشيف الإنترنت، استخدم ia_search_items للبحث عن المادة، ثم ia_get_text لقراءة نصها؛ تختار الأداة ملف النص المتاح تلقائيًا. اجعل rows وmax_chars محدودين. لا تستنتج رقم الصفحة من موضع الأحرف، ولا تذكر جزءًا أو صفحة إلا بدليل صريح."
+          : "- في أرشيف الإنترنت، استخدم ia_search_items للبحث في الفهرس مع rows لا يتجاوز 10، ثم ia_get_item عند الحاجة إلى بيانات الكتاب أو اختيار ملف النص؛ اطلب max_files لا يتجاوز 10، وفضّل format: \\"DjVuTXT\\" عند اختيار ملفات OCR. استخدم ia_get_text للبحث عن العبارة بمعامل find، واجعل max_chars لا يتجاوز 6000 حرف، واكتفِ بثلاث قراءات نصية محددة للمسألة ما لم يطلب المستخدم استقصاءً أوسع. لا تطلب النص الكامل للكتاب أو تقرأ دفعات كثيرة إلا إذا طلب المستخدم ذلك صراحة. أداة ia_get_text تعيد موضع الأحرف لا رقم الصفحة المطبوعة؛ فلا تحوّل char_offset إلى رقم صفحة ولا تخمّن الجزء أو الصفحة. اذكر الجزء أو بيانات الطبعة إذا وردت صراحة، وصرّح بأن رقم الصفحة غير متاح عند غياب دليل صريح عليه."
       ] : []),
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
@@ -664,10 +666,14 @@
       /gemini[-_.]?3[._-]?6(?:[._-]|$)/.test(modelId);
   }
 
-  function requiresSynchronousGeminiInteraction(model) {
+  function isGeminiFlashLite(model) {
     const modelId = String(model || "").trim().toLowerCase();
-    // Google has reported that gemini-3.5-flash-lite does not support background mode.
     return /gemini[-_.]?3[._-]?5[-_.]flash[-_.]lite(?:[-_.]|$)/.test(modelId);
+  }
+
+  function requiresSynchronousGeminiInteraction(model) {
+    // Flash-Lite uses synchronous Interactions in this integration.
+    return isGeminiFlashLite(model);
   }
 
   function getGeminiGenerationConfig(model) {
@@ -681,7 +687,7 @@
     return null;
   }
 
-  function getGeminiTools(selectedServerIds, useToolRetrieval) {
+  function getGeminiTools(selectedServerIds, useToolRetrieval, model) {
     const serverTools = getSelectedMcpServers(selectedServerIds).map(function (server) {
       const tool = {
         type: "mcp_server",
@@ -689,7 +695,13 @@
         url: server.url,
         allowed_tools: [{
           mode: "auto",
-          tools: server.tools.slice()
+          // Flash-Lite receives only the two core text-search tools from IA;
+          // ia_get_text selects a suitable OCR/text file without a manifest lookup.
+          tools: server.id === "internet_archive" && isGeminiFlashLite(model)
+            ? server.tools.filter(function (name) {
+                return name === "ia_search_items" || name === "ia_get_text";
+              })
+            : server.tools.slice()
         }]
       };
 
@@ -1449,11 +1461,12 @@
   async function callGeminiResearch(messages, settings, selectedServerIds) {
     const requestBody = {
       model: settings.model,
-      input: buildResearchInput(messages, selectedServerIds),
+      input: buildResearchInput(messages, selectedServerIds, settings.model),
       environment: "remote",
       tools: getGeminiTools(
         selectedServerIds,
-        supportsGeminiToolRetrieval(settings.model)
+        supportsGeminiToolRetrieval(settings.model),
+        settings.model
       )
     };
     const generationConfig = getGeminiGenerationConfig(settings.model);
