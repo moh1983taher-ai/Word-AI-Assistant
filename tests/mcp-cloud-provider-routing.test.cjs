@@ -418,7 +418,9 @@ const boundedHistory = boundedPrompt.slice(boundedPrompt.indexOf("سجل الم�
 assert.ok(boundedHistory.length <= 10200, "Research history must stay below its character budget.");
 assert.ok(boundedHistory.includes("السؤال الحالي عن الموافقات للشاطبي."), "The current question must always be preserved.");
 assert.ok(boundedHistory.includes("ملخص حديث محفوظ للسياق."), "Recent context must be preserved before older context.");
-assert.ok(!boundedHistory.includes("نص قديم ينبغي استبعاده"), "Oversized older history must be omitted.");
+const olderHistoryOccurrences = boundedHistory.split("نص قديم ينبغي استبعاده").length - 1;
+assert.ok(olderHistoryOccurrences > 0 && olderHistoryOccurrences < 120,
+  "Older context may be retained only as a bounded excerpt, never as the full oversized message.");
 assert.match(boundedHistory, /حُذف جزء من سجل المحادثة الأقدم/);
 
 const manyRecentMessages = Array.from({ length: 12 }, function (_, index) {
