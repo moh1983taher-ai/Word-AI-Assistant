@@ -591,10 +591,12 @@
       if (newestFirst.length === 0) {
         // The newest item is the current user turn. Preserve both its beginning
         // and ending rather than silently dropping the actual question.
-        const headLength = Math.floor(available * 0.7);
-        const tailLength = Math.max(0, available - headLength - 32);
+        const truncationMarker = "\\n[… اختُصر طول الرسالة لتناسب حد سياق Gemini …]\\n";
+        const textRoom = Math.max(0, available - truncationMarker.length);
+        const headLength = Math.floor(textRoom * 0.7);
+        const tailLength = Math.max(0, textRoom - headLength);
         newestFirst.push(entry.slice(0, headLength) +
-          "\n[… اختُصر طول الرسالة لتناسب حد سياق Gemini …]\n" +
+          truncationMarker +
           (tailLength ? entry.slice(-tailLength) : ""));
       }
       break;
