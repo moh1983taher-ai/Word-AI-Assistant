@@ -160,13 +160,17 @@ assert.match(source, /async function postGeminiInteractionStream\(requestBody, a
 assert.match(source, /type: "mcp_server"/);
 assert.match(source, /name: server\.id/);
 assert.match(source, /url: server\.url/);
+assert.match(source, /function supportsGeminiToolRetrieval\(model\)/);
+assert.match(source, /return \/gemini\[-_\.\]\?4\//);
+assert.match(source, /type: "tool_search"/);
+assert.match(source, /defer_loading: true/);
 assert.match(
   source,
-  /function getGeminiTools\(selectedServerIds\)[\s\S]*?allowed_tools: \[\{\s*mode: "auto",\s*tools: server\.tools\.slice\(\)\s*\}\]/
+  /function getGeminiTools\(selectedServerIds, useToolRetrieval\)[\s\S]*?allowed_tools: \[\{\s*mode: "auto",\s*tools: server\.tools\.slice\(\)\s*\}\][\s\S]*?if \(!useToolRetrieval\) return serverTools/
 );
 assert.match(source, /environment: "remote"/);
 assert.doesNotMatch(source, /\n\s*store\s*:\s*false,/);
-assert.match(source, /function callGeminiResearch[\s\S]*?postGeminiInteractionStream\([\s\S]*?tools: getGeminiTools\(selectedServerIds\)/);
+assert.match(source, /function callGeminiResearch[\s\S]*?postGeminiInteractionStream\([\s\S]*?supportsGeminiToolRetrieval\(settings\.model\)/);
 assert.match(source, /function callGroqResearch[\s\S]*?postCloudJson\(/);
 
 assert.match(source, /function getGeminiInteraction\(payload\)/);
