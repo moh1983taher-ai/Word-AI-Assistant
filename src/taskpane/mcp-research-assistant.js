@@ -662,6 +662,12 @@
       /gemini[-_.]?3[._-]?6(?:[._-]|$)/.test(modelId);
   }
 
+  function requiresSynchronousGeminiInteraction(model) {
+    const modelId = String(model || "").trim().toLowerCase();
+    // Google has reported that gemini-3.5-flash-lite does not support background mode.
+    return /gemini[-_.]?3[._-]?5[-_.]flash[-_.]lite(?:[-_.]|$)/.test(modelId);
+  }
+
   function getGeminiTools(selectedServerIds, useToolRetrieval) {
     const serverTools = getSelectedMcpServers(selectedServerIds).map(function (server) {
       const tool = {
@@ -868,7 +874,9 @@
       return content === undefined ? "لا يوجد content" : typeof content;
     });
     const errors = Array.isArray(interaction.errors) ? interaction.errors.map(function (item) {
-      return item && (item.message || item.code || item.status) || "خطأ غير مفصل";
+      if (!item) return "خطأ غير مفصل";
+      return [item.message, item.code || item.status].filter(Boolean).join(" (") +
+        (item.code || item.status ? ")" : "");
     }).filter(Boolean).slice(0, 3) : [];
     const keys = Object.keys(interaction).slice(0, 16);
     return "تشخيص Gemini: الحالة=" + status +
@@ -1084,6 +1092,47 @@
       String(details || "تعذر تنفيذ الطلب.").slice(0, 1200));
   }
 
+  async function postGeminiInteractionSync(requestBody, apiKey) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timer = null;
+    if (controller) {
+      timer = window.setTimeout(function () { controller.abort(); }, GEMINI_STREAM_TIMEOUT_MS);
+    }
+
+    try {
+      const response = await fetch(GEMINI_INTERACTIONS_URL, {
+        method: "POST",
+        mode: "cors",
+        cache: "no-store",
+        credentials: "omit",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        // Synchronous mode is required for models that do not support background runs.
+        body: JSON.stringify(Object.assign({}, requestBody, { stream: false })),
+        signal: controller ? controller.signal : undefined
+      });
+      if (!response.ok) throw await readGeminiHttpError(response, "POST synchronous");
+
+      let payload = {};
+      try { payload = await response.json(); } catch (_) {
+        throw new Error("Gemini أعاد استجابة غير قابلة للقراءة في الوضع المتزامن.");
+      }
+      return getGeminiInteraction(payload);
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw new Error("انتهت مهلة طلب Gemini المتزامن بعد 20 دقيقة.");
+      }
+      if (error instanceof TypeError) {
+        throw new Error("تعذر الاتصال بـ Gemini. تحقق من اتصال الإنترنت وإتاحة واجهة Interactions API.");
+      }
+      throw error;
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  }
+
   async function postGeminiInteractionStream(requestBody, apiKey) {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     let timer = null;
@@ -1179,8 +1228,13 @@
 
       const finalPayload = buildGeminiStreamPayload(state);
       if (state.error) {
-        const errorMessage = state.error.message || state.error.code || JSON.stringify(state.error);
-        throw new Error("فشل تنفيذ تفاعل Gemini: " + String(errorMessage).slice(0, 1000));
+        const errorMessage = state.error.message || JSON.stringify(state.error);
+        const errorCode = state.error.code || state.error.status || "";
+        const errorId = state.interaction.id || "";
+        throw new Error("فشل تنفيذ تفاعل Gemini" +
+          (errorCode ? " (" + String(errorCode) + ")" : "") +
+          ": " + String(errorMessage).slice(0, 800) +
+          (errorId ? "؛ معرّف التفاعل: " + errorId : ""));
       }
       if (!state.completed && finalPayload.status !== "completed") {
         throw new Error("لم يكتمل تدفق Gemini عبر SSE؛ الحالة=" +
@@ -1354,7 +1408,7 @@
   }
 
   async function callGeminiResearch(messages, settings, selectedServerIds) {
-    const payload = await postGeminiInteractionStream({
+    const requestBody = {
       model: settings.model,
       input: buildResearchInput(messages, selectedServerIds),
       environment: "remote",
@@ -1362,7 +1416,10 @@
         selectedServerIds,
         supportsGeminiToolRetrieval(settings.model)
       )
-    }, settings.key);
+    };
+    const payload = requiresSynchronousGeminiInteraction(settings.model)
+      ? await postGeminiInteractionSync(requestBody, settings.key)
+      : await postGeminiInteractionStream(requestBody, settings.key);
 
     const interaction = getGeminiInteraction(payload);
     const interactionStatus = interaction.status || payload.status;
