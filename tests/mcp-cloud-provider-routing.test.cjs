@@ -394,4 +394,49 @@ assert.equal(selectionHelpers.getSelectedMcpServers(["shamela_direct"]).length, 
   "The direct Shamela browser session must not be sent to a cloud MCP provider.");
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela_direct"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 
+
+const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds) {");
+const buildEnd = source.indexOf("  function getGroqTools(selectedServerIds) {", buildStart);
+assert.ok(buildStart >= 0 && buildEnd > buildStart, "Research prompt builder must be testable");
+const buildContextSource = [
+  "const MAX_RESEARCH_HISTORY_CHARS = 80000;",
+  "function getSelectedMcpServers(ids) { return (ids || []).map(function (id) { return { id: id, label: id === 'internet_archive' ? 'أرشيف الإنترنت' : id }; }); }",
+  source.slice(buildStart, buildEnd),
+  "globalThis.__buildResearchInput = buildResearchInput;"
+].join("\\n");
+const buildContext = {};
+vm.runInNewContext(buildContextSource, buildContext);
+const buildResearchInput = buildContext.__buildResearchInput;
+
+const boundedPrompt = buildResearchInput([
+  { role: "user", text: "نص قديم ينبغي استبعاده ".repeat(12000) },
+  { role: "assistant", text: "ملخص حديث محفوظ للسياق." },
+  { role: "user", text: "السؤال الحالي عن الموافقات للشاطبي." }
+], ["internet_archive"]);
+const boundedHistory = boundedPrompt.slice(boundedPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length);
+assert.ok(boundedHistory.length <= 80200, "Research history must stay below its character budget.");
+assert.ok(boundedHistory.includes("السؤال الحالي عن الموافقات للشاطبي."), "The current question must always be preserved.");
+assert.ok(boundedHistory.includes("ملخص حديث محفوظ للسياق."), "Recent context must be preserved before older context.");
+assert.ok(!boundedHistory.includes("نص قديم ينبغي استبعاده"), "Oversized older history must be omitted.");
+assert.match(boundedHistory, /حُذف جزء من سجل المحادثة الأقدم/);
+
+const veryLongLatestQuestion = "بداية السؤال الحالي " + "محتوى طويل ".repeat(12000) + "النهاية المميزة للسؤال";
+const truncatedLatestPrompt = buildResearchInput([
+  { role: "user", text: veryLongLatestQuestion }
+], ["internet_archive"]);
+const truncatedLatestHistory = truncatedLatestPrompt.slice(
+  truncatedLatestPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length
+);
+assert.ok(truncatedLatestHistory.length <= 80200, "A single oversized latest message must also be bounded.");
+assert.ok(truncatedLatestHistory.includes("بداية السؤال الحالي"), "Truncation must retain the start of the current question.");
+assert.ok(truncatedLatestHistory.includes("النهاية المميزة للسؤال"), "Truncation must retain the end of the current question.");
+assert.match(truncatedLatestHistory, /اختُصر طول الرسالة لتناسب حد سياق Gemini/);
+
+const shortPrompt = buildResearchInput([
+  { role: "user", text: "سؤال حديث" },
+  { role: "assistant", text: "جواب حديث" }
+], ["internet_archive"]);
+assert.match(shortPrompt, /سجل المحادثة:\\nالباحث: سؤال حديث\\n\\nالمساعد: جواب حديث/);
+assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
+
 console.log("Cloud MCP provider routing tests passed.");
