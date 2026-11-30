@@ -44,6 +44,19 @@
       ])
     }),
     Object.freeze({
+      id: "internet_archive",
+      label: "أرشيف الإنترنت",
+      mentionLabel: "أرشيف الإنترنت",
+      url: "https://mcp.mcpbundles.com/bundle/internet-archive",
+      description: "البحث في فهرس Internet Archive، والبحث النصي الكامل في الكتب مع أرقام الصفحات عند توفرها، والبحث داخل كتاب محدد وجلب بياناته. الخدمة الخارجية تعلن عن 25 استدعاء مجانياً كل 30 يوماً ثم اشتراك مدفوع.",
+      tools: Object.freeze([
+        "archive_metadata_search",
+        "archive_get_item",
+        "archive_fulltext_search",
+        "archive_search_inside"
+      ])
+    }),
+    Object.freeze({
       id: "shamela_direct",
       label: "الشاملة المباشرة",
       mentionLabel: "الشاملة المباشرة",
@@ -543,7 +556,7 @@
   function buildResearchInput(messages, selectedServerIds) {
     const selectedServers = getSelectedMcpServers(selectedServerIds);
     if (!selectedServers.length) {
-      throw new Error("لم تحدد مصدرًا. اكتب @ في مربع المراسلة واختر الجامع أو المكتبة الشاملة.");
+      throw new Error("لم تحدد مصدرًا. اكتب @ في مربع المراسلة واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
     const selectedLabels = selectedServers.map(function (server) { return server.label; });
     const history = (Array.isArray(messages) ? messages : [])
@@ -561,6 +574,7 @@
       "- عند طلب البحث أو التحقق من نص أو كتاب، أو في المسائل التخصصية التي تتطلب تحريرًا علميًا أو مقارنة أقوال أو نسبة مذاهب أو تخريجًا أو توثيقًا، ارجع إلى المصادر قبل الإجابة، ولا تعتمد على الذاكرة وحدها.",
       "- صغ استعلامات موجزة بألفاظ المصادر ومصطلحاتها، ونوّع صيغ المصطلح وألفاظه القريبة. ابدأ بالبحث العام، ثم ضيّق النطاق بالكتب أو المؤلفين أو الأقسام عند الحاجة. تحقق من معرّفاتها عبر أدوات الفهرسة قبل استخدامها في البحث المقيّد، وإذا ضعفت النتائج فجرّب صيغًا أبسط.",
       "- لا تعتمد على مقتطفات البحث في نقل الأقوال أو الاستدلال؛ افتح الصفحة أو الموضع المحيط بالنتيجة مع سياقه القريب، لا الكتاب كله، وتحقق منه قبل الاقتباس أو النسبة. انقل النص حرفيًا، وأظهر الحذف بـ[…].",
+      "- في أرشيف الإنترنت، ميّز بين البحث في بيانات الفهرس والبحث في نصوص الكتب. استخدم archive_fulltext_search للبحث النصي مع تقييد معرّف الكتاب عند توفره، واستخدم archive_search_inside لتحديد مواضع العبارة داخل كتاب معروف. لا تعرض رقم الصفحة إلا إذا أعادته الأداة صراحة؛ فقد يكون رقم الصورة مختلفًا عن الترقيم المطبوع. إذا تعذر البحث داخل الكتاب أو تأخر، استخدم البحث النصي الكامل المقيّد بمعرّف الكتاب، ولا تكرر طلبات البحث المتوازية.",
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
       "- إذا لم تعثر على النص أو تعذّر تشغيل الأداة، فجرّب بديلًا مناسبًا، ثم بيّن حدود البحث وما تعذر. لا تجعل غياب النتائج دليلًا على عدم وجود النص، ولا تستبدل مصدرًا عيّنه المستخدم بغيره دون توضيح.",
@@ -1122,7 +1136,8 @@
       return {
         server: String(item.server_label || item.server || "MCP"),
         label: item.server_label === "aljam3" ? "الجامع" :
-          (item.server_label === "shamela" ? "المكتبة الشاملة" : String(item.server_label || "MCP")),
+          (item.server_label === "shamela" ? "المكتبة الشاملة" :
+            (item.server_label === "internet_archive" ? "أرشيف الإنترنت" : String(item.server_label || "MCP"))),
         tool: String(item.name),
         completed: item.output !== undefined && item.output !== null
       };
@@ -1164,7 +1179,8 @@
       return {
         server: server || "MCP",
         label: server === "aljam3" ? "الجامع" :
-          (server === "shamela" ? "المكتبة الشاملة" : (server || "MCP")),
+          (server === "shamela" ? "المكتبة الشاملة" :
+            (server === "internet_archive" ? "أرشيف الإنترنت" : (server || "MCP"))),
         tool: tool || "أداة بحث",
         completed: true
       };
@@ -1293,7 +1309,7 @@
     const active = validateProviderSettings(settings);
     const selected = normalizeSelectedServerIds(selectedServerIds);
     if (!selected.length) {
-      throw new Error("لم تحدد مصدرًا للبحث. اكتب @ واختر الجامع أو المكتبة الشاملة.");
+      throw new Error("لم تحدد مصدرًا للبحث. اكتب @ واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
     if (active.provider === "groq") return callGroqResearch(messages, active, selected);
     if (active.provider === "gemini") return callGeminiResearch(messages, active, selected);
@@ -1305,7 +1321,8 @@
       const server = String(call && call.server || "MCP");
       const label = String(call && call.label ||
         (server === "aljam3" ? "الجامع" :
-          (server === "shamela" ? "المكتبة الشاملة" : server)));
+          (server === "shamela" ? "المكتبة الشاملة" :
+            (server === "internet_archive" ? "أرشيف الإنترنت" : server))));
       const tool = String(call && call.tool || "أداة بحث");
       return { server: server, label: label, tool: tool };
     });
