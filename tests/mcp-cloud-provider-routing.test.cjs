@@ -471,4 +471,3 @@ assert.match(shortPrompt, /سجل المحادثة:\nالباحث: سؤال حد
 assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
 
 console.log("Cloud MCP provider routing tests passed.");
-\n
