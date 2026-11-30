@@ -403,7 +403,7 @@ const buildContextSource = [
   "function getSelectedMcpServers(ids) { return (ids || []).map(function (id) { return { id: id, label: id === 'internet_archive' ? 'أرشيف الإنترنت' : id }; }); }",
   source.slice(buildStart, buildEnd),
   "globalThis.__buildResearchInput = buildResearchInput;"
-].join("\\n");
+].join("\n");
 const buildContext = {};
 vm.runInNewContext(buildContextSource, buildContext);
 const buildResearchInput = buildContext.__buildResearchInput;
@@ -413,7 +413,7 @@ const boundedPrompt = buildResearchInput([
   { role: "assistant", text: "ملخص حديث محفوظ للسياق." },
   { role: "user", text: "السؤال الحالي عن الموافقات للشاطبي." }
 ], ["internet_archive"]);
-const boundedHistory = boundedPrompt.slice(boundedPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length);
+const boundedHistory = boundedPrompt.slice(boundedPrompt.indexOf("سجل المحادثة:\n") + "سجل المحادثة:\n".length);
 assert.ok(boundedHistory.length <= 80200, "Research history must stay below its character budget.");
 assert.ok(boundedHistory.includes("السؤال الحالي عن الموافقات للشاطبي."), "The current question must always be preserved.");
 assert.ok(boundedHistory.includes("ملخص حديث محفوظ للسياق."), "Recent context must be preserved before older context.");
@@ -425,7 +425,7 @@ const truncatedLatestPrompt = buildResearchInput([
   { role: "user", text: veryLongLatestQuestion }
 ], ["internet_archive"]);
 const truncatedLatestHistory = truncatedLatestPrompt.slice(
-  truncatedLatestPrompt.indexOf("سجل المحادثة:\\n") + "سجل المحادثة:\\n".length
+  truncatedLatestPrompt.indexOf("سجل المحادثة:\n") + "سجل المحادثة:\n".length
 );
 assert.ok(truncatedLatestHistory.length <= 80200, "A single oversized latest message must also be bounded.");
 assert.ok(truncatedLatestHistory.includes("بداية السؤال الحالي"), "Truncation must retain the start of the current question.");
@@ -436,7 +436,7 @@ const shortPrompt = buildResearchInput([
   { role: "user", text: "سؤال حديث" },
   { role: "assistant", text: "جواب حديث" }
 ], ["internet_archive"]);
-assert.match(shortPrompt, /سجل المحادثة:\\nالباحث: سؤال حديث\\n\\nالمساعد: جواب حديث/);
+assert.match(shortPrompt, /سجل المحادثة:\nالباحث: سؤال حديث\n\nالمساعد: جواب حديث/);
 assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
 
 console.log("Cloud MCP provider routing tests passed.");
