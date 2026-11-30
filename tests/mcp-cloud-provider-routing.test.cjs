@@ -405,6 +405,18 @@ const defaultGeminiTool = selectionHelpers.getGeminiTools(["shamela"])[0];
 assert.equal(defaultGeminiTool.allowed_tools[0].mode, "auto",
   "Gemini retains automatic tool choice for the selected MCP server.");
 const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
+const flashLiteArchiveGeminiTool = selectionHelpers.getGeminiTools(
+  ["internet_archive"], false, "gemini-3.5-flash-lite"
+)[0];
+assert.deepEqual(Array.from(flashLiteArchiveGeminiTool.allowed_tools[0].tools), [
+  "ia_search_items", "ia_get_text"
+]);
+const fullArchiveGeminiTool = selectionHelpers.getGeminiTools(
+  ["internet_archive"], false, "gemini-3.6-flash"
+)[0];
+assert.deepEqual(Array.from(fullArchiveGeminiTool.allowed_tools[0].tools), [
+  "ia_search_items", "ia_get_item", "ia_get_text"
+]);
 assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
 assert.equal(internetArchiveGeminiTool.name, "internet_archive");
 assert.deepEqual(
@@ -429,6 +441,7 @@ const buildContextSource = [
   "const MAX_RESEARCH_HISTORY_CHARS = 10000;",
   "const MAX_RESEARCH_HISTORY_MESSAGES = 8;",
   "function getSelectedMcpServers(ids) { return (ids || []).map(function (id) { return { id: id, label: id === 'internet_archive' ? 'أرشيف الإنترنت' : id }; }); }",
+  source.slice(source.indexOf("  function isGeminiFlashLite(model) {"), source.indexOf("\\n  function requiresSynchronousGeminiInteraction", source.indexOf("  function isGeminiFlashLite(model) {"))),
   source.slice(buildStart, buildEnd),
   "globalThis.__buildResearchInput = buildResearchInput;"
 ].join("\n");
@@ -497,6 +510,16 @@ const archivePrompt = buildResearchInput([
   { role: "user", text: "ابحث في أرشيف الإنترنت عن الكتاب." }
 ], ["internet_archive"]);
 assert.match(archivePrompt, /ia_search_items/);
+const flashLiteArchivePrompt = buildResearchInput([
+  { role: "user", text: "ابحث في أرشيف الإنترنت عن الكتاب." }
+], ["internet_archive"], "gemini-3.5-flash-lite");
+assert.match(flashLiteArchivePrompt, /ia_search_items/);
+assert.match(flashLiteArchivePrompt, /ia_get_text/);
+assert.doesNotMatch(flashLiteArchivePrompt, /ia_get_item/);
+const fullArchivePrompt = buildResearchInput([
+  { role: "user", text: "ابحث في أرشيف الإنترنت عن الكتاب." }
+], ["internet_archive"], "gemini-3.6-flash");
+assert.match(fullArchivePrompt, /ia_get_item/);
 
 
 const thinkingConfigStart = source.indexOf("  function getGeminiGenerationConfig(model) {");
