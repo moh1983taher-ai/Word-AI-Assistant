@@ -173,11 +173,11 @@ assert.match(source, /requestBody\.generation_config = generationConfig/);
 assert.match(source, /defer_loading: true/);
 assert.match(
   source,
-  /function getGeminiTools\(selectedServerIds, useToolRetrieval, requireToolCall\)[\s\S]*?allowed_tools: \[\{[\s\S]*?mode: requireToolCall \? "any" : "auto",[\s\S]*?tools: server\.tools\.slice\(\)[\s\S]*?if \(!useToolRetrieval\) return serverTools/
+  /function getGeminiTools\(selectedServerIds, useToolRetrieval\)[\s\S]*?allowed_tools: \[\{\s*mode: "auto",\s*tools: server\.tools\.slice\(\)\s*\}\][\s\S]*?if \(!useToolRetrieval\) return serverTools/
 );
 assert.match(
   source,
-  /supportsGeminiToolRetrieval\(settings\.model\),\s*requiresSynchronousGeminiInteraction\(settings\.model\)/
+  /supportsGeminiToolRetrieval\(settings\.model\)\s*\)/
 );
 assert.match(source, /environment: "remote"/);
 assert.doesNotMatch(source, /\n\s*store\s*:\s*false,/);
@@ -401,12 +401,9 @@ assert.equal(internetArchiveGroqTool.server_url, "https://internet-archive.casey
 assert.deepEqual(Array.from(internetArchiveGroqTool.allowed_tools), [
   "ia_search_items", "ia_get_item", "ia_get_text"
 ]);
-const flashLiteRequiredTool = selectionHelpers.getGeminiTools(["shamela"], false, true)[0];
-assert.equal(flashLiteRequiredTool.allowed_tools[0].mode, "any",
-  "Flash-Lite must call at least one tool from the selected source.");
-const defaultGeminiTool = selectionHelpers.getGeminiTools(["shamela"], false, false)[0];
+const defaultGeminiTool = selectionHelpers.getGeminiTools(["shamela"])[0];
 assert.equal(defaultGeminiTool.allowed_tools[0].mode, "auto",
-  "Other Gemini models retain automatic tool choice.");
+  "Gemini retains automatic tool choice for the selected MCP server.");
 const internetArchiveGeminiTool = selectionHelpers.getGeminiTools(["internet_archive"])[0];
 assert.equal(internetArchiveGeminiTool.url, "https://internet-archive.caseyjhand.com/mcp");
 assert.equal(internetArchiveGeminiTool.name, "internet_archive");
@@ -491,6 +488,16 @@ const shortPrompt = buildResearchInput([
 ], ["internet_archive"]);
 assert.match(shortPrompt, /سجل المحادثة:\nالباحث: سؤال حديث\n\nالمساعد: جواب حديث/);
 assert.doesNotMatch(shortPrompt, /حُذف جزء من سجل المحادثة الأقدم/);
+const aljam3OnlyPrompt = buildResearchInput([
+  { role: "user", text: "ابحث في الجامع عن المسألة." }
+], ["aljam3"]);
+assert.doesNotMatch(aljam3OnlyPrompt, /ia_search_items|ia_get_item|ia_get_text/,
+  "Archive-specific instructions must not be sent when the user did not select the Archive.");
+const archivePrompt = buildResearchInput([
+  { role: "user", text: "ابحث في أرشيف الإنترنت عن الكتاب." }
+], ["internet_archive"]);
+assert.match(archivePrompt, /ia_search_items/);
+
 
 const thinkingConfigStart = source.indexOf("  function getGeminiGenerationConfig(model) {");
 const thinkingConfigEnd = source.indexOf("\n  function getGeminiTools(", thinkingConfigStart);
