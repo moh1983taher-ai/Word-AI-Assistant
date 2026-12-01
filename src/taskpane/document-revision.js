@@ -95,7 +95,7 @@
                     start: cursor,
                     end: end,
                     text: text,
-                    locked: /\[\[WB_KEEP_[^\]]+\]\]/.test(text)
+                    locked: !text.trim()
                 });
             }
 
