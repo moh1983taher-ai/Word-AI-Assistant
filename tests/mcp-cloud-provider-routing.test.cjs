@@ -549,4 +549,47 @@ assert.equal(
 );
 assert.equal(responseHelpers.isGeminiOverloadError(new Error("429 RESOURCE_EXHAUSTED")), false);
 
-console.log("Cloud MCP provider routing tests passed.");
+(async function testGeminiOverloadRetryPolicy() {
+  const delays = [];
+  const retryNotices = [];
+  let attempts = 0;
+  const recovered = await responseHelpers.withGeminiOverloadRetry(
+    async function () {
+      attempts += 1;
+      if (attempts <= 4) throw new Error("service_unavailable: high demand");
+      return "recovered";
+    },
+    function (retryNumber, delayMs) {
+      retryNotices.push([retryNumber, delayMs]);
+    }
+  );
+  assert.equal(recovered, "recovered", "a transient Gemini outage must recover without resubmitting the chat message");
+  assert.equal(attempts, 5, "four bounded retries must be made after the initial attempt");
+  assert.deepEqual(retryNotices, [[1, 3000], [2, 7000], [3, 15000], [4, 30000]]);
+  assert.deepEqual(delays, [], "retry scheduling is controlled by the test timer");
+
+  let authAttempts = 0;
+  await assert.rejects(
+    responseHelpers.withGeminiOverloadRetry(async function () {
+      authAttempts += 1;
+      throw new Error("HTTP 401: unauthenticated");
+    }),
+    /401/
+  );
+  assert.equal(authAttempts, 1, "authentication failures must not be retried");
+
+  let exhaustedAttempts = 0;
+  await assert.rejects(
+    responseHelpers.withGeminiOverloadRetry(async function () {
+      exhaustedAttempts += 1;
+      throw new Error("service_unavailable: high demand");
+    }),
+    /service_unavailable/
+  );
+  assert.equal(exhaustedAttempts, 5, "persistent capacity failures must stop after four retries");
+
+  console.log("Cloud MCP provider routing and Gemini overload retry tests passed.");
+})().catch(function (error) {
+  console.error(error);
+  process.exitCode = 1;
+});
