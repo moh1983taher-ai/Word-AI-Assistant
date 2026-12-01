@@ -1484,7 +1484,7 @@
         },
         function (retryNumber, delayMs) {
           showNotice("خوادم Gemini مشغولة حاليًا؛ ستعيد أدوات الباحث المحاولة تلقائيًا (" +
-            retryNumber + " من 2) بعد " + Math.ceil(delayMs / 1000) + " ثانية.");
+            retryNumber + " من 4) بعد " + Math.ceil(delayMs / 1000) + " ثانية.");
         }
       );
     } catch (error) {
