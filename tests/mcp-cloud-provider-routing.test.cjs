@@ -566,7 +566,7 @@ assert.equal(responseHelpers.isGeminiOverloadError(new Error("429 RESOURCE_EXHAU
   assert.equal(recovered, "recovered", "a transient Gemini outage must recover without resubmitting the chat message");
   assert.equal(attempts, 5, "four bounded retries must be made after the initial attempt");
   assert.deepEqual(retryNotices, [[1, 3000], [2, 7000], [3, 15000], [4, 30000]]);
-  assert.deepEqual(delays, [], "retry scheduling is controlled by the test timer");
+  assert.deepEqual(retryDelays, [3000, 7000, 15000, 30000], "the retry timer must use the intended exponential backoff delays");
 
   let authAttempts = 0;
   await assert.rejects(
