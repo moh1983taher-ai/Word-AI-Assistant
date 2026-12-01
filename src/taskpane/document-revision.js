@@ -510,7 +510,6 @@
                         };
                     })
                 }));
-            });
 
         const revisionMetadata = {
             structuredCorrection: structuredCorrection,
