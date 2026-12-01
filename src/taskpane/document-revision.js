@@ -267,6 +267,177 @@
         return { status: "ready", mode: "correction", text: revised, edits: safeEdits, rejected: rejected };
     }
 
+
+    // Full-document and note proofreading corrections must be anchored to a
+    // paragraph ID. Exact matches are resolved only inside that paragraph.
+    function parseStructuredCorrectionEdits(items, source, paragraphRecords, maskState) {
+        const sourceText = String(source || "");
+        const matchingSource = maskState && typeof maskState.text === "string"
+            ? maskState.text
+            : sourceText;
+        const records = Array.isArray(paragraphRecords) ? paragraphRecords : [];
+        if (!records.length) {
+            throw new Error("تعذر ربط تصحيحات المراجعة بمعرّفات فقرات صالحة؛ لم تُطبق أي تغييرات.");
+        }
+
+        const recordsById = new Map();
+        records.forEach(function (record) {
+            const id = String(record && record.paragraphId || "");
+            if (!id || recordsById.has(id)) {
+                throw new Error("تكررت معرّفات الفقرات في طلب التصحيح؛ أُوقف التطبيق.");
+            }
+            recordsById.set(id, record);
+        });
+
+        const candidates = [];
+        const rejected = [];
+        function reject(item, code, message) {
+            rejected.push({
+                paragraphId: String(item && item.paragraphId || ""),
+                original: String(item && item.original || ""),
+                replacement: String(item && item.replacement || ""),
+                reason: String(item && item.reason || ""),
+                rejectionCode: code,
+                rejectionReason: message
+            });
+        }
+
+        (Array.isArray(items) ? items : []).forEach(function (item) {
+            const paragraphId = String(item && item.paragraphId || "").trim();
+            const paragraph = recordsById.get(paragraphId);
+            const original = String(item && item.original || "");
+            const replacement = String(item && item.replacement || "");
+            const reason = String(item && item.reason || "").trim();
+
+            if (!paragraph) {
+                reject(item, "invalid_paragraph_id", "معرّف الفقرة غير موجود في النص المرسل للمراجعة؛ عُزل هذا التصحيح.");
+                return;
+            }
+            if (paragraph.locked) {
+                reject(item, "locked_paragraph", "الفقرة مقفلة ولا تقبل التصحيح؛ عُزل هذا التصحيح.");
+                return;
+            }
+            if (!original || !reason) {
+                reject(item, "invalid_edit", "بيانات التصحيح غير مكتملة.");
+                return;
+            }
+            if (/[\r\n]/.test(original + replacement)) {
+                reject(item, "cross_paragraph_edit", "يمتد التصحيح المقترح عبر فاصل فقرة؛ عُزل هذا التصحيح.");
+                return;
+            }
+            if (original === replacement) {
+                reject(item, "no_op", "النص البديل مطابق للنص الأصلي ولا ينتج عنه تصحيح فعلي.");
+                return;
+            }
+
+            const paragraphStart = Number(paragraph.start);
+            const paragraphEnd = Number(paragraph.end);
+            if (!Number.isInteger(paragraphStart) || !Number.isInteger(paragraphEnd) ||
+                paragraphStart < 0 || paragraphEnd < paragraphStart ||
+                matchingSource.slice(paragraphStart, paragraphEnd) !== String(paragraph.text || "")) {
+                reject(item, "paragraph_source_mismatch", "لم تطابق حدود الفقرة النص الذي أُرسل للمراجعة؛ عُزل هذا التصحيح.");
+                return;
+            }
+
+            const exactMatches = [];
+            const startsWithWordChar = /^[\p{L}\p{M}\p{N}_]/u.test(original);
+            const endsWithWordChar = /[\p{L}\p{M}\p{N}_]$/u.test(original);
+            let cursor = paragraphStart;
+            while ((cursor = matchingSource.indexOf(original, cursor)) !== -1 && cursor < paragraphEnd) {
+                const end = cursor + original.length;
+                if (end > paragraphEnd) break;
+                const hasLeftBoundary = !startsWithWordChar || cursor === paragraphStart ||
+                    !/[\p{L}\p{M}\p{N}_]/u.test(matchingSource.charAt(cursor - 1));
+                const hasRightBoundary = !endsWithWordChar || end === paragraphEnd ||
+                    !/[\p{L}\p{M}\p{N}_]/u.test(matchingSource.charAt(end));
+                if (hasLeftBoundary && hasRightBoundary) exactMatches.push(cursor);
+                cursor += original.length;
+            }
+
+            if (!exactMatches.length) {
+                reject(item, "source_text_not_found_in_paragraph", "لم يُعثر على العبارة في الفقرة المحددة؛ تُرك هذا التصحيح دون تغيير.");
+                return;
+            }
+
+            exactMatches.forEach(function (resolvedMaskedStart) {
+                let mapped;
+                try {
+                    mapped = DocumentRevisionPreflight.mapMaskedRangeToSource(
+                        maskState, resolvedMaskedStart, original.length
+                    );
+                    const mappedParagraphStart = DocumentRevisionPreflight.mapMaskedOffsetToSource(
+                        maskState, paragraphStart
+                    );
+                    const mappedParagraphEnd = DocumentRevisionPreflight.mapMaskedOffsetToSource(
+                        maskState, paragraphEnd
+                    );
+                    if (mapped.start < mappedParagraphStart || mapped.end > mappedParagraphEnd) {
+                        throw new Error("خرج موضع التصحيح من حدود الفقرة المحددة.");
+                    }
+                } catch (error) {
+                    reject(item, "protected_or_unmapped_range", String(error && error.message || error));
+                    return;
+                }
+
+                if (sourceText.slice(mapped.start, mapped.end) !== original) {
+                    reject(item, "source_offset_mismatch", "لم يتطابق موضع التصحيح مع النص الأصلي؛ عُزل هذا الموضع.");
+                    return;
+                }
+
+                candidates.push({
+                    start: mapped.start,
+                    original: original,
+                    replacement: replacement,
+                    reason: reason,
+                    paragraphId: paragraphId
+                });
+            });
+        });
+
+        candidates.sort(function (a, b) {
+            return a.start - b.start || a.original.length - b.original.length;
+        });
+
+        const uniqueCandidates = [];
+        const seenCandidates = new Set();
+        candidates.forEach(function (edit) {
+            const key = JSON.stringify([edit.start, edit.original, edit.replacement]);
+            if (seenCandidates.has(key)) return;
+            seenCandidates.add(key);
+            uniqueCandidates.push(edit);
+        });
+
+        const conflicted = new Set();
+        for (let i = 0; i < uniqueCandidates.length; i++) {
+            const currentEnd = uniqueCandidates[i].start + uniqueCandidates[i].original.length;
+            for (let j = i + 1; j < uniqueCandidates.length && uniqueCandidates[j].start < currentEnd; j++) {
+                conflicted.add(i);
+                conflicted.add(j);
+            }
+        }
+
+        const safeEdits = [];
+        uniqueCandidates.forEach(function (edit, index) {
+            if (conflicted.has(index)) {
+                reject(edit, "overlapping_edit", "يتداخل هذا التصحيح مع تصحيح آخر؛ عُزل التصحيحان.");
+                return;
+            }
+            try {
+                DocumentRevisionPreflight.assertNoProtectedEdits([edit], maskState);
+                safeEdits.push(edit);
+            } catch (error) {
+                reject(edit, "protected_edit", String(error && error.message || error));
+            }
+        });
+
+        let revised = sourceText;
+        safeEdits.slice().reverse().forEach(function (edit) {
+            revised = revised.slice(0, edit.start) + edit.replacement +
+                revised.slice(edit.start + edit.original.length);
+        });
+        return { status: "ready", mode: "correction", text: revised, edits: safeEdits, rejected: rejected };
+    }
+
     function buildRequest(userInstruction, originalText, requestOptions) {
         const sourceText = String(originalText || "");
         let requestText = sourceText;
@@ -308,28 +479,42 @@
         }
 
         const correctionOnly = isCorrectionOnlyRequest(userInstruction);
-        // Proofreading input remains one plain text body; diagnosis is left to the model.
-        const structuredCorrection = false;
+        const targetType = noteTarget ? "note" : (pendingTarget ? pendingTarget.targetType : "unknown");
+        const structuredCorrection = correctionOnly &&
+            (targetType === "document" || Boolean(noteTarget));
         const paragraphBaseIndex = requestOptions && Number.isInteger(Number(requestOptions.paragraphBaseIndex))
             ? Math.max(0, Number(requestOptions.paragraphBaseIndex))
             : 0;
-        const paragraphRecords = [];
+        const paragraphRecords = structuredCorrection
+            ? buildParagraphRecords(requestText, paragraphBaseIndex)
+            : [];
         const rewriteSegments = correctionOnly ? [] : buildRewriteSegments(requestText);
-        const structuredParagraphText = correctionOnly
-            ? requestText
-            : JSON.stringify({
-                paragraphs: rewriteSegments.map(function (segment) {
+        const structuredParagraphText = structuredCorrection
+            ? JSON.stringify({
+                paragraphs: paragraphRecords.map(function (paragraph) {
                     return {
-                        segmentId: segment.segmentId,
-                        locked: segment.locked,
-                        text: segment.text
+                        paragraphId: paragraph.paragraphId,
+                        locked: paragraph.locked,
+                        text: paragraph.text
                     };
                 })
+            })
+            : (correctionOnly
+                ? requestText
+                : JSON.stringify({
+                    paragraphs: rewriteSegments.map(function (segment) {
+                        return {
+                            segmentId: segment.segmentId,
+                            locked: segment.locked,
+                            text: segment.text
+                        };
+                    })
+                }));
             });
 
         const revisionMetadata = {
             structuredCorrection: structuredCorrection,
-            targetType: noteTarget ? "note" : (pendingTarget ? pendingTarget.targetType : "unknown"),
+            targetType: targetType,
             targetPartId: noteTarget ? noteTarget.id : "",
             targetPartLabel: noteTarget ? noteTarget.label : "",
             sourceOffset: chunkOffset,
@@ -351,10 +536,14 @@
                 "طلب الباحث والنص المرفق هما مادة المهمة؛ اعتمد على فهمك ومعرفتك في معالجتهما.",
                 "قد تظهر علامات تقنية على صورة [[WB_KEEP_...]]؛ أعد كل علامة كما وردت حرفيًا، ولا تغيرها أو تحذفها.",
                 correctionOnly
-                    ? 'هيئة الإجابة: {"status":"ready","mode":"correction","edits":[{"original":"...","replacement":"...","contextBefore":"...","contextAfter":"...","reason":"..."}]}.'
+                    ? (structuredCorrection
+                        ? 'هيئة الإجابة: {"status":"ready","mode":"correction","edits":[{"paragraphId":"p0001","original":"...","replacement":"...","reason":"..."}]}.'
+                        : 'هيئة الإجابة: {"status":"ready","mode":"correction","edits":[{"original":"...","replacement":"...","contextBefore":"...","contextAfter":"...","reason":"..."}]}.')
                     : 'هيئة الإجابة: {"status":"ready","mode":"rewrite","paragraphs":[{"segmentId":"s0001","text":"..."}]}.',
                 correctionOnly
-                    ? "أعد مصفوفة edits، واجعلها فارغة إذا لم توجد تصحيحات. لا تضف نصًا خارج JSON."
+                    ? (structuredCorrection
+                        ? "أعد كل تصحيح مرتبطًا بمعرّف فقرة موجود حرفيًا في المدخلات. لا تنقل تصحيحًا إلى فقرة أخرى. اجعل original عبارة مطابقة حرفيًا داخل تلك الفقرة، ولا تضمّن فاصل فقرة. إذا تكررت العبارة داخل الفقرة نفسها فاذكر التصحيح مرة واحدة؛ سيُطبّق على جميع مطابقاتها الدقيقة في تلك الفقرة وحدها. تجاهل الفقرات المقفلة. أعد مصفوفة edits فارغة إذا لم توجد تصحيحات."
+                        : "أعد مصفوفة edits، واجعلها فارغة إذا لم توجد تصحيحات. لا تضف نصًا خارج JSON.")
                     : "أعد جميع segmentId الواردة في المدخلات وبالترتيب نفسه، واجعل text لكل مقطع في فقرة واحدة.",
                 "أعد JSON صالحًا فقط."
             ].join("\n"),
@@ -367,7 +556,9 @@
                 structuredParagraphText,
                 "<<<END_TEXT>>>",
                 correctionOnly
-                    ? "أعد النتيجة وفق هيئة edits المحددة."
+                    ? (structuredCorrection
+                        ? "أعد النتيجة وفق هيئة edits المرتبطة بمعرّفات الفقرات."
+                        : "أعد النتيجة وفق هيئة edits المحددة.")
                     : "أعد جميع المقاطع وفق هيئة paragraphs المحددة."
             ].join("\n"),
             revision: revisionMetadata
@@ -866,11 +1057,14 @@
                 );
             }
 
-            const flatResult = parseUnscopedCorrectionEdits(
-                parsed.edits,
-                source,
-                maskState
-            );
+            const flatResult = activeRequestMetadata && activeRequestMetadata.structuredCorrection === true
+                ? parseStructuredCorrectionEdits(
+                    parsed.edits,
+                    source,
+                    activeRequestMetadata.paragraphRecords,
+                    maskState
+                )
+                : parseUnscopedCorrectionEdits(parsed.edits, source, maskState);
             if (pendingTarget) {
                 pendingTarget.lastMaskedChunk = null;
                 pendingTarget.lastRevisionMetadata = null;
