@@ -25231,10 +25231,7 @@ async function loadGroqModels() {
 
                     "Authorization":
                         "Bearer " +
-                        key,
-
-                    "Content-Type":
-                        "application/json"
+                        key
 
                 }
 
