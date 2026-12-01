@@ -922,7 +922,10 @@
   async function withGeminiOverloadRetry(operation, onRetry) {
     // Retry only provider-capacity failures. Do not replay requests for
     // authentication, invalid input, quota or MCP configuration errors.
-    const delays = [1500, 3000];
+    // Gemini capacity incidents can last longer than a few seconds. Use
+    // bounded exponential backoff so the original request can recover without
+    // asking the user to submit it again.
+    const delays = [3000, 7000, 15000, 30000];
     let retryIndex = 0;
     while (true) {
       try {
