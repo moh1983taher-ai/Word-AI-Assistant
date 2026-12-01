@@ -603,8 +603,10 @@ global.Word = {
         footnoteCapture.originalText,
         { sourceOffset: 0, paragraphBaseIndex: 0 }
     );
-    assert.equal(footnoteProofreadingRequest.revision.structuredCorrection, false);
-    assert.doesNotMatch(footnoteProofreadingRequest.systemPrompt, /paragraphId/);
+    assert.equal(footnoteProofreadingRequest.revision.structuredCorrection, true);
+    assert.match(footnoteProofreadingRequest.systemPrompt, /paragraphId/);
+    assert.equal(footnoteProofreadingRequest.revision.paragraphRecords.length, 1);
+    assert.equal(footnoteProofreadingRequest.revision.paragraphRecords[0].locked, false);
     assert.ok(footnoteProofreadingRequest.userPrompt.includes("هذه فقرة أصلية تنتهي بحاشية."));
     const footnoteRequest = revision.buildRequest(
         "أعد صياغة المستند كاملًا بأسلوب أكاديمي",
@@ -679,12 +681,13 @@ global.Word = {
         correctionNoteCapture.originalText,
         { sourceOffset: 0, paragraphBaseIndex: 0 }
     );
-    assert.equal(correctionNoteRequest.revision.structuredCorrection, false);
-    assert.doesNotMatch(correctionNoteRequest.systemPrompt, /paragraphId/);
+    assert.equal(correctionNoteRequest.revision.structuredCorrection, true);
+    assert.match(correctionNoteRequest.systemPrompt, /paragraphId/);
     const correctionNoteParsed = revision.parseResponse(JSON.stringify({
         status: "ready",
         mode: "review",
         edits: [{
+            paragraphId: correctionNoteRequest.revision.paragraphRecords[0].paragraphId,
             original: "خطا",
             replacement: "خطأ",
             contextBefore: "هذه فقرة فيها ",
@@ -717,10 +720,13 @@ global.Word = {
             paragraphBaseIndex: 0
         }
     );
+    assert.equal(documentRequest.revision.structuredCorrection, true);
+    assert.equal(documentRequest.revision.paragraphRecords.length, 1);
     const documentParsed = revision.parseResponse(JSON.stringify({
         status: "ready",
         mode: "correction",
         edits: [{
+            paragraphId: documentRequest.revision.paragraphRecords[0].paragraphId,
             original: "واضح",
             replacement: "بيّن",
             contextBefore: "هذا خطأ ",
@@ -735,7 +741,7 @@ global.Word = {
     assert.equal(documentText, "هذا خطأ بيّن");
 
     // Explicit whole-document intent overrides a non-empty lingering selection.
-    documentText = "هذا الأطراد الأول.\r\nوتكرر الأطراد في الفقرة الثانية.";
+    documentText = "هذا الأطراد الأول، ثم الأطراد مرة أخرى.\r\nوتكرر الأطراد في الفقرة الثانية.";
     selectionText = "تحديد سابق لا ينبغي أن يقيّد مراجعة المستند كاملًا.";
     assert.equal(revision.getRequestedScope("صحح المستند لغويًا ونحويًا فقط"), "document");
     const multiParagraphCapture = await revision.capture({
@@ -756,31 +762,31 @@ global.Word = {
             )
         }
     );
-    assert.equal(multiParagraphRequest.revision.structuredCorrection, false);
-    assert.doesNotMatch(multiParagraphRequest.systemPrompt, /paragraphId/);
-    assert.doesNotMatch(multiParagraphRequest.userPrompt, /paragraphId/);
+    assert.equal(multiParagraphRequest.revision.structuredCorrection, true);
+    assert.match(multiParagraphRequest.systemPrompt, /paragraphId/);
+    assert.match(multiParagraphRequest.userPrompt, /paragraphId/);
+    assert.equal(multiParagraphRequest.revision.paragraphRecords.length, 2);
     const multiParagraphParsed = revision.parseResponse(JSON.stringify({
         status: "ready",
         mode: "correction",
         edits: [
             {
+                paragraphId: multiParagraphRequest.revision.paragraphRecords[0].paragraphId,
                 original: "الأطراد",
                 replacement: "الاطراد",
-                contextBefore: "هذا ",
-                contextAfter: " الأول",
                 reason: "تصويب إملائي"
             },
             {
+                paragraphId: multiParagraphRequest.revision.paragraphRecords[1].paragraphId,
                 original: "الأطراد",
                 replacement: "الاطراد",
-                contextBefore: "وتكرر ",
-                contextAfter: " في الفقرة",
                 reason: "تصويب إملائي"
             }
         ]
     }), multiParagraphCapture.originalText);
 
-    assert.equal(multiParagraphParsed.edits.length, 2);
+    assert.equal(multiParagraphParsed.edits.length, 3,
+        "an exact correction is applied to every match inside its identified paragraph");
     assert.equal(multiParagraphParsed.rejected.length, 0);
     const multiParagraphResult = await revision.apply(Object.assign(
         {},
@@ -790,9 +796,9 @@ global.Word = {
     assert.equal(multiParagraphResult.applied, true);
     assert.equal(
         documentText,
-        "هذا الاطراد الأول.\r\nوتكرر الاطراد في الفقرة الثانية."
+        "هذا الاطراد الأول، ثم الاطراد مرة أخرى.\r\nوتكرر الاطراد في الفقرة الثانية."
     );
-    assert.equal(documentText.match(/الاطراد/g).length, 2);
+    assert.equal(documentText.match(/الاطراد/g).length, 3);
 
     const beforeUnsafeApply = documentText;
     await assert.rejects(
