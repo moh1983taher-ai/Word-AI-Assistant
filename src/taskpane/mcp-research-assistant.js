@@ -62,7 +62,7 @@
       label: "الشاملة المباشرة",
       mentionLabel: "الشاملة المباشرة",
       transport: "local",
-      description: "ذكاء الشاملة مباشرة عبر جلسة الدخول المفتوحة في Chrome.",
+      description: "بحث الشاملة عبر إضافة Chrome والجلسة المفتوحة فيها، باستخدام وسيط Cloudflare السحابي.",
       tools: Object.freeze([])
     }),
     Object.freeze({
@@ -497,7 +497,7 @@
         const description = document.createElement("span");
         description.className = "mcp-mention-description";
         description.textContent = server.transport === "local"
-          ? "عبر جلسة الشاملة المفتوحة والمسجل الدخول إليها في Chrome"
+          ? "عبر إضافة Chrome والجلسة المفتوحة في الشاملة والوسيط السحابي"
           : server.transport === "normal"
             ? "إيقاف توجيه المصادر والعودة إلى الدردشة المعتادة"
             : "استدعاء خادم MCP السحابي لهذا المصدر";
@@ -1654,11 +1654,11 @@
         let status;
         try { status = await directBridge.getStatus(); shamelaStatus = status; }
         catch (_) {
-          showShamelaConnectionNotice("تعذر الاتصال بالوسيط المحلي للشاملة. تأكد من تشغيل Shamela Bridge ثم أعد المحاولة.");
+          showShamelaConnectionNotice("تعذر الاتصال بوسيط الشاملة السحابي. تحقق من اتصال Cloudflare ورمز الربط ثم أعد المحاولة.");
           return;
         }
         if (!status || status.extensionSeen !== true) {
-          showShamelaConnectionNotice("افتح الشاملة في Chrome واترك تبويبها مفتوحًا حتى تتصل الإضافة.");
+          showShamelaConnectionNotice("افتح الشاملة في Chrome، وتأكد من تثبيت إضافة موصل الشاملة السحابي وترك التبويب مفتوحًا.");
           return;
         }
         if (status.shamelaAuthenticated !== true) {
