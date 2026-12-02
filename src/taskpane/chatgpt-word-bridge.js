@@ -3,7 +3,7 @@
   "use strict";
   if (root.ChatGPTWordBridge) return;
 
-  const BASE_URL = "https://chatgpt-handoff-relay.example.workers.dev";
+  const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1200;
   const MAX_WAIT_MS = 120000;
@@ -12,10 +12,16 @@
     try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
     catch (_) { return ""; }
   }
-
-  function saveToken(token) {
-    try { root.localStorage.setItem(TOKEN_KEY, token); return true; }
-    catch (_) { return false; }
+  function savedBaseUrl() {
+    try { return String(root.localStorage.getItem(BASE_URL_KEY) || "").trim().replace(/\\/$/, ""); }
+    catch (_) { return ""; }
+  }
+  function saveCredentials(baseUrl, secret) {
+    try {
+      root.localStorage.setItem(BASE_URL_KEY, baseUrl);
+      root.localStorage.setItem(TOKEN_KEY, secret);
+      return true;
+    } catch (_) { return false; }
   }
 
   function askForToken() {
@@ -28,9 +34,13 @@
       const title = document.createElement("strong");
       title.textContent = "ربط ChatGPT بأدوات الباحث";
       const help = document.createElement("p");
-      help.textContent = "أدخل رمز RELAY_TOKEN الذي أعددته في Cloudflare. لا تدخل كلمة مرور حساب ChatGPT.";
+      help.textContent = "أدخل عنوان Worker ورمز RELAY_TOKEN من إعدادات Cloudflare. لا تدخل كلمة مرور حساب ChatGPT.";
+      const urlInput = document.createElement("input");
+      urlInput.type = "url"; urlInput.placeholder = "https://اسم-العامل.workers.dev";
+      urlInput.value = savedBaseUrl();
+      urlInput.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px";
       const input = document.createElement("input");
-      input.type = "password"; input.autocomplete = "off"; input.placeholder = "رمز الربط";
+      input.type = "password"; input.autocomplete = "off"; input.placeholder = "رمز الربط السري";
       input.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
       const status = document.createElement("div");
       status.style.cssText = "color:#b42318;min-height:22px";
@@ -40,13 +50,15 @@
       cancel.textContent = "إلغاء";
       [save,cancel].forEach(b => b.style.cssText = "margin:8px 6px 0 0;padding:9px 14px;border:0;border-radius:8px;cursor:pointer");
       save.addEventListener("click", () => {
-        const token = input.value.trim();
-        if (token.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
-        if (!saveToken(token)) { status.textContent = "تعذر حفظ الرمز."; return; }
-        overlay.remove(); resolve(token);
+        const baseUrl = urlInput.value.trim().replace(/\\/$/, "");
+        const secret = input.value.trim();
+        if (!/^https:\\/\\//.test(baseUrl)) { status.textContent = "أدخل عنوان Worker صحيحًا."; return; }
+        if (secret.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
+        if (!saveCredentials(baseUrl, secret)) { status.textContent = "تعذر حفظ بيانات الربط."; return; }
+        overlay.remove(); resolve(secret);
       });
       cancel.addEventListener("click", () => { overlay.remove(); reject(new Error("أُلغي الربط.")); });
-      panel.append(title,help,input,status,save,cancel);
+      panel.append(title,help,urlInput,input,status,save,cancel);
       overlay.appendChild(panel); document.body.appendChild(overlay); input.focus();
     });
   }
@@ -54,7 +66,9 @@
   async function token() { return savedToken() || askForToken(); }
   async function request(path, init) {
     const secret = await token();
-    const response = await fetch(BASE_URL + path, {
+    const baseUrl = savedBaseUrl();
+    if (!baseUrl) throw new Error("أدخل عنوان Cloudflare Worker في نافذة الربط.");
+    const response = await fetch(baseUrl + path, {
       method: "GET", mode: "cors", credentials: "omit", cache: "no-store",
       ...init,
       headers: { ...(init && init.headers || {}), "Authorization": "Bearer " + secret,
