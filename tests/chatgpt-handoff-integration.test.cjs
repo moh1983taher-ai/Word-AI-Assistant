@@ -118,8 +118,17 @@ has(contentScript, "function normalizeCapturedText(value)");
 has(contentScript, "function extractStructuredText(node)");
 has(contentScript, 'if (tag === "BR") return "\\n";');
 has(contentScript, 'if (tag === "LI") {');
-has(contentScript, 'cells.join(" | ")');
 has(contentScript, "normalizeCapturedText(extractStructuredText(clone))");
 has(contentScript, 'usefulLinks.map(item => "- [" + (item.label || item.href) + "](" + item.href + ")").join("\\n")');
+
+has(contentScript, "function inlineMarkup(value)");
+has(contentScript, "function extractTableMarkdown(table)");
+has(contentScript, 'if (/^H[1-6]$/.test(tag))');
+has(contentScript, 'return value ? "**" + value + "**" : ""');
+has(contentScript, 'return value ? "*" + value + "*" : ""');
+has(contentScript, 'return value ? "~~" + value + "~~" : ""');
+has(contentScript, 'return heading ? "\\n\\n" + "#".repeat(level) + " " + heading + "\\n\\n" : ""');
+has(contentScript, 'Array(width).fill("---").join(" | ")');
+has(contentScript, 'return label && label !== href ? "[" + label + "](<" + href + ">)" : href');
 
 console.log("ChatGPT automatic send-and-reply integration tests passed.");
