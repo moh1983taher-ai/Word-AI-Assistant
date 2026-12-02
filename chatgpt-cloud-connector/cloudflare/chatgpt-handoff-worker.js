@@ -39,6 +39,7 @@ function authorized(request, env) {
 // This also lets existing D1 databases upgrade without a manual ALTER TABLE.
 let presenceTableReady = false;
 let resultsTableReady = false;
+let progressTableReady = false;
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -48,6 +49,18 @@ async function ensureResultsTable(db) {
     "created_at INTEGER NOT NULL)"
   ).run();
   resultsTableReady = true;
+}
+
+async function ensureProgressTable(db) {
+  if (progressTableReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_progress (" +
+    "id TEXT PRIMARY KEY, " +
+    "partial_answer TEXT NOT NULL, " +
+    "progress TEXT NOT NULL, " +
+    "updated_at INTEGER NOT NULL)"
+  ).run();
+  progressTableReady = true;
 }
 
 async function ensurePresenceTable(db) {
@@ -159,6 +172,29 @@ export default {
       return json({ failed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
     }
 
+    const progressMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/progress$/i);
+    if (request.method === "POST" && progressMatch) {
+      const body = await request.json().catch(() => ({}));
+      const partialAnswer = String(body.partialAnswer || "").trim();
+      const progress = String(body.progress || "ChatGPT ينشئ الإجابة...").slice(0, 300);
+      if (!partialAnswer) return json({ error: "Partial answer is required" }, 400, origin);
+      if (partialAnswer.length > 200000) return json({ error: "Partial answer is too long" }, 413, origin);
+      const job = await env.DB.prepare(
+        "SELECT state FROM chatgpt_handoff_jobs WHERE id=?"
+      ).bind(progressMatch[1]).first();
+      if (!job) return json({ error: "Job not found" }, 404, origin);
+      if (job.state === "completed") return json({ updated: false, completed: true }, 200, origin);
+      if (job.state !== "prompt_ready" && job.state !== "delivered") {
+        return json({ error: "Job is not accepting progress" }, 409, origin);
+      }
+      await ensureProgressTable(env.DB);
+      await env.DB.prepare(
+        "INSERT INTO chatgpt_handoff_progress (id,partial_answer,progress,updated_at) VALUES (?,?,?,?) " +
+        "ON CONFLICT(id) DO UPDATE SET partial_answer=excluded.partial_answer,progress=excluded.progress,updated_at=excluded.updated_at"
+      ).bind(progressMatch[1], partialAnswer, progress, now).run();
+      return json({ updated: true }, 200, origin);
+    }
+
     const resultMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/result$/i);
     if (request.method === "POST" && resultMatch) {
       const body = await request.json().catch(() => ({}));
@@ -189,14 +225,24 @@ export default {
         "SELECT id,state,created_at,updated_at,error FROM chatgpt_handoff_jobs WHERE id=?"
       ).bind(jobMatch[1]).first();
       if (!job) return json({ error: "Job not found" }, 404, origin);
+
+      await ensureProgressTable(env.DB);
+      const progressRow = await env.DB.prepare(
+        "SELECT partial_answer,progress FROM chatgpt_handoff_progress WHERE id=?"
+      ).bind(jobMatch[1]).first();
+      const partialAnswer = String(progressRow && progressRow.partial_answer || "");
+      const progress = String(progressRow && progressRow.progress ||
+        (job.state === "completed" ? "اكتملت إجابة ChatGPT." : "ChatGPT ينشئ الإجابة..."));
+
       if (job.state === "completed") {
         await ensureResultsTable(env.DB);
         const result = await env.DB.prepare(
           "SELECT answer FROM chatgpt_handoff_results WHERE id=?"
         ).bind(jobMatch[1]).first();
-        return json({ ...job, answer: String(result && result.answer || "") }, 200, origin);
+        const answer = String(result && result.answer || partialAnswer);
+        return json({ ...job, answer, partialAnswer: answer, progress: "اكتملت إجابة ChatGPT." }, 200, origin);
       }
-      return json(job, 200, origin);
+      return json({ ...job, partialAnswer, progress }, 200, origin);
     }
 
     return json({ error: "Not found" }, 404, origin);
