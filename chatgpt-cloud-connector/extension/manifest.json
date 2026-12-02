@@ -3,20 +3,31 @@
   "name": "ChatGPT Handoff for Research Tools",
   "version": "0.1.0",
   "description": "Transfers a prompt from Research Tools into the signed-in ChatGPT composer for user review and submission.",
-  "permissions": ["storage"],
+  "permissions": [
+    "storage"
+  ],
   "host_permissions": [
     "https://chatgpt.com/*",
-    "https://chat.openai.com/*",
-    "https://chatgpt-handoff-relay.example.workers.dev/*"
+    "https://chat.openai.com/*"
   ],
-  "background": { "service_worker": "background.js" },
+  "background": {
+    "service_worker": "background.js"
+  },
   "options_page": "options.html",
   "content_scripts": [
     {
-      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ]
 }
