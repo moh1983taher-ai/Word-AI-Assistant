@@ -70,15 +70,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "CHATGPT_HANDOFF_RELEASE") {
+  if (message.type === "CHATGPT_HANDOFF_FAIL") {
     const jobId = String(message.jobId || "");
     if (!jobId) {
       sendResponse({ ok: false, error: "معرّف الطلب مفقود." });
       return false;
     }
-    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/release", {
-      method: "POST", body: JSON.stringify({})
-    }).then(data => ({ released: data.released === true })), sendResponse);
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/fail", {
+      method: "POST",
+      body: JSON.stringify({ error: String(message.error || "تعذر إدراج الطلب في مربع الكتابة.") })
+    }).then(data => ({ failed: data.failed === true })), sendResponse);
     return true;
   }
 });
