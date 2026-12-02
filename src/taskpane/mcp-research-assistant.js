@@ -70,7 +70,7 @@
       label: "ChatGPT",
       mentionLabel: "ChatGPT",
       transport: "local",
-      description: "تجهيز الطلب في جلسة ChatGPT المفتوحة؛ يراجع المستخدم الطلب ويرسله بنفسه، ثم ينقل الرد إلى أدوات الباحث يدويًا.",
+      description: "يرسل السؤال تلقائيًا إلى جلسة ChatGPT المفتوحة، ويستلم الإجابة المكتملة ويعرضها في محادثة أدوات الباحث.",
       tools: Object.freeze([])
     }),
     Object.freeze({
@@ -1808,7 +1808,7 @@
         allSources.push({ server: "shamela_direct", label: "الشاملة المباشرة", tool: "Shamela AI" });
       }
       if (chatgptCompleted) {
-        sections.push("### إجابة ChatGPT\\n\\n" + chatgptAnswer);
+        sections.push("### إجابة ChatGPT\n\n" + chatgptAnswer);
         allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
       }
       if (cloudOutcome.value) {
