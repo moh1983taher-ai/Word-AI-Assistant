@@ -41,7 +41,7 @@ assert.equal(entries[4].addToAccessFormats, "false");
 const pageMap = helpers.buildArchiveBookReaderPageMap(entries);
 assert.equal(pageMap.length, 5, "BookReader must omit addToAccessFormats=false pages");
 assert.deepEqual(
-  pageMap.map(page => [page.leafNum, page.pageIndex, page.pageNumber]),
+  JSON.parse(JSON.stringify(pageMap.map(page => [page.leafNum, page.pageIndex, page.pageNumber]))),
   [
     ["0", 0, "Cover"],
     ["1", 1, "i"],
