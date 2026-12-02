@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Handoff for Research Tools",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Automatically submits Research Tools prompts to the signed-in ChatGPT tab and returns completed answers.",
   "permissions": [
     "storage"
