@@ -603,8 +603,8 @@
       .replace(/^[\s،,؛;:]+|[\s،,؛;:]+$/g, "")
       .replace(/[.!؟?]+$/g, "").trim();
 
-    const hasSearchIntent = /(?:ابحث|بحث|فتش|استخرج|تحقق|اعثر|موضع|نص|عبارة|لفظ|قاعدة|ورد|صفحة|جزء|اقتباس|تخريج)/i.test(question);
-    if (!hasSearchIntent || scope.length < 6) return "";
+    const hasTextSearchIntent = /(?:نص|عبارة|لفظ|قاعدة|موضع|ورد|قول|حكم|اقتباس|اقتبس|سياق|ذكر|نقل|استدلال|تخريج|مسألة|يقول)/i.test(question);
+    if (!hasTextSearchIntent || scope.length < 6) return "";
 
     const stopWords = ["في","من","عن","على","الى","إلى","حول","بشأن","بخصوص","هذا","هذه","ذلك","تلك","هو","هي","ثم","مع","أو","او","ابحث","بحث","فتش","استخرج","تحقق","اعثر","أريد","اريد","كتاب","الكتاب","مكتبة","أرشيف","الإنترنت","الانترنت"];
     const meaningfulWords = scope.split(/\s+/).filter(function(word){return word.length>2 && stopWords.indexOf(word)<0;});
@@ -615,7 +615,7 @@
     const safeRows = Math.max(1, Math.min(ARCHIVE_FTS_ROWS, Number(rows) || ARCHIVE_FTS_ROWS));
     const safePage = Math.max(1, Number(page) || 1);
     return ARCHIVE_FTS_URL + "?user_query=" + encodeURIComponent(String(query || "")) +
-      "&service_backend=fts&hits_per_page=" + safeRows + "&page=" + safePage;
+      "&service_backend=fts&hits_per_page=" + safeRows + "&page=" + safePage + "&aggregations=false";
   }
 
   function normalizeArchiveField(value, maxItems) {
@@ -848,8 +848,8 @@
         url: server.url,
         allowed_tools: [{
           mode: "auto",
-          // Flash-Lite receives only the two core text-search tools from IA;
-          // ia_get_text selects a suitable OCR/text file without a manifest lookup.
+          // Flash-Lite receives the Archive search, item-manifest and OCR-read tools;
+          // the manifest is needed to verify the exact DjVuTXT file returned by FTS.
           tools: server.id === "internet_archive" && isGeminiFlashLite(model)
             ? server.tools.filter(function (name) {
                 return name === "ia_search_items" || name === "ia_get_item" || name === "ia_get_text";
