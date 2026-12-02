@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.3.2");
+assert.equal(manifest.version, "0.4.0");
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "رصدت الإضافة رد ChatGPT");
@@ -73,7 +73,7 @@ has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
 has(contentScript, "fillComposer(composer, prompt)");
 has(contentScript, "sendButton.click()");
-has(contentScript, "waitForAssistantResponse(before, composer)");
+has(contentScript, "waitForAssistantResponse(before, composer, reportProgress)");
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationActive ? 15000 : 3500");
