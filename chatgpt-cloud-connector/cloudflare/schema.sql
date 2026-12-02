@@ -11,3 +11,9 @@ CREATE TABLE IF NOT EXISTS chatgpt_handoff_extension (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   last_seen INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_presence (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_seen INTEGER NOT NULL,
+  composer_ready INTEGER NOT NULL DEFAULT 0
+);

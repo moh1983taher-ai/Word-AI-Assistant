@@ -1694,7 +1694,11 @@
           return;
         }
         if (!chatgptStatus || chatgptStatus.extensionSeen !== true) {
-          showNotice("افتح ChatGPT في Chrome، وتأكد من تثبيت إضافة موصل ChatGPT وترك التبويب مفتوحًا.");
+          showNotice("إضافة ChatGPT غير متصلة بوسيط Cloudflare. افتح تبويب ChatGPT وتحقق من إعدادات الإضافة.");
+          return;
+        }
+        if (chatgptStatus.composerReady !== true) {
+          showNotice("الإضافة متصلة، لكن لم يُعثر على مربع الكتابة في ChatGPT. افتح محادثة جديدة أو حدّث تبويب ChatGPT، ثم أعد المحاولة.");
           return;
         }
       }

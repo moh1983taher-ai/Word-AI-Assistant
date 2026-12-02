@@ -101,8 +101,18 @@
   function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
   async function getStatus() {
-    const status = await request("/v1/status");
-    return { extensionSeen: status.extensionSeen === true, lastSeen: status.lastSeen || 0 };
+    let status = null;
+    // Give a newly opened ChatGPT tab time to send its first heartbeat.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      status = await request("/v1/status");
+      if (status.extensionSeen === true && status.composerReady === true) break;
+      if (attempt < 3) await sleep(750);
+    }
+    return {
+      extensionSeen: Boolean(status && status.extensionSeen === true),
+      composerReady: Boolean(status && status.composerReady === true),
+      lastSeen: status && status.lastSeen ? status.lastSeen : 0
+    };
   }
 
   async function preparePrompt(prompt) {
