@@ -39,6 +39,6 @@ assert.match(worker, /state='queued'/);
 assert.match(worker, /state='prompt_ready'/);
 assert.doesNotMatch(worker, /assistant|responseText|answerText|chatgpt-output/i);
 assert.match(readme, /لا تقرأ إجابات ChatGPT أو تستخرجها آليًا/);
-assert.match(readme, /انسخها ويلصقها/);
+assert.match(readme, /انسخ الإجابة والصقها/);
 
 console.log("ChatGPT handoff integration tests passed.");
