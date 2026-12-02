@@ -23,6 +23,8 @@ assert.equal(h.extractArchiveFtsQuery([{role:"user",text:"ابحث في الأر
 assert.equal(h.extractArchiveFtsQuery([{role:"user",text:"السلام عليكم"}]),"");
 assert.equal(h.extractArchiveFtsQuery([{role:"user",text:"ابحث عن كتاب شرح مختصر القدوري"}]),"",
   "A catalogue-only book lookup must not trigger the slower full-text scan.");
+assert.equal(h.extractArchiveFtsQuery([{role:"user",text:"ابحث في الأرشيف عن البناء على الضعيف"}]),"البناء على الضعيف",
+  "A passage-like target after \"عن\" should be searched even without the word text or phrase.");
 const parsedUrl=new URL(h.buildArchiveFtsUrl('"بناء القوي على الضعيف"',50,0));
 assert.equal(parsedUrl.searchParams.get("user_query"),'"بناء القوي على الضعيف"');
 assert.equal(parsedUrl.searchParams.get("service_backend"),"fts");
