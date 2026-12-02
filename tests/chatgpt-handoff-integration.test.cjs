@@ -69,7 +69,7 @@ has(worker, "state='completed'");
 has(worker, "answer: String(result && result.answer || \"\"");
 
 has(readme, "يرسل السؤال تلقائيًا");
-has(readme, "يعيد الإجابة إلى محادثة أدوات الباحث");
+has(readme, "يعيد نص الإجابة وروابطها تلقائيًا إلى محادثة أدوات الباحث");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 
