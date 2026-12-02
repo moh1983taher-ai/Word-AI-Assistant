@@ -13,8 +13,10 @@
     catch (_) { return ""; }
   }
   function savedBaseUrl() {
-    try { return String(root.localStorage.getItem(BASE_URL_KEY) || "").trim().replace(/\\/$/, ""); }
-    catch (_) { return ""; }
+    try {
+      const value = String(root.localStorage.getItem(BASE_URL_KEY) || "").trim();
+      return value.endsWith("/") ? value.slice(0, -1) : value;
+    } catch (_) { return ""; }
   }
   function saveCredentials(baseUrl, secret) {
     try {
@@ -36,11 +38,14 @@
       const help = document.createElement("p");
       help.textContent = "أدخل عنوان Worker ورمز RELAY_TOKEN من إعدادات Cloudflare. لا تدخل كلمة مرور حساب ChatGPT.";
       const urlInput = document.createElement("input");
-      urlInput.type = "url"; urlInput.placeholder = "https://اسم-العامل.workers.dev";
+      urlInput.type = "url";
+      urlInput.placeholder = "https://اسم-العامل.workers.dev";
       urlInput.value = savedBaseUrl();
       urlInput.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px";
       const input = document.createElement("input");
-      input.type = "password"; input.autocomplete = "off"; input.placeholder = "رمز الربط السري";
+      input.type = "password";
+      input.autocomplete = "off";
+      input.placeholder = "رمز الربط السري";
       input.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
       const status = document.createElement("div");
       status.style.cssText = "color:#b42318;min-height:22px";
@@ -50,29 +55,43 @@
       cancel.textContent = "إلغاء";
       [save,cancel].forEach(b => b.style.cssText = "margin:8px 6px 0 0;padding:9px 14px;border:0;border-radius:8px;cursor:pointer");
       save.addEventListener("click", () => {
-        const baseUrl = urlInput.value.trim().replace(/\\/$/, "");
+        const rawUrl = urlInput.value.trim();
+        let parsed;
+        try { parsed = new URL(rawUrl); } catch (_) { status.textContent = "أدخل عنوان Worker صحيحًا."; return; }
+        if (parsed.protocol !== "https:") { status.textContent = "يجب أن يبدأ عنوان Worker بـ https://."; return; }
+        const baseUrl = parsed.href.endsWith("/") ? parsed.href.slice(0, -1) : parsed.href;
         const secret = input.value.trim();
-        if (!/^https:\\/\\//.test(baseUrl)) { status.textContent = "أدخل عنوان Worker صحيحًا."; return; }
         if (secret.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
         if (!saveCredentials(baseUrl, secret)) { status.textContent = "تعذر حفظ بيانات الربط."; return; }
-        overlay.remove(); resolve(secret);
+        overlay.remove();
+        resolve(secret);
       });
       cancel.addEventListener("click", () => { overlay.remove(); reject(new Error("أُلغي الربط.")); });
       panel.append(title,help,urlInput,input,status,save,cancel);
-      overlay.appendChild(panel); document.body.appendChild(overlay); input.focus();
+      overlay.appendChild(panel);
+      document.body.appendChild(overlay);
+      input.focus();
     });
   }
 
-  async function token() { return (savedToken() && savedBaseUrl()) ? savedToken() : askForToken(); }
+  async function token() {
+    return (savedToken() && savedBaseUrl()) ? savedToken() : askForToken();
+  }
   async function request(path, init) {
     const secret = await token();
     const baseUrl = savedBaseUrl();
     if (!baseUrl) throw new Error("أدخل عنوان Cloudflare Worker في نافذة الربط.");
     const response = await fetch(baseUrl + path, {
-      method: "GET", mode: "cors", credentials: "omit", cache: "no-store",
+      method: "GET",
+      mode: "cors",
+      credentials: "omit",
+      cache: "no-store",
       ...init,
-      headers: { ...(init && init.headers || {}), "Authorization": "Bearer " + secret,
-        ...(init && init.body ? { "Content-Type": "application/json" } : {}) }
+      headers: {
+        ...(init && init.headers || {}),
+        "Authorization": "Bearer " + secret,
+        ...(init && init.body ? { "Content-Type": "application/json" } : {})
+      }
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || ("موصل ChatGPT HTTP " + response.status));
@@ -90,7 +109,10 @@
     const text = String(prompt || "").trim();
     if (!text) throw new Error("اكتب السؤال أولًا.");
     if (text.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
-    const accepted = await request("/v1/jobs", { method: "POST", body: JSON.stringify({ prompt: text }) });
+    const accepted = await request("/v1/jobs", {
+      method: "POST",
+      body: JSON.stringify({ prompt: text })
+    });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     const started = Date.now();
     while (Date.now() - started < MAX_WAIT_MS) {
