@@ -12,6 +12,11 @@ document.getElementById("save").addEventListener("click", async () => {
     status.textContent = "تحقق من عنوان Worker ورمز الربط.";
     return;
   }
+  let relayOrigin;
+  try { relayOrigin = new URL(relayUrl).origin; }
+  catch (_) { status.textContent = "عنوان Worker غير صحيح."; return; }
+  const granted = await chrome.permissions.request({ origins: [relayOrigin + "/*"] });
+  if (!granted) { status.textContent = "لم تُمنح الإضافة صلاحية الاتصال بعنوان Worker."; return; }
   await chrome.storage.local.set({ relayUrl, relayToken });
   status.textContent = "حُفظت الإعدادات.";
 });
