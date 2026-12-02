@@ -1750,7 +1750,7 @@
           (settings.provider === "groq" ? "Groq" : "Gemini")
         : (directNames.join(" و") || "مصدر البحث");
       pending = bridge.addPendingMessage(chatId,
-        (useChatGPTDirect ? "يُجهّز الطلب في " : "يُنفّذ البحث في ") +
+        (useChatGPTDirect ? "يُرسل السؤال إلى ChatGPT وينتظر الإجابة من " : "يُنفّذ البحث في ") +
         selectedServerLabels + " عبر " + providerName + "…");
 
       const onShamelaProgress = function (update) {
@@ -1785,8 +1785,9 @@
       const partialAnswer = directError ? String(directError.partialAnswer || "") : "";
       const partialSources = directError && Array.isArray(directError.sources) ? directError.sources : [];
 
-      const chatgptReady = Boolean(chatgptOutcome.value && chatgptOutcome.value.ready);
-      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptReady) {
+      const chatgptAnswer = String(chatgptOutcome.value && chatgptOutcome.value.answer || "").trim();
+      const chatgptCompleted = Boolean(chatgptOutcome.value && chatgptOutcome.value.ready && chatgptAnswer);
+      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptCompleted) {
         throw chatgptOutcome.error || directError || cloudOutcome.error ||
           new Error("تعذر إكمال الطلب في المصادر المختارة.");
       }
@@ -1805,10 +1806,9 @@
           "\n\n**تنبيه:** لم يصل حدث اكتمال الإجابة من الشاملة: " + String(directError.message || directError));
         allSources.push({ server: "shamela_direct", label: "الشاملة المباشرة", tool: "Shamela AI" });
       }
-      if (chatgptReady) {
-        sections.push("### تم تجهيز الطلب في ChatGPT\\n\\n" +
-          "نُقل سؤالك إلى مربع الكتابة في تبويب ChatGPT المفتوح. راجع نص الطلب، واختر التطبيق المتصل من @ إذا أردت البحث في مصدر بعينه، ثم اضغط إرسال بنفسك. بعد ظهور الإجابة انسخها والصقها هنا لاستكمال العمل داخل أدوات الباحث.");
-        allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "User-mediated browser handoff" });
+      if (chatgptCompleted) {
+        sections.push("### إجابة ChatGPT\\n\\n" + chatgptAnswer);
+        allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
       }
       if (cloudOutcome.value) {
         sections.push("### نتائج البحث السحابي\n\n" +
@@ -1832,7 +1832,7 @@
       pending = null;
       bridge.appendAssistantMessage(chatId, answer, {
         sources: allSources,
-        provider: chatgptReady
+        provider: chatgptCompleted
           ? "chatgpt-handoff"
           : (directResult || partialAnswer
             ? (cloudOutcome.value ? "mixed" : "shamela-direct")
