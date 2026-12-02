@@ -42,7 +42,7 @@ assert.match(content, /اضغط إرسال بنفسك/);
 assert.match(worker, /\/v1\/heartbeat/);
 assert.match(worker, /chatgpt_handoff_presence/);
 assert.match(worker, /composer_ready/);
-assert.match(worker, /\/release/);
+assert.match(worker, /\/fail/);
 assert.match(bridge, /composerReady: status\.composerReady === true/);
 assert.match(routing, /لم يُعثر على مربع الكتابة في ChatGPT/);
 assert.doesNotMatch(content, /\.click\(\)|prompt-textarea.*send|assistant-message/i);
