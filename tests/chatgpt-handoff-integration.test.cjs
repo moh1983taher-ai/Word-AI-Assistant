@@ -68,7 +68,7 @@ has(worker, "chatgpt_handoff_results");
 has(worker, "state='completed'");
 has(worker, "answer: String(result && result.answer || \"\"");
 
-has(readme, "يرسل السؤال تلقائيًا");
+has(readme, "ينفّذ دورة العمل تلقائيًا: يرسل السؤال");
 has(readme, "يعيد نص الإجابة وروابطها تلقائيًا إلى محادثة أدوات الباحث");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
