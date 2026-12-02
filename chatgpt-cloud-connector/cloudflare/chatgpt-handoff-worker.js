@@ -28,16 +28,6 @@ function authorized(request, env) {
   return Boolean(env.RELAY_TOKEN && supplied && supplied === env.RELAY_TOKEN);
 }
 
-async function ensureSchema(db) {
-  await db.prepare(`CREATE TABLE IF NOT EXISTS chatgpt_handoff_jobs (
-    id TEXT PRIMARY KEY, prompt TEXT NOT NULL, state TEXT NOT NULL,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, error TEXT
-  )`).run();
-  await db.prepare(`CREATE TABLE IF NOT EXISTS chatgpt_handoff_extension (
-    id INTEGER PRIMARY KEY CHECK (id = 1), last_seen INTEGER NOT NULL
-  )`).run();
-}
-
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
