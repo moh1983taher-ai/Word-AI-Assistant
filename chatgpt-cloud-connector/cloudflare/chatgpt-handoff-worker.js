@@ -11,6 +11,8 @@ function allowedOrigin(origin) {
   return origin === "https://moh1983taher-ai.github.io" ||
     origin === "https://localhost:3000" ||
     origin === "https://word.office.com" ||
+    origin === "https://word.cloud.microsoft" ||
+    /^https:\/\/([a-z0-9-]+\.)*cloud\.microsoft$/i.test(origin) ||
     /^https:\/\/([a-z0-9-]+\.)*officeapps\.live\.com$/i.test(origin) ||
     /^https:\/\/([a-z0-9-]+\.)*office\.com$/i.test(origin);
 }
