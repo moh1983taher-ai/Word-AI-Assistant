@@ -660,6 +660,354 @@
     return {searched:true,query:String(query||""),total:Number.isFinite(total)?total:items.length,page:1,rows:ARCHIVE_FTS_ROWS,items:items};
   }
 
+
+  function decodeArchiveXmlText(value) {
+    return String(value || "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, function (match, entity) {
+      const key = String(entity).toLowerCase();
+      if (key === "amp") return "&";
+      if (key === "lt") return "<";
+      if (key === "gt") return ">";
+      if (key === "quot") return "\"";
+      if (key === "apos") return "'";
+      if (key.indexOf("#x") === 0) {
+        const code = parseInt(key.slice(2), 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      }
+      if (key.indexOf("#") === 0) {
+        const code = parseInt(key.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      }
+      return match;
+    });
+  }
+
+  function parseArchiveScandataPageEntries(xmlText) {
+    const xml = String(xmlText || "");
+    const pageDataMatch = xml.match(/<(?:[A-Za-z0-9_]+:)?pageData\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?pageData\s*>/i);
+    const pageData = pageDataMatch ? pageDataMatch[1] : xml;
+    const entries = [];
+    const pageRegex = /<(?:[A-Za-z0-9_]+:)?page\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?page\s*>/gi;
+    let match;
+    while ((match = pageRegex.exec(pageData))) {
+      const attributes = match[1] || "";
+      const body = match[2] || "";
+      const leafMatch = attributes.match(/\bleafNum\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      const pageNumberMatch = body.match(/<(?:[A-Za-z0-9_]+:)?pageNumber\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?pageNumber\s*>/i);
+      const accessMatch = body.match(/<(?:[A-Za-z0-9_]+:)?addToAccessFormats\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?addToAccessFormats\s*>/i);
+      const accessAttributeMatch = attributes.match(/\baddToAccessFormats\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      const leafNum = leafMatch ? String(leafMatch[1] !== undefined ? leafMatch[1] : leafMatch[2]).trim() : "";
+      const pageNumber = pageNumberMatch ? decodeArchiveXmlText(pageNumberMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, "").trim()) : "";
+      const addToAccessFormats = accessMatch
+        ? decodeArchiveXmlText(accessMatch[1].replace(/<[^>]+>/g, "").trim())
+        : (accessAttributeMatch ? String(accessAttributeMatch[1] !== undefined ? accessAttributeMatch[1] : accessAttributeMatch[2]).trim() : "");
+      entries.push({
+        leafNum: leafNum,
+        pageNumber: pageNumber,
+        addToAccessFormats: addToAccessFormats
+      });
+    }
+    if (!entries.length) {
+      throw new Error("لم يتضمن ملف scandata.xml صفحات قابلة للقراءة.");
+    }
+    return entries;
+  }
+
+  function buildArchiveBookReaderPageMap(pageEntries) {
+    const source = Array.isArray(pageEntries) ? pageEntries : [];
+    const pages = source.filter(function (page) {
+      return String(page && page.addToAccessFormats || "").trim().toLowerCase() !== "false";
+    }).map(function (page, index) {
+      return {
+        leafNum: String(page && page.leafNum !== undefined ? page.leafNum : index).trim(),
+        pageNumber: String(page && page.pageNumber !== undefined ? page.pageNumber : "").trim(),
+        pageIndex: index
+      };
+    });
+
+    // BookReader keeps the last occurrence when a printed page number is repeated.
+    const seen = Object.create(null);
+    for (let index = pages.length - 1; index >= 0; index -= 1) {
+      const pageNumber = pages[index].pageNumber;
+      if (!pageNumber) continue;
+      if (seen[pageNumber]) {
+        pages[index].pageNumber = "";
+      } else {
+        seen[pageNumber] = true;
+      }
+    }
+
+    return pages;
+  }
+
+  function resolveArchiveBookReaderPage(pageMap, leafNum) {
+    const pages = Array.isArray(pageMap) ? pageMap : [];
+    const wantedLeaf = String(leafNum === undefined || leafNum === null ? "" : leafNum).trim();
+    let pageIndex = pages.findIndex(function (page) {
+      return String(page.leafNum) === wantedLeaf;
+    });
+
+    // This is BookModel.leafNumToIndex's fallback when a leaf is absent.
+    if (pageIndex < 0) {
+      const fallbackIndex = Number(leafNum);
+      if (!Number.isFinite(fallbackIndex) || fallbackIndex < 0) return null;
+      pageIndex = fallbackIndex;
+    }
+
+    const page = pages[pageIndex] || null;
+    const pageNumber = page && page.pageNumber ? page.pageNumber : "n" + pageIndex;
+    return {
+      leafNum: wantedLeaf,
+      pageIndex: pageIndex,
+      pageNumber: pageNumber,
+      pageNumberType: page && page.pageNumber ? "asserted" : "index",
+      pageUrl: ""
+    };
+  }
+
+  function buildArchiveBookReaderPageUrl(identifier, page) {
+    if (!identifier || !page || !page.pageNumber) return "";
+    return "https://archive.org/details/" + encodeURIComponent(String(identifier)) +
+      "/page/" + encodeURIComponent(String(page.pageNumber)) + "/mode/1up";
+  }
+
+  function normalizeArchiveStoragePath(dir, identifier) {
+    const value = String(dir || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!value) return "";
+    if (/\/items\/[^/]+$/i.test(value)) return value.charAt(0) === "/" ? value : "/" + value;
+    if (/^\d+$/.test(value.replace(/^\/+/, ""))) {
+      return "/" + value.replace(/^\/+/, "") + "/items/" + identifier;
+    }
+    if (/\/items$/i.test(value)) return (value.charAt(0) === "/" ? value : "/" + value) + "/" + identifier;
+    return "/" + value.replace(/^\/+/, "") + "/items/" + identifier;
+  }
+
+  function getArchiveStorageHosts(metadata) {
+    const result = [];
+    ["d1", "d2"].forEach(function (key) {
+      const host = String(metadata && metadata[key] || "").trim()
+        .replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+      if (!host || !/\.archive\.org$/i.test(host)) return;
+      if (result.indexOf(host) < 0) result.push(host);
+    });
+    return result;
+  }
+
+  function getArchiveDocCandidates(item, identifier) {
+    const result = [];
+    const raw = String(item && item.file_basename || "").trim().replace(/\\/g, "/").split("/").pop();
+    if (raw) {
+      const stem = raw.replace(/(?:_djvu(?:\.txt|\.xml)?|_scandata\.xml|\.djvu\.txt|\.txt)$/i, "").trim();
+      if (stem) result.push(stem);
+    }
+    if (identifier && result.indexOf(String(identifier)) < 0) result.push(String(identifier));
+    return result;
+  }
+
+  function chooseArchiveScandataFile(files, docCandidates, identifier) {
+    const entries = Array.isArray(files) ? files : [];
+    const scandata = entries.filter(function (file) {
+      const name = String(file && file.name || "");
+      const format = String(file && file.format || "");
+      return /scandata/i.test(format) || /(?:^|\/)scandata\.xml$/i.test(name) || /_scandata\.xml$/i.test(name);
+    });
+    const expected = [];
+    (Array.isArray(docCandidates) ? docCandidates : []).forEach(function (doc) {
+      expected.push(String(doc) + "_scandata.xml");
+    });
+    if (identifier) expected.push(String(identifier) + "_scandata.xml");
+    expected.push("scandata.xml");
+
+    for (const name of expected) {
+      const found = scandata.find(function (file) {
+        return String(file && file.name || "").toLowerCase() === name.toLowerCase();
+      });
+      if (found) return found;
+    }
+    if (scandata.length === 1) return scandata[0];
+    return null;
+  }
+
+  async function fetchArchiveMetadata(identifier) {
+    const response = await fetch("https://archive.org/metadata/" + encodeURIComponent(identifier), {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store",
+      credentials: "omit",
+      headers: { "Accept": "application/json" }
+    });
+    if (!response.ok) throw new Error("تعذر جلب بيانات موضع التخزين (HTTP " + response.status + ").");
+    const payload = await response.json();
+    if (!payload || !payload.metadata || !Array.isArray(payload.files)) {
+      throw new Error("لم تتضمن بيانات الأرشيف خريطة الملفات اللازمة لتحديد صفحات الكتاب.");
+    }
+    return payload;
+  }
+
+  async function fetchArchiveScandata(identifier, file) {
+    const fileName = String(file && file.name || "");
+    if (!fileName) throw new Error("اسم ملف scandata.xml غير متاح.");
+    const url = "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + encodeURIComponent(fileName);
+    const response = await fetch(url, {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store",
+      credentials: "omit"
+    });
+    if (!response.ok) throw new Error("تعذر تنزيل scandata.xml (HTTP " + response.status + ").");
+    return parseArchiveScandataPageEntries(await response.text());
+  }
+
+  function requestArchiveInsideJsonp(host, identifier, doc, path, query) {
+    return new Promise(function (resolve, reject) {
+      if (typeof window === "undefined" || typeof document === "undefined") {
+        reject(new Error("بيئة الصفحة لا تدعم طلب JSONP."));
+        return;
+      }
+      const callbackName = "__waArchiveInside_" + Date.now() + "_" + Math.floor(Math.random() * 1000000);
+      const script = document.createElement("script");
+      let timer = null;
+      let settled = false;
+      const cleanup = function () {
+        if (timer !== null) window.clearTimeout(timer);
+        try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
+        if (script.parentNode) script.parentNode.removeChild(script);
+      };
+      const finish = function (error, payload) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve(payload || {});
+      };
+      window[callbackName] = function (payload) { finish(null, payload); };
+      script.onerror = function () {
+        finish(new Error("تعذر الوصول إلى خدمة البحث داخل الكتاب على " + host + "."));
+      };
+      const encodedPath = encodeURIComponent(path).replace(/%2F/gi, "/");
+      const url = "https://" + host + "/fulltext/inside.php" +
+        "?item_id=" + encodeURIComponent(identifier) +
+        "&doc=" + encodeURIComponent(doc) +
+        "&path=" + encodedPath +
+        "&q=" + encodeURIComponent(query) +
+        "&callback=" + encodeURIComponent(callbackName);
+      script.async = true;
+      script.src = url;
+      timer = window.setTimeout(function () {
+        finish(new Error("انتهت مهلة البحث داخل الكتاب على " + host + "."));
+      }, 45000);
+      (document.head || document.documentElement).appendChild(script);
+    });
+  }
+
+  async function searchArchiveInside(item, query, metadata, docCandidates) {
+    const identifier = String(item && item.identifier || "").trim();
+    const hosts = getArchiveStorageHosts(metadata);
+    const path = normalizeArchiveStoragePath(metadata && metadata.dir, identifier);
+    if (!hosts.length || !path) {
+      throw new Error("لم تتوافر بيانات خادم التخزين أو مسار الكتاب لاستدعاء inside.php.");
+    }
+    let lastResult = null;
+    let lastError = null;
+    for (const doc of docCandidates) {
+      for (const host of hosts) {
+        try {
+          const result = await requestArchiveInsideJsonp(host, identifier, doc, path, query);
+          lastResult = result;
+          if (result && Array.isArray(result.matches) && result.matches.length) {
+            return { result: result, host: host, doc: doc, path: path };
+          }
+          if (result && result.error) lastError = new Error(String(result.error));
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    if (lastResult && Array.isArray(lastResult.matches)) {
+      return { result: lastResult, host: hosts[0], doc: docCandidates[0], path: path };
+    }
+    throw lastError || new Error("لم تُرجع خدمة البحث داخل الكتاب نتائج قابلة للقراءة.");
+  }
+
+  function mapArchiveInsideMatches(matches, identifier, pageMap) {
+    return (Array.isArray(matches) ? matches : []).slice(0, 8).map(function (match) {
+      const paragraphs = Array.isArray(match && match.par) ? match.par : [];
+      const pages = [];
+      paragraphs.forEach(function (paragraph) {
+        const resolved = resolveArchiveBookReaderPage(pageMap, paragraph && paragraph.page);
+        if (!resolved) return;
+        resolved.pageUrl = buildArchiveBookReaderPageUrl(identifier, resolved);
+        if (!pages.some(function (page) {
+          return page.pageIndex === resolved.pageIndex && page.pageNumber === resolved.pageNumber;
+        })) pages.push(resolved);
+      });
+      const primaryPage = pages[0] || null;
+      return {
+        text: String(match && match.text || "").replace(/\s+/g, " ").trim().slice(0, 900),
+        pageNumber: primaryPage ? primaryPage.pageNumber : "",
+        pageNumberType: primaryPage ? primaryPage.pageNumberType : "unknown",
+        pageIndex: primaryPage ? primaryPage.pageIndex : null,
+        pageUrl: primaryPage ? primaryPage.pageUrl : "",
+        pages: pages
+      };
+    }).filter(function (match) { return match.text || match.pages.length; });
+  }
+
+  async function resolveArchiveItemPages(item, query) {
+    const identifier = String(item && item.identifier || "").trim();
+    if (!identifier) return { status: "unavailable", error: "معرّف الكتاب غير متاح." };
+    try {
+      const metadata = await fetchArchiveMetadata(identifier);
+      const docCandidates = getArchiveDocCandidates(item, identifier);
+      const scandataFile = chooseArchiveScandataFile(metadata.files, docCandidates, identifier);
+      const insidePromise = searchArchiveInside(item, query, metadata, docCandidates);
+      let pageMap = [];
+      let scandataError = "";
+      if (scandataFile) {
+        try {
+          pageMap = buildArchiveBookReaderPageMap(await fetchArchiveScandata(identifier, scandataFile));
+        } catch (error) {
+          scandataError = String(error && error.message ? error.message : error);
+        }
+      } else {
+        scandataError = "لم يظهر ملف scandata.xml مطابق لملف OCR في بيان الملفات.";
+      }
+      const inside = await insidePromise;
+      const matches = mapArchiveInsideMatches(inside.result.matches, identifier, pageMap);
+      return {
+        status: matches.length ? (pageMap.length ? "resolved" : "index_only") : "no_matches",
+        source: "Archive.org Search Inside + BookReader scandata",
+        doc: inside.doc,
+        host: inside.host,
+        totalMatches: Array.isArray(inside.result.matches) ? inside.result.matches.length : 0,
+        scandataFile: scandataFile ? scandataFile.name : "",
+        scandataError: scandataError,
+        matches: matches
+      };
+    } catch (error) {
+      return {
+        status: "unavailable",
+        error: String(error && error.message ? error.message : error).slice(0, 400)
+      };
+    }
+  }
+
+  async function enrichArchiveFtsResultsWithPages(results, query) {
+    const items = Array.isArray(results && results.items) ? results.items : [];
+    let nextIndex = 0;
+    const worker = async function () {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        items[index].page_results = await resolveArchiveItemPages(items[index], query);
+      }
+    };
+    const workerCount = Math.min(3, items.length);
+    const workers = [];
+    for (let index = 0; index < workerCount; index += 1) workers.push(worker());
+    await Promise.all(workers);
+    return results;
+  }
+
   function formatArchiveFtsContext(results) {
     if(!results) return "";
     if(results.searched!==true) return [
@@ -670,15 +1018,26 @@
     const compact={
       query:results.query,total_found:results.total,
       hits:(Array.isArray(results.items)?results.items:[]).map(function(item){
+        const pageResults = item.page_results || null;
         return {identifier:item.identifier,title:item.title,creator:item.creator,file_basename:item.file_basename,
-          candidate_text_file:item.candidate_text_file,item_url:item.item_url,match_url:item.match_url,snippets:item.snippets};
+          candidate_text_file:item.candidate_text_file,item_url:item.item_url,match_url:item.match_url,snippets:item.snippets,
+          page_results:pageResults ? {
+            status:pageResults.status,
+            source:pageResults.source,
+            totalMatches:pageResults.totalMatches,
+            error:pageResults.error || pageResults.scandataError || "",
+            matches:(Array.isArray(pageResults.matches)?pageResults.matches:[]).map(function(match){
+              return {text:match.text,pageNumber:match.pageNumber,pageNumberType:match.pageNumberType,
+                pageIndex:match.pageIndex,pageUrl:match.pageUrl,pages:match.pages};
+            })
+          } : null};
       })
     };
     return [
       "نتائج بحث تمهيدي في النصوص الكاملة للكتب الممسوحة عبر واجهة Archive.org FTS:",
       "هذه النتائج للاستكشاف وتحديد الكتاب والملف وموضع الصورة، وليست وحدها دليلًا صالحًا للاقتباس أو العزو.",
       "تحقق من identifier عبر ia_get_item، وطابق file_basename مع قائمة ملفات DjVuTXT الفعلية، ثم اقرأ الملف المحدد عبر ia_get_text بمعامل find.",
-      "match_url رابط لموضع الصورة/صفحة الأرشيف. لا يثبت بذاته رقم الصفحة المطبوع، ولا يساوي رقم الصفحة الرقمية بالضرورة رقم الصفحة المطبوعة.",
+      "أُرفقت page_results عند نجاح Search Inside: حُوّل رقم الورقة par[].page إلى فهرس BookReader باستعمال leafNum وaddToAccessFormats، ثم استخرج رقم الصفحة كما يعرضه BookReader من pageNumber. pageNumberType=asserted يعني رقم الصفحة المسند في بيانات Scandata؛ وpageNumberType=index يعني رابط فهرس n وليس رقمًا مطبوعًا.",
       JSON.stringify(compact,null,2)
     ].join("\n");
   }
@@ -694,7 +1053,8 @@
       if(controller) options.signal=controller.signal;
       const response=await fetch(buildArchiveFtsUrl(query,ARCHIVE_FTS_ROWS,1),options);
       if(!response.ok) throw new Error("واجهة Archive.org FTS أعادت HTTP "+response.status+".");
-      return normalizeArchiveFtsResponse(await response.json(),query);
+      const normalized = normalizeArchiveFtsResponse(await response.json(),query);
+      return await enrichArchiveFtsResultsWithPages(normalized,query);
     } catch(error) {
       if(error && error.name==="AbortError") throw new Error("انتهت مهلة البحث داخل نصوص أرشيف الإنترنت بعد دقيقتين.");
       if(error instanceof TypeError) throw new Error("تعذر الوصول إلى واجهة FTS من بيئة الإضافة (قد يكون السبب اتصالًا أو سياسة CORS).");
@@ -781,7 +1141,7 @@
           : "- في أرشيف الإنترنت، ابدأ بـ ia_search_items للبحث في فهرس المواد وتثبيت معرّف الكتاب، ثم استفد من نتائج FTS التمهيدية إن أُرفقت للعثور على الملف وmatch_url؛ نتائج FTS استكشافية لا تكفي للاقتباس. استدعِ ia_get_item للكتب الأشد صلة (ثلاثة معرّفات في البداية، مع تقديم الكتاب الذي عيّنه المستخدم) للتحقق من العنوان والمؤلف وبيانات volume وقائمة الملفات؛ طابق file_basename مع اسم ملف DjVuTXT الفعلي، ولا تفترض أن candidate_text_file صحيح قبل مطابقته بالبيانات. بعد ذلك استخدم ia_get_text على الملف المحدد ومعامل find لقراءة النص وسياقه القريب. إذا تعددت ملفات OCR فميّز الجزء من بيانات الكتاب أو اسم الملف الصريح ولا تخلط بين الأجزاء. اجعل max_files لا يتجاوز 10 وmax_chars لا يتجاوز 6000 حرف."
       ] : []),
       ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
-        "- أدرج match_url رابطًا مباشرًا إلى موضع الصورة الممسوحة عند توفره. لا تستنتج رقم الصفحة المطبوعة من char_offset أو عدد صفحات OCR أو مقطع /page/n... في الرابط. لا تذكر الجزء أو الصفحة إلا إذا وردا صراحة في بيانات الكتاب أو أمكن التحقق من الرقم المطبوع في صورة الأصل؛ وإلا فصرّح بأن رقم الصفحة المطبوع لم يتأكد وأرفق رابط الصورة."
+        "- عند وجود page_results.status=resolved في نتائج FTS، اعتمد pageNumber وpageUrl المستخرجين من مسار Search Inside وBookReader؛ pageNumberType=asserted هو رقم الصفحة الذي يعرضه BookReader وفق scandata.xml، وليس تحققًا بصريًا من صورة الورقة. أما pageNumberType=index فيمثل فهرس العارض n وليس رقمًا مطبوعًا. أرفق match_url وpageUrl عند توفرهما، ولا تستنتج الصفحة من char_offset أو ترتيب صفحات OCR."
       ] : []),
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
