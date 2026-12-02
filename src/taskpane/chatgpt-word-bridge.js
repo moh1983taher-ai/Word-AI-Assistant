@@ -6,7 +6,8 @@
   const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1500;
-  const MAX_WAIT_MS = 360000;
+  // Keep Word's deadline slightly longer than the extension's response timeout.
+  const MAX_WAIT_MS = 420000;
 
   function savedToken() {
     try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
