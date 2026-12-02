@@ -102,7 +102,11 @@
 
   async function getStatus() {
     const status = await request("/v1/status");
-    return { extensionSeen: status.extensionSeen === true, lastSeen: status.lastSeen || 0 };
+    return {
+      extensionSeen: status.extensionSeen === true,
+      composerReady: status.composerReady === true,
+      lastSeen: status.lastSeen || 0
+    };
   }
 
   async function preparePrompt(prompt) {
