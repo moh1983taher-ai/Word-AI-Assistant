@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.3.2");
+assert.equal(manifest.version, "0.4.0");
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "رصدت الإضافة رد ChatGPT");
@@ -47,8 +47,21 @@ has(webpack, "chatgpt-word-bridge.js");
 has(bridge, "CHATGPT_HANDOFF_RELAY_TOKEN_V1");
 has(bridge, 'credentials: "omit"');
 has(bridge, "/v1/jobs");
-has(bridge, 'job.state === "completed"');
+has(bridge, 'if (state === "completed")');
 has(bridge, "job.answer");
+has(bridge, "onProgress");
+has(bridge, "partialAnswer");
+has(bridge, 'if (state === "failed")');
+has(background, "CHATGPT_HANDOFF_PROGRESS");
+has(background, "/progress");
+has(contentScript, "createProgressReporter(jobId)");
+has(contentScript, "CHATGPT_HANDOFF_PROGRESS");
+has(contentScript, "reportProgress");
+has(routing, "onChatGPTProgress");
+has(routing, "chatgptPartialAnswer");
+has(worker, "chatgpt_handoff_progress");
+has(worker, "/progress");
+has(worker, "partialAnswer, progress");
 
 has(background, "CHATGPT_HANDOFF_NEXT");
 has(background, "CHATGPT_HANDOFF_HEARTBEAT");
@@ -60,7 +73,7 @@ has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
 has(contentScript, "fillComposer(composer, prompt)");
 has(contentScript, "sendButton.click()");
-has(contentScript, "waitForAssistantResponse(before, composer)");
+has(contentScript, "waitForAssistantResponse(before, composer, reportProgress)");
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationActive ? 15000 : 3500");
@@ -78,10 +91,10 @@ has(worker, "/fail");
 has(worker, "/result");
 has(worker, "chatgpt_handoff_results");
 has(worker, "state='completed'");
-has(worker, "answer: String(result && result.answer || \"\"");
+has(worker, "partialAnswer: answer");
 
-has(readme, "ينفّذ دورة العمل تلقائيًا: يرسل السؤال");
-has(readme, "يعيد نص الإجابة وروابطها تلقائيًا إلى محادثة أدوات الباحث");
+has(readme, "ينقل أجزاء الإجابة إلى Word أثناء توليدها");
+has(readme, "يستقبل Word الأجزاء المتتابعة ويحدّث رسالة الانتظار");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 

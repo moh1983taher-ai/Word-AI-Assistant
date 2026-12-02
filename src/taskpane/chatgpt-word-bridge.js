@@ -116,7 +116,9 @@
     };
   }
 
-  async function preparePrompt(prompt) {
+  async function preparePrompt(prompt, options) {
+    const settings = options || {};
+    const onProgress = typeof settings.onProgress === "function" ? settings.onProgress : null;
     const text = String(prompt || "").trim();
     if (!text) throw new Error("اكتب السؤال أولًا.");
     const routedPrompt =
@@ -129,17 +131,41 @@
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     const started = Date.now();
+    let lastPartialAnswer = "";
+    let lastProgress = "";
+    let lastState = "";
     while (Date.now() - started < MAX_WAIT_MS) {
       await sleep(POLL_INTERVAL_MS);
       const job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
-      if (job.state === "completed") {
-        const answer = String(job.answer || "").trim();
-        if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
-        return { ready: true, jobId: accepted.jobId, answer: answer };
+      const partialAnswer = String(job.partialAnswer || "");
+      const progress = String(job.progress || "ChatGPT ينشئ الإجابة...");
+      const state = String(job.state || "running");
+
+      if (onProgress &&
+          (partialAnswer !== lastPartialAnswer || progress !== lastProgress || state !== lastState)) {
+        lastPartialAnswer = partialAnswer;
+        lastProgress = progress;
+        lastState = state;
+        onProgress({ state, progress, answer: partialAnswer });
       }
-      if (job.state === "failed") throw new Error(job.error || "تعذر إرسال السؤال أو استلام إجابة ChatGPT.");
+
+      if (state === "completed") {
+        const answer = String(job.answer || partialAnswer || "").trim();
+        if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
+        if (onProgress) onProgress({ state, progress: "اكتملت إجابة ChatGPT.", answer });
+        return { ready: true, jobId: accepted.jobId, answer };
+      }
+      if (state === "failed") {
+        const error = new Error(job.error || "تعذر إرسال السؤال أو استلام إجابة ChatGPT.");
+        error.partialAnswer = partialAnswer;
+        error.progress = progress;
+        throw error;
+      }
     }
-    throw new Error("انتهت مهلة انتظار إجابة ChatGPT. تحقق من بقاء تبويب ChatGPT مفتوحًا.");
+    const error = new Error("انتهت مهلة انتظار إجابة ChatGPT. تحقق من بقاء تبويب ChatGPT مفتوحًا.");
+    error.partialAnswer = lastPartialAnswer;
+    error.progress = lastProgress;
+    throw error;
   }
 
   root.ChatGPTWordBridge = Object.freeze({ getStatus, preparePrompt });
