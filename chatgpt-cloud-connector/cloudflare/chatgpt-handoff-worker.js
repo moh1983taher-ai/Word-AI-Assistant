@@ -134,12 +134,14 @@ export default {
       return json({ ready: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
     }
 
-    const releaseMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/release$/i);
-    if (request.method === "POST" && releaseMatch) {
+    const failMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/fail$/i);
+    if (request.method === "POST" && failMatch) {
+      const body = await request.json().catch(() => ({}));
+      const error = String(body.error || "تعذر إدراج الطلب في مربع الكتابة.").slice(0, 500);
       const result = await env.DB.prepare(
-        "UPDATE chatgpt_handoff_jobs SET state='queued',updated_at=? WHERE id=? AND state='delivered'"
-      ).bind(now, releaseMatch[1]).run();
-      return json({ released: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+        "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='delivered'"
+      ).bind(error, now, failMatch[1]).run();
+      return json({ failed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
     }
 
     const jobMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)$/i);
