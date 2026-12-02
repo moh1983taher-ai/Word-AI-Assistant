@@ -19,38 +19,48 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.match(manifest.background.service_worker, /background\.js/);
-assert.match(manifest.optional_host_permissions[0], /https:\/\//);
+assert.match(manifest.background.service_worker, /background\\.js/);
+assert.match(manifest.optional_host_permissions[0], /https:\\/\\//);
 
 assert.match(routing, /id: "chatgpt_handoff"/);
-assert.match(routing, /window\.ChatGPTWordBridge\.preparePrompt/);
-assert.match(routing, /اختر التطبيق المتصل من @/);
-assert.match(webpack, /chatgpt-word-bridge\.js/);
+assert.match(routing, /window\\.ChatGPTWordBridge\\.preparePrompt/);
+assert.match(routing, /### إجابة ChatGPT/);
+assert.match(webpack, /chatgpt-word-bridge\\.js/);
 
 assert.match(bridge, /CHATGPT_HANDOFF_RELAY_TOKEN_V1/);
-assert.match(bridge, /credentials:\s*"omit"/);
-assert.match(bridge, /\/v1\/jobs/);
+assert.match(bridge, /credentials:\\s*"omit"/);
+assert.match(bridge, /\\/v1\\/jobs/);
+assert.match(bridge, /job\\.state === "completed"/);
+assert.match(bridge, /job\\.answer/);
+
 assert.match(background, /CHATGPT_HANDOFF_NEXT/);
 assert.match(background, /CHATGPT_HANDOFF_HEARTBEAT/);
 assert.match(background, /CHATGPT_HANDOFF_FAIL/);
+assert.match(background, /CHATGPT_HANDOFF_RESULT/);
+assert.match(background, /\\/result/);
+
 assert.match(content, /CHATGPT_HANDOFF_HEARTBEAT/);
-assert.match(content, /composerReady: Boolean\(composer\)/);
-assert.match(content, /fillComposer\(composer, String\(response\.job\.prompt/);
+assert.match(content, /composerReady: Boolean\\(composer\\)/);
+assert.match(content, /fillComposer\\(composer, prompt\\)/);
+assert.match(content, /sendButton\\.click\\(\\)/);
+assert.match(content, /waitForAssistantResponse\\(before\\)/);
+assert.match(content, /data-message-author-role/);
+assert.match(content, /CHATGPT_HANDOFF_RESULT/);
 assert.match(content, /لم يُعثر على مربع كتابة صالح/);
-assert.match(content, /response\.error/);
-assert.match(content, /اضغط إرسال بنفسك/);
-assert.match(worker, /\/v1\/heartbeat/);
+assert.doesNotMatch(content, /اضغط إرسال بنفسك/);
+
+assert.match(worker, /\\/v1\\/heartbeat/);
 assert.match(worker, /chatgpt_handoff_presence/);
 assert.match(worker, /composer_ready/);
-assert.match(worker, /\/fail/);
-assert.match(bridge, /composerReady: Boolean\(status/);
-assert.match(routing, /لم يُعثر على مربع الكتابة في ChatGPT/);
-assert.doesNotMatch(content, /\.click\(\)|prompt-textarea.*send|assistant-message/i);
+assert.match(worker, /\\/fail/);
+assert.match(worker, /\\/result/);
+assert.match(worker, /chatgpt_handoff_results/);
+assert.match(worker, /state='completed'/);
+assert.match(worker, /answer: String\\(result && result\\.answer/);
 
-assert.match(worker, /state='queued'/);
-assert.match(worker, /state='prompt_ready'/);
-assert.doesNotMatch(worker, /assistant|responseText|answerText|chatgpt-output/i);
-assert.match(readme, /لا تقرأ إجابات ChatGPT أو تستخرجها آليًا/);
-assert.match(readme, /انسخ الإجابة والصقها/);
+assert.match(readme, /يرسل السؤال تلقائيًا/);
+assert.match(readme, /يعيد الإجابة إلى محادثة أدوات الباحث/);
+assert.doesNotMatch(readme, /لا يقرأ إجابات ChatGPT أو يستخرجها آليًا/);
+assert.doesNotMatch(readme, /انسخ الإجابة والصقها/);
 
-console.log("ChatGPT handoff integration tests passed.");
+console.log("ChatGPT automatic send-and-reply integration tests passed.");
