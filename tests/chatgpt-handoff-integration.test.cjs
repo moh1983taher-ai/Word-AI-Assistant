@@ -28,7 +28,13 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.3.1");
+assert.equal(manifest.version, "0.3.2");
+has(contentScript, "latestSubmittedUser");
+has(contentScript, "data-message-author-role=\"user\"");
+has(contentScript, "رصدت الإضافة رد ChatGPT");
+has(contentScript, "requiredQuietMs = generationActive ? 15000 : 3500");
+has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
+
 has(manifest.background.service_worker, "background.js");
 has(manifest.optional_host_permissions[0], "https://");
 
@@ -55,11 +61,10 @@ has(contentScript, "composerReady: Boolean(composer)");
 has(contentScript, "fillComposer(composer, prompt)");
 has(contentScript, "sendButton.click()");
 has(contentScript, "waitForAssistantResponse(before, composer)");
-has(contentScript, "waitForAssistantResponse(before, composer)");
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
-has(contentScript, "Boolean(findSendButton(composer))");
-has(contentScript, "التقطت الإضافة نص الإجابة");
+has(contentScript, "const requiredQuietMs = generationActive ? 15000 : 3500");
+has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
 has(contentScript, "CHATGPT_HANDOFF_RESULT");

@@ -153,13 +153,39 @@
 
   function snapshotAssistantMessages() {
     const nodes = assistantNodes();
+    const users = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
     return {
       nodes: new Set(nodes),
+      users: new Set(users),
       textByNode: new Map(nodes.map(node => [node, readAssistantText(node)]))
     };
   }
 
   function latestNewAssistantAnswer(snapshot) {
+    const users = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+    let latestSubmittedUser = null;
+    for (let i = users.length - 1; i >= 0; i -= 1) {
+      if (!snapshot.users || !snapshot.users.has(users[i])) {
+        latestSubmittedUser = users[i];
+        break;
+      }
+    }
+
+    // Prefer the assistant message that follows the newly submitted user turn.
+    // This avoids relying exclusively on whether ChatGPT reuses an existing
+    // assistant node or replaces it while streaming.
+    if (latestSubmittedUser) {
+      const allMessages = Array.from(document.querySelectorAll("[data-message-author-role]"));
+      const userIndex = allMessages.indexOf(latestSubmittedUser);
+      for (let i = allMessages.length - 1; i > userIndex; i -= 1) {
+        const node = allMessages[i];
+        if (node.getAttribute("data-message-author-role") !== "assistant") continue;
+        const text = readAssistantText(node);
+        if (text) return { node, text };
+      }
+    }
+
+    // Fallback for ChatGPT layouts that do not expose the user turn marker.
     const nodes = assistantNodes();
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
@@ -172,21 +198,22 @@
   }
 
   function isGenerating(composer) {
-    // ChatGPT can expose stop controls elsewhere in the page. Only inspect the
-    // active composer so an unrelated control cannot hold response capture open.
-    const scope = (composer && composer.closest("form")) ||
-      (composer && composer.closest('[data-testid="composer"]')) ||
-      document.querySelector('[data-testid="composer"]') ||
-      document;
+    const scopes = [];
+    const activeForm = composer && composer.closest("form");
+    const activeComposer = composer && composer.closest('[data-testid="composer"]');
+    const currentComposer = document.querySelector('[data-testid="composer"]');
+    [activeForm, activeComposer, currentComposer, document].forEach(scope => {
+      if (scope && !scopes.includes(scope)) scopes.push(scope);
+    });
     const selectors = [
       'button[data-testid="stop-button"]',
       '[data-testid="stop-button"]',
       'button[aria-label*="Stop"]',
       'button[aria-label*="إيقاف"]'
     ];
-    return selectors.some(selector =>
+    return scopes.some(scope => selectors.some(selector =>
       Array.from(scope.querySelectorAll(selector)).some(isVisible)
-    );
+    ));
   }
 
   function waitForAssistantResponse(snapshot, composer) {
@@ -195,6 +222,8 @@
       let lastText = "";
       let stableSince = 0;
       let settled = false;
+      let captureNoticeShown = false;
+      const started = Date.now();
 
       const cleanup = () => {
         observer.disconnect();
@@ -211,30 +240,44 @@
       const check = () => {
         const latest = latestNewAssistantAnswer(snapshot);
         if (!latest) return;
+        if (!captureNoticeShown) {
+          captureNoticeShown = true;
+          showNotice("رصدت الإضافة رد ChatGPT، وتتحقق الآن من اكتماله…", false);
+        }
         if (latest.node !== lastNode || latest.text !== lastText) {
           lastNode = latest.node;
           lastText = latest.text;
           stableSince = Date.now();
           return;
         }
+
         const generationActive = isGenerating(composer);
-        // Once the composer has returned to its send state, the answer is
-        // complete even if ChatGPT leaves another stop-like control elsewhere.
-        const composerReady = Boolean(findSendButton(composer));
-        if ((!generationActive || composerReady) &&
-            stableSince && Date.now() - stableSince >= 4000) {
+        const stableFor = stableSince ? Date.now() - stableSince : 0;
+        // Normal completion needs a short quiet period. If ChatGPT leaves a
+        // stale stop indicator in its page, a longer quiet period is a safe
+        // fallback so the handoff cannot hang until the global timeout.
+        const requiredQuietMs = generationActive ? 15000 : 3500;
+        if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
-          if (answer) finish(null, answer);
+          if (answer) {
+            console.info("Research Tools ChatGPT response captured", {
+              characters: answer.length,
+              stableFor,
+              generationActive,
+              elapsed: Date.now() - started
+            });
+            finish(null, answer);
+          }
         }
       };
       const observer = new MutationObserver(check);
       observer.observe(document.body, { subtree: true, childList: true, characterData: true });
-      const fallbackTimer = setInterval(check, 1000);
+      const fallbackTimer = setInterval(check, 750);
       const timeoutTimer = setTimeout(() => {
         const latest = latestNewAssistantAnswer(snapshot);
         const detail = latest
-          ? "التقطت الإضافة نص الإجابة، لكن لم تتأكد من انتهاء التوليد في مربع ChatGPT."
-          : "لم تتمكن الإضافة من تحديد رسالة المساعد في صفحة ChatGPT.";
+          ? "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر بما يكفي لإرساله."
+          : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
         finish(new Error("انتهت مهلة انتظار إجابة ChatGPT. " + detail));
       }, RESPONSE_TIMEOUT_MS);
       check();
