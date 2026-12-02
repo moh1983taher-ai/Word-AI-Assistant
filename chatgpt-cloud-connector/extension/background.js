@@ -11,33 +11,74 @@ async function settings() {
 async function relay(path, init) {
   const config = await settings();
   if (!config.relayToken) throw new Error("أدخل رمز الربط في إعدادات إضافة ChatGPT.");
-  const response = await fetch(config.relayUrl + path, {
-    ...init,
-    headers: {
-      ...(init && init.headers || {}),
-      "Authorization": "Bearer " + config.relayToken,
-      ...(init && init.body ? { "Content-Type": "application/json" } : {})
-    },
-    cache: "no-store"
-  });
+  if (!config.relayUrl || config.relayUrl.includes(".example.workers.dev")) {
+    throw new Error("عنوان Worker غير محفوظ في إعدادات إضافة ChatGPT.");
+  }
+  let response;
+  try {
+    response = await fetch(config.relayUrl + path, {
+      ...init,
+      headers: {
+        ...(init && init.headers || {}),
+        "Authorization": "Bearer " + config.relayToken,
+        ...(init && init.body ? { "Content-Type": "application/json" } : {})
+      },
+      cache: "no-store"
+    });
+  } catch (error) {
+    throw new Error("تعذر الوصول إلى Worker: " + (error && error.message ? error.message : String(error)));
+  }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || ("Relay HTTP " + response.status));
+  if (!response.ok) {
+    throw new Error(data.error || ("Worker أعاد HTTP " + response.status));
+  }
   return data;
+}
+
+function respondWith(promise, sendResponse) {
+  promise.then(
+    data => sendResponse({ ok: true, ...data }),
+    error => sendResponse({ ok: false, error: error && error.message ? error.message : String(error) })
+  );
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return;
-  if (message.type === "CHATGPT_HANDOFF_NEXT") {
-    relay("/v1/next", { method: "GET" })
-      .then(data => sendResponse({ ok: true, job: data.job || null }))
-      .catch(error => sendResponse({ ok: false, error: error.message }));
+
+  if (message.type === "CHATGPT_HANDOFF_HEARTBEAT") {
+    respondWith(relay("/v1/heartbeat", {
+      method: "POST",
+      body: JSON.stringify({ composerReady: message.composerReady === true })
+    }), sendResponse);
     return true;
   }
+
+  if (message.type === "CHATGPT_HANDOFF_NEXT") {
+    respondWith(relay("/v1/next", { method: "GET" }).then(data => ({ job: data.job || null })), sendResponse);
+    return true;
+  }
+
   if (message.type === "CHATGPT_HANDOFF_READY") {
-    relay("/v1/jobs/" + encodeURIComponent(message.jobId) + "/ready", {
+    const jobId = String(message.jobId || "");
+    if (!jobId) {
+      sendResponse({ ok: false, error: "معرّف الطلب مفقود." });
+      return false;
+    }
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/ready", {
       method: "POST", body: JSON.stringify({})
-    }).then(data => sendResponse({ ok: true, ready: data.ready === true }))
-      .catch(error => sendResponse({ ok: false, error: error.message }));
+    }).then(data => ({ ready: data.ready === true })), sendResponse);
+    return true;
+  }
+
+  if (message.type === "CHATGPT_HANDOFF_RELEASE") {
+    const jobId = String(message.jobId || "");
+    if (!jobId) {
+      sendResponse({ ok: false, error: "معرّف الطلب مفقود." });
+      return false;
+    }
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/release", {
+      method: "POST", body: JSON.stringify({})
+    }).then(data => ({ released: data.released === true })), sendResponse);
     return true;
   }
 });
