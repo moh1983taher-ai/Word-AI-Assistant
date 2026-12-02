@@ -170,7 +170,9 @@
       if (claimedJobId) {
         try {
           await sendRuntimeMessage({
-            type: "CHATGPT_HANDOFF_RELEASE", jobId: claimedJobId
+            type: "CHATGPT_HANDOFF_FAIL",
+            jobId: claimedJobId,
+            error: error && error.message ? error.message : String(error)
           });
         } catch (_) {
           // Preserve the original failure; the relay may be unavailable too.
