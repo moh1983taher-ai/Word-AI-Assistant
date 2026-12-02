@@ -149,7 +149,7 @@ assert.match(source, /GROQ_REMOTE_MCP_MODELS\.indexOf\(settings\.model\)/);
 
 assert.match(source, /https:\/\/generativelanguage\.googleapis\.com\/v1beta\/interactions/);
 assert.doesNotMatch(source, /antigravity-preview|gemini-4-hydrogen|GEMINI_API_REVISION|Api-Revision/);
-assert.match(source, /model: settings\.model,[\s\S]*?input: buildResearchInput\(messages, selectedServerIds\)/);
+assert.match(source, /model: settings\.model,[\s\S]*?input: buildResearchInput\(messages, selectedServerIds, settings\.model, archiveFtsResults\)/);
 assert.match(source, /model: settings\.model,[\s\S]*?provider: "gemini"/);
 assert.ok(source.includes('"Accept": "text/event-stream"'));
 assert.match(source, /background: true,[\s\S]*?stream: true,[\s\S]*?store: true/);
@@ -173,7 +173,7 @@ assert.match(source, /requestBody\.generation_config = generationConfig/);
 assert.match(source, /defer_loading: true/);
 assert.match(
   source,
-  /function getGeminiTools\(selectedServerIds, useToolRetrieval, model\)[\s\S]*?mode: "auto",[\s\S]*?server\.id === "internet_archive" && isGeminiFlashLite\(model\)[\s\S]*?name === "ia_search_items" \|\| name === "ia_get_text"[\s\S]*?server\.tools\.slice\(\)[\s\S]*?if \(!useToolRetrieval\) return serverTools/
+  /function getGeminiTools\(selectedServerIds, useToolRetrieval, model\)[\s\S]*?mode: "auto",[\s\S]*?server\.id === "internet_archive" && isGeminiFlashLite\(model\)[\s\S]*?name === "ia_search_items" \|\| name === "ia_get_item" \|\| name === "ia_get_text"[\s\S]*?server\.tools\.slice\(\)[\s\S]*?if \(!useToolRetrieval\) return serverTools/
 );
 assert.match(
   source,
@@ -409,7 +409,7 @@ const flashLiteArchiveGeminiTool = selectionHelpers.getGeminiTools(
   ["internet_archive"], false, "gemini-3.5-flash-lite"
 )[0];
 assert.deepEqual(Array.from(flashLiteArchiveGeminiTool.allowed_tools[0].tools), [
-  "ia_search_items", "ia_get_text"
+  "ia_search_items", "ia_get_item", "ia_get_text"
 ]);
 const fullArchiveGeminiTool = selectionHelpers.getGeminiTools(
   ["internet_archive"], false, "gemini-3.6-flash"
@@ -434,7 +434,7 @@ assert.equal(selectionHelpers.getSelectedMcpServers(["shamela_direct"]).length, 
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela_direct"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 
 
-const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds, model) {");
+const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds, model, archiveFtsResults) {");
 const buildEnd = source.indexOf("  function getGroqTools(selectedServerIds) {", buildStart);
 assert.ok(buildStart >= 0 && buildEnd > buildStart, "Research prompt builder must be testable");
 const buildContextSource = [
@@ -515,7 +515,7 @@ const flashLiteArchivePrompt = buildResearchInput([
 ], ["internet_archive"], "gemini-3.5-flash-lite");
 assert.match(flashLiteArchivePrompt, /ia_search_items/);
 assert.match(flashLiteArchivePrompt, /ia_get_text/);
-assert.doesNotMatch(flashLiteArchivePrompt, /ia_get_item/);
+assert.match(flashLiteArchivePrompt, /ia_get_item/);
 const fullArchivePrompt = buildResearchInput([
   { role: "user", text: "ابحث في أرشيف الإنترنت عن الكتاب." }
 ], ["internet_archive"], "gemini-3.6-flash");
