@@ -83,6 +83,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "CHATGPT_HANDOFF_PROGRESS") {
+    const jobId = String(message.jobId || "");
+    const partialAnswer = String(message.partialAnswer || "").trim();
+    if (!jobId || !partialAnswer) {
+      sendResponse({ ok: false, error: "معرّف الطلب أو نص الإجابة الجزئية مفقود." });
+      return false;
+    }
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/progress", {
+      method: "POST",
+      body: JSON.stringify({
+        partialAnswer,
+        progress: String(message.progress || "ChatGPT ينشئ الإجابة...")
+      })
+    }).then(data => ({ updated: data.updated === true })), sendResponse);
+    return true;
+  }
+
   if (message.type === "CHATGPT_HANDOFF_RESULT") {
     const jobId = String(message.jobId || "");
     const answer = String(message.answer || "").trim();
