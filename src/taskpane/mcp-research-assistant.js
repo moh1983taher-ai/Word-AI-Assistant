@@ -1760,6 +1760,12 @@
         const answer = String(update && update.answer || "");
         bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
       };
+      const onChatGPTProgress = function (update) {
+        if (!pending || typeof bridge.updatePendingMessage !== "function") return;
+        const progress = String(update && update.progress || "ChatGPT ينشئ الإجابة...");
+        const answer = String(update && update.answer || "");
+        bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
+      };
 
       const cloudPromise = cloudServerIds.length
         ? callCloudResearch(history, settings, cloudServerIds)
@@ -1771,7 +1777,7 @@
           })
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
-        ? window.ChatGPTWordBridge.preparePrompt(question)
+        ? window.ChatGPTWordBridge.preparePrompt(question, { onProgress: onChatGPTProgress })
         : Promise.resolve(null);
       const outcomes = await Promise.all([
         Promise.resolve(cloudPromise).then(value => ({ value }), error => ({ error })),
@@ -1787,8 +1793,10 @@
       const partialSources = directError && Array.isArray(directError.sources) ? directError.sources : [];
 
       const chatgptAnswer = String(chatgptOutcome.value && chatgptOutcome.value.answer || "").trim();
+      const chatgptPartialAnswer = String(chatgptOutcome.error && chatgptOutcome.error.partialAnswer || "").trim();
       const chatgptCompleted = Boolean(chatgptOutcome.value && chatgptOutcome.value.ready && chatgptAnswer);
-      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptCompleted) {
+      const chatgptHasAnswer = chatgptCompleted || Boolean(chatgptPartialAnswer);
+      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptHasAnswer) {
         throw chatgptOutcome.error || directError || cloudOutcome.error ||
           new Error("تعذر إكمال الطلب في المصادر المختارة.");
       }
@@ -1810,6 +1818,9 @@
       if (chatgptCompleted) {
         sections.push("### إجابة ChatGPT\n\n" + chatgptAnswer);
         allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
+      } else if (chatgptPartialAnswer) {
+        sections.push("### إجابة جزئية من ChatGPT\n\n" + chatgptPartialAnswer);
+        allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
       }
       if (cloudOutcome.value) {
         sections.push("### نتائج البحث السحابي\n\n" +
@@ -1823,8 +1834,8 @@
       if (cloudOutcome.error && directResult) {
         warnings.push("تعذر إكمال مصدر البحث السحابي: " + String(cloudOutcome.error.message || cloudOutcome.error));
       }
-      if (chatgptOutcome.error && (cloudOutcome.value || directResult)) {
-        warnings.push("تعذر تجهيز الطلب في ChatGPT: " + String(chatgptOutcome.error.message || chatgptOutcome.error));
+      if (chatgptOutcome.error && (cloudOutcome.value || directResult || chatgptPartialAnswer)) {
+        warnings.push("تعذر إكمال استقبال إجابة ChatGPT: " + String(chatgptOutcome.error.message || chatgptOutcome.error));
       }
       if (warnings.length) sections.push("**تنبيهات:**\n" + warnings.map(item => "- " + item).join("\n"));
 
@@ -1833,7 +1844,7 @@
       pending = null;
       bridge.appendAssistantMessage(chatId, answer, {
         sources: allSources,
-        provider: chatgptCompleted
+        provider: chatgptHasAnswer
           ? "chatgpt-handoff"
           : (directResult || partialAnswer
             ? (cloudOutcome.value ? "mixed" : "shamela-direct")
