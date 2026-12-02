@@ -1,12 +1,12 @@
-/* User-mediated handoff to the signed-in ChatGPT browser tab. */
+/* Automatic send-and-return bridge to the signed-in ChatGPT browser tab. */
 (function attachChatGPTWordBridge(root) {
   "use strict";
   if (root.ChatGPTWordBridge) return;
 
   const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
-  const POLL_INTERVAL_MS = 1200;
-  const MAX_WAIT_MS = 120000;
+  const POLL_INTERVAL_MS = 1500;
+  const MAX_WAIT_MS = 360000;
 
   function savedToken() {
     try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
@@ -128,10 +128,14 @@
     while (Date.now() - started < MAX_WAIT_MS) {
       await sleep(POLL_INTERVAL_MS);
       const job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
-      if (job.state === "prompt_ready") return { ready: true, jobId: accepted.jobId };
-      if (job.state === "failed") throw new Error(job.error || "تعذر تجهيز الطلب في ChatGPT.");
+      if (job.state === "completed") {
+        const answer = String(job.answer || "").trim();
+        if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
+        return { ready: true, jobId: accepted.jobId, answer: answer };
+      }
+      if (job.state === "failed") throw new Error(job.error || "تعذر إرسال السؤال أو استلام إجابة ChatGPT.");
     }
-    throw new Error("لم يصل تأكيد تجهيز الطلب. تحقق من فتح ChatGPT وتثبيت الإضافة.");
+    throw new Error("انتهت مهلة انتظار إجابة ChatGPT. تحقق من بقاء تبويب ChatGPT مفتوحًا.");
   }
 
   root.ChatGPTWordBridge = Object.freeze({ getStatus, preparePrompt });
