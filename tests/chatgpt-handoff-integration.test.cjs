@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.2");
+assert.equal(manifest.version, "0.4.3");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -112,5 +112,14 @@ has(readme, "ينقل أجزاء الإجابة إلى Word أثناء تولي�
 has(readme, "يستقبل Word الأجزاء المتتابعة ويحدّث رسالة الانتظار");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
+
+has(contentScript, "const BLOCK_TEXT_TAGS = new Set");
+has(contentScript, "function normalizeCapturedText(value)");
+has(contentScript, "function extractStructuredText(node)");
+has(contentScript, 'if (tag === "BR") return "\\n";');
+has(contentScript, 'if (tag === "LI") {');
+has(contentScript, 'cells.join(" | ")');
+has(contentScript, "normalizeCapturedText(extractStructuredText(clone))");
+has(contentScript, 'usefulLinks.map(item => "- [" + (item.label || item.href) + "](" + item.href + ")").join("\\n")');
 
 console.log("ChatGPT automatic send-and-reply integration tests passed.");
