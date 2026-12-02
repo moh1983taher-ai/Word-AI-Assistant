@@ -894,7 +894,7 @@
       script.src = url;
       timer = window.setTimeout(function () {
         finish(new Error("انتهت مهلة البحث داخل الكتاب على " + host + "."));
-      }, 45000);
+      }, 12000);
       (document.head || document.documentElement).appendChild(script);
     });
   }
@@ -1001,7 +1001,7 @@
         items[index].page_results = await resolveArchiveItemPages(items[index], query);
       }
     };
-    const workerCount = Math.min(3, items.length);
+    const workerCount = Math.min(4, items.length);
     const workers = [];
     for (let index = 0; index < workerCount; index += 1) workers.push(worker());
     await Promise.all(workers);
