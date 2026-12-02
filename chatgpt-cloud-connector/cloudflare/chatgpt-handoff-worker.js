@@ -50,8 +50,6 @@ export default {
     }
     if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
     if (!env.DB || !env.RELAY_TOKEN) return json({ error: "Worker is not configured" }, 500, origin);
-    await ensureSchema(env.DB);
-
     const url = new URL(request.url);
     const path = url.pathname;
     const now = Date.now();
