@@ -26,12 +26,12 @@
   const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]';
   const TURN_SELECTOR = '[data-testid^="conversation-turn-"]';
   const FALLBACK_MESSAGE_SELECTORS = [
-    'main article',
-    'main [role="article"]',
     'main [data-message-id]',
     'main .markdown',
     'main [class*="markdown"]',
-    'main [class*="prose"]'
+    'main [class*="prose"]',
+    'main article',
+    'main [role="article"]'
   ];
   const RESPONSE_TIMEOUT_MS = 360000;
   let busy = false;
@@ -248,11 +248,11 @@
     // Fallback for layouts without explicit assistant-role markers. Skip the
     // newly submitted user turn itself, then accept the following new turn.
     const nodes = assistantNodes();
-    const normalizedPrompt = String(expectedPrompt || "").replace(/\\s+/g, " ").trim();
+    const normalizedPrompt = String(expectedPrompt || "").replace(/\s+/g, " ").trim();
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
       const text = readAssistantText(node);
-      const normalizedText = text.replace(/\\s+/g, " ").trim();
+      const normalizedText = text.replace(/\s+/g, " ").trim();
       if (normalizedPrompt &&
           (normalizedText === normalizedPrompt ||
            normalizedText.startsWith(normalizedPrompt + " "))) continue;
