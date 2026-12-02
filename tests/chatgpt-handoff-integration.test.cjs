@@ -32,7 +32,7 @@ assert.match(bridge, /credentials:\s*"omit"/);
 assert.match(bridge, /\/v1\/jobs/);
 assert.match(background, /CHATGPT_HANDOFF_NEXT/);
 assert.match(background, /CHATGPT_HANDOFF_HEARTBEAT/);
-assert.match(background, /CHATGPT_HANDOFF_RELEASE/);
+assert.match(background, /CHATGPT_HANDOFF_FAIL/);
 assert.match(content, /CHATGPT_HANDOFF_HEARTBEAT/);
 assert.match(content, /composerReady: Boolean\(composer\)/);
 assert.match(content, /fillComposer\(composer, String\(response\.job\.prompt/);
