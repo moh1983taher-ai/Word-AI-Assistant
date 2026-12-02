@@ -1750,8 +1750,9 @@
           (settings.provider === "groq" ? "Groq" : "Gemini")
         : (directNames.join(" و") || "مصدر البحث");
       pending = bridge.addPendingMessage(chatId,
-        (useChatGPTDirect ? "يُرسل السؤال إلى ChatGPT وينتظر الإجابة من " : "يُنفّذ البحث في ") +
-        selectedServerLabels + " عبر " + providerName + "…");
+        useChatGPTDirect
+          ? "يرسل السؤال إلى ChatGPT وينتظر عودة الإجابة إلى أدوات الباحث…"
+          : "يُنفّذ البحث في " + selectedServerLabels + " عبر " + providerName + "…");
 
       const onShamelaProgress = function (update) {
         if (!pending || typeof bridge.updatePendingMessage !== "function") return;
