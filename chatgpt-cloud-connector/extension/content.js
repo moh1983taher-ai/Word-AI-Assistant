@@ -303,6 +303,147 @@
     setTimeout(() => notice.remove(), isError ? 20000 : 9000);
   }
 
+  function showCaptureDiagnostic(report) {
+    const old = document.getElementById("research-tools-chatgpt-capture-diagnostic");
+    if (old) old.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "research-tools-chatgpt-capture-diagnostic";
+    overlay.dir = "rtl";
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;" +
+      "justify-content:center;padding:18px;background:rgba(15,23,42,.55)";
+
+    const panel = document.createElement("section");
+    panel.style.cssText =
+      "width:min(620px,100%);max-height:82vh;overflow:auto;box-sizing:border-box;" +
+      "padding:20px;border-radius:14px;background:#fff;color:#172033;" +
+      "box-shadow:0 18px 60px #0005;font:14px/1.7 Segoe UI,Tahoma,sans-serif";
+
+    const title = document.createElement("h2");
+    title.textContent = "اختبار التقاط إجابة ChatGPT";
+    title.style.cssText = "margin:0 0 12px;font-size:18px";
+
+    const summary = document.createElement("div");
+    summary.style.cssText = "font-weight:700;margin-bottom:10px";
+    summary.textContent = report.turnAnswerLength > 0
+      ? "نجح التقاط إجابة آخر سؤال من صفحة ChatGPT."
+      : (report.latestAnswerLength > 0
+        ? "النص موجود، لكن تعذّر ربطه بآخر سؤال."
+        : "فشل التقاط نص الإجابة من محدد رسائل المساعد.");
+
+    const details = document.createElement("pre");
+    details.style.cssText =
+      "white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;" +
+      "padding:12px;border-radius:8px;font:13px/1.7 Segoe UI,Tahoma,sans-serif";
+    details.textContent = [
+      "عناصر رسائل المساعد: " + report.assistantCount,
+      "العناصر المرئية: " + report.visibleAssistantCount,
+      "طول آخر إجابة قابلة للقراءة: " + report.latestAnswerLength + " حرفًا",
+      "طول الإجابة المرتبطة بآخر سؤال: " + report.turnAnswerLength + " حرفًا",
+      "اتصال Cloudflare Worker: " + (report.workerReachable ? "نجح" : "فشل"),
+      "الإضافة معروفة لدى العامل: " + (report.extensionSeen ? "نعم" : "لا"),
+      "مربع كتابة ChatGPT: " + (report.composerReady ? "جاهز" : "غير مكتشف"),
+      report.workerError ? "تفصيل الاتصال: " + report.workerError : ""
+    ].filter(Boolean).join("\n");
+
+    const previewTitle = document.createElement("div");
+    previewTitle.textContent = "عينة النص الذي التقطته الإضافة:";
+    previewTitle.style.cssText = "font-weight:600;margin:12px 0 6px";
+
+    const preview = document.createElement("pre");
+    preview.style.cssText =
+      "white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;" +
+      "padding:12px;border:1px solid #cbd5e1;border-radius:8px;" +
+      "font:13px/1.7 Segoe UI,Tahoma,sans-serif";
+    preview.textContent = report.preview || "لا يوجد نص ملتقط.";
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "إغلاق";
+    close.style.cssText =
+      "margin-top:14px;padding:9px 18px;border:0;border-radius:8px;" +
+      "background:#145b55;color:#fff;cursor:pointer;font:600 14px Segoe UI,Tahoma,sans-serif";
+    close.addEventListener("click", () => overlay.remove());
+
+    panel.append(title, summary, details, previewTitle, preview, close);
+    overlay.appendChild(panel);
+    overlay.addEventListener("click", event => {
+      if (event.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  async function runCaptureDiagnostic(button) {
+    if (button) {
+      button.disabled = true;
+      button.textContent = "يفحص الالتقاط...";
+    }
+    try {
+      const nodes = assistantNodes();
+      const visibleNodes = nodes.filter(isVisible);
+      let latestAnswer = "";
+      for (let i = visibleNodes.length - 1; i >= 0; i -= 1) {
+        latestAnswer = readAssistantText(visibleNodes[i]);
+        if (latestAnswer) break;
+      }
+
+      // Use the exact same turn-aware resolver as the live handoff, with an
+      // empty baseline so the latest visible user turn is treated as submitted.
+      const turnMatch = latestNewAssistantAnswer({
+        nodes: new Set(),
+        users: new Set(),
+        textByNode: new Map()
+      });
+      let worker = null;
+      let workerError = "";
+      try {
+        worker = await sendRuntimeMessage({ type: "CHATGPT_HANDOFF_DIAGNOSTIC" });
+      } catch (error) {
+        workerError = error && error.message ? error.message : String(error);
+      }
+
+      showCaptureDiagnostic({
+        assistantCount: nodes.length,
+        visibleAssistantCount: visibleNodes.length,
+        latestAnswerLength: latestAnswer.length,
+        turnAnswerLength: turnMatch && turnMatch.text ? turnMatch.text.length : 0,
+        preview: String(turnMatch && turnMatch.text || latestAnswer).slice(0, 1200),
+        workerReachable: Boolean(worker && worker.workerReachable),
+        extensionSeen: Boolean(worker && worker.extensionSeen),
+        composerReady: Boolean(worker && worker.composerReady),
+        workerError
+      });
+    } catch (error) {
+      showCaptureDiagnostic({
+        assistantCount: 0, visibleAssistantCount: 0, latestAnswerLength: 0,
+        turnAnswerLength: 0, preview: "",
+        workerReachable: false, extensionSeen: false, composerReady: false,
+        workerError: error && error.message ? error.message : String(error)
+      });
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = "اختبار التقاط الرد";
+      }
+    }
+  }
+
+  function installCaptureDiagnosticButton() {
+    if (!document.body || document.getElementById("research-tools-chatgpt-capture-test")) return;
+    const button = document.createElement("button");
+    button.id = "research-tools-chatgpt-capture-test";
+    button.type = "button";
+    button.textContent = "اختبار التقاط الرد";
+    button.title = "يفحص هل تستطيع الإضافة قراءة آخر إجابة ظاهرة والاتصال بالعامل السحابي";
+    button.style.cssText =
+      "position:fixed;left:18px;bottom:78px;z-index:2147483000;" +
+      "padding:10px 14px;border:0;border-radius:9px;background:#155e75;color:#fff;" +
+      "box-shadow:0 4px 16px #0003;cursor:pointer;font:600 13px Segoe UI,Tahoma,sans-serif";
+    button.addEventListener("click", () => runCaptureDiagnostic(button));
+    document.body.appendChild(button);
+  }
+
   function reportError(error) {
     const message = error && error.message ? error.message : String(error || "خطأ غير معروف");
     if (message === lastReportedError) return;
@@ -433,6 +574,9 @@
       busy = false;
     }
   }
+
+  // A visible one-click test confirms DOM capture separately from job delivery.
+  installCaptureDiagnosticButton();
 
   // Presence is reported even when the ChatGPT composer is temporarily absent.
   setInterval(heartbeat, 12000);
