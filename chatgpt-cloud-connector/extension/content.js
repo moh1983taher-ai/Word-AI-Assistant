@@ -14,12 +14,23 @@
     '[contenteditable="true"][data-placeholder]',
     'textarea[placeholder]'
   ];
-
+  const SEND_SELECTORS = [
+    'button[data-testid="send-button"]',
+    'button[aria-label="Send prompt"]',
+    'button[aria-label="Send message"]',
+    'button[aria-label="إرسال"]',
+    'form button[type="submit"]',
+    'button[aria-label*="Send"]',
+    'button[aria-label*="إرسال"]'
+  ];
+  const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]';
+  const RESPONSE_TIMEOUT_MS = 360000;
   let busy = false;
   let heartbeatBusy = false;
   let lastReportedError = "";
 
   function isVisible(element) {
+    if (!element) return false;
     const style = window.getComputedStyle(element);
     const rect = element.getBoundingClientRect();
     return style.display !== "none" &&
@@ -40,8 +51,7 @@
 
   function findComposer() {
     for (const selector of COMPOSER_SELECTORS) {
-      const candidates = document.querySelectorAll(selector);
-      for (const element of candidates) {
+      for (const element of document.querySelectorAll(selector)) {
         if (isEditable(element) && isVisible(element)) return element;
       }
     }
@@ -62,15 +72,12 @@
       }
       descriptor.set.call(element, prompt);
     } else {
-      // Use the browser editing command first so the site's editor receives a
-      // normal editing operation; use a DOM fallback for editors that reject it.
       try {
         document.execCommand("selectAll", false, null);
         document.execCommand("insertText", false, prompt);
-      } catch (_) {
-        // The fallback below handles editors that do not support execCommand.
-      }
-      if (!String(element.textContent || "").includes(prompt)) {
+      } catch (_) {}
+      const current = String(element.innerText || element.textContent || "");
+      if (!current.includes(prompt)) {
         element.replaceChildren(document.createTextNode(prompt));
       }
     }
@@ -82,10 +89,141 @@
 
     const visibleText = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
       ? element.value
-      : element.textContent;
+      : (element.innerText || element.textContent);
     if (!String(visibleText || "").includes(prompt)) {
       throw new Error("لم يثبت نص السؤال داخل مربع كتابة ChatGPT.");
     }
+  }
+
+  function findSendButton(composer) {
+    const form = composer && composer.closest("form");
+    for (const selector of SEND_SELECTORS) {
+      for (const button of document.querySelectorAll(selector)) {
+        if (!isVisible(button) || button.disabled ||
+            button.getAttribute("aria-disabled") === "true") continue;
+        if (form && button.closest("form") && button.closest("form") !== form) continue;
+        return button;
+      }
+    }
+    return null;
+  }
+
+  function waitForSendButton(composer, timeoutMs) {
+    const started = Date.now();
+    return new Promise((resolve, reject) => {
+      const timer = setInterval(() => {
+        const button = findSendButton(composer);
+        if (button) {
+          clearInterval(timer);
+          resolve(button);
+        } else if (Date.now() - started > timeoutMs) {
+          clearInterval(timer);
+          reject(new Error("لم يظهر زر إرسال ChatGPT بعد إدراج السؤال."));
+        }
+      }, 250);
+    });
+  }
+
+  function assistantNodes() {
+    return Array.from(document.querySelectorAll(ASSISTANT_SELECTOR));
+  }
+
+  function readAssistantText(node) {
+    if (!node) return "";
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll("button,svg,[role='toolbar'],[data-testid*='actions']").forEach(el => el.remove());
+    const text = String(clone.innerText || clone.textContent || "").replace(/\u00a0/g, " ").trim();
+    if (!text) return "";
+
+    const links = [];
+    clone.querySelectorAll("a[href]").forEach(anchor => {
+      const href = String(anchor.href || "").trim();
+      const label = String(anchor.innerText || anchor.textContent || "").trim();
+      if (/^https?:\/\//i.test(href) && !links.some(item => item.href === href)) {
+        links.push({ href, label });
+      }
+    });
+    const usefulLinks = links.slice(0, 30)
+      .filter(item => item.href && !text.includes(item.href));
+    return text + (usefulLinks.length
+      ? "\n\nروابط وإحالات من الإجابة:\n" +
+        usefulLinks.map(item => "- " + (item.label || item.href) + ": " + item.href).join("\n")
+      : "");
+  }
+
+  function snapshotAssistantMessages() {
+    const nodes = assistantNodes();
+    return {
+      nodes: new Set(nodes),
+      textByNode: new Map(nodes.map(node => [node, readAssistantText(node)]))
+    };
+  }
+
+  function latestNewAssistantAnswer(snapshot) {
+    const nodes = assistantNodes();
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i];
+      const text = readAssistantText(node);
+      const changed = !snapshot.nodes.has(node) ||
+        snapshot.textByNode.get(node) !== text;
+      if (changed && text.length > 0) return { node, text };
+    }
+    return null;
+  }
+
+  function isGenerating() {
+    const selectors = [
+      'button[data-testid="stop-button"]',
+      'button[aria-label*="Stop"]',
+      'button[aria-label*="إيقاف"]',
+      '[data-testid="stop-button"]'
+    ];
+    return selectors.some(selector =>
+      Array.from(document.querySelectorAll(selector)).some(isVisible)
+    );
+  }
+
+  function waitForAssistantResponse(snapshot) {
+    return new Promise((resolve, reject) => {
+      let lastNode = null;
+      let lastText = "";
+      let stableSince = 0;
+      let settled = false;
+
+      const cleanup = () => {
+        observer.disconnect();
+        clearInterval(fallbackTimer);
+        clearTimeout(timeoutTimer);
+      };
+      const finish = (error, answer) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve(answer);
+      };
+      const check = () => {
+        const latest = latestNewAssistantAnswer(snapshot);
+        if (!latest) return;
+        if (latest.node !== lastNode || latest.text !== lastText) {
+          lastNode = latest.node;
+          lastText = latest.text;
+          stableSince = Date.now();
+          return;
+        }
+        if (!isGenerating() && stableSince && Date.now() - stableSince >= 3500) {
+          const answer = latest.text.trim();
+          if (answer) finish(null, answer);
+        }
+      };
+      const observer = new MutationObserver(check);
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      const fallbackTimer = setInterval(check, 1000);
+      const timeoutTimer = setTimeout(() => {
+        finish(new Error("انتهت مهلة انتظار إجابة ChatGPT دون اكتمال رد قابل للاستلام."));
+      }, RESPONSE_TIMEOUT_MS);
+      check();
+    });
   }
 
   function showNotice(message, isError) {
@@ -97,13 +235,13 @@
     notice.dir = "rtl";
     notice.setAttribute("role", "status");
     notice.style.cssText =
-      "position:fixed;z-index:2147483647;bottom:18px;right:18px;max-width:420px;" +
+      "position:fixed;z-index:2147483647;bottom:18px;right:18px;max-width:440px;" +
       "padding:12px 16px;border-radius:10px;" +
       "background:" + (isError ? "#9f2d2d" : "#145b55") + ";" +
       "color:#fff;font:14px/1.6 Segoe UI,Tahoma,sans-serif;" +
       "box-shadow:0 6px 24px #0003";
     document.body.appendChild(notice);
-    setTimeout(() => notice.remove(), isError ? 15000 : 10000);
+    setTimeout(() => notice.remove(), isError ? 20000 : 9000);
   }
 
   function reportError(error) {
@@ -111,7 +249,7 @@
     if (message === lastReportedError) return;
     lastReportedError = message;
     console.warn("Research Tools ChatGPT handoff:", message);
-    showNotice("تعذر تجهيز الطلب في ChatGPT: " + message, true);
+    showNotice("تعذر إرسال السؤال أو استلام الإجابة: " + message, true);
   }
 
   async function sendRuntimeMessage(message) {
@@ -141,43 +279,60 @@
     }
   }
 
+  async function processJob(job, composer) {
+    const jobId = String(job && job.id || "");
+    if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
+    let shouldFail = true;
+    try {
+      const prompt = String(job.prompt || "").trim();
+      if (!prompt) throw new Error("وصل سؤال فارغ من أدوات الباحث.");
+
+      const before = snapshotAssistantMessages();
+      fillComposer(composer, prompt);
+
+      const ready = await sendRuntimeMessage({
+        type: "CHATGPT_HANDOFF_READY", jobId
+      });
+      if (!ready.ready) throw new Error("لم يؤكد العامل السحابي تجهيز الطلب.");
+
+      const sendButton = await waitForSendButton(composer, 10000);
+      sendButton.click();
+      showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
+
+      const answer = await waitForAssistantResponse(before);
+      const stored = await sendRuntimeMessage({
+        type: "CHATGPT_HANDOFF_RESULT",
+        jobId,
+        answer
+      });
+      if (!stored.completed) throw new Error("وصل رد ChatGPT، لكن تعذر إعادته إلى أدوات الباحث.");
+      shouldFail = false;
+      lastReportedError = "";
+      showNotice("اكتملت إجابة ChatGPT ووصلت إلى محادثة أدوات الباحث.", false);
+    } catch (error) {
+      if (shouldFail) {
+        try {
+          await sendRuntimeMessage({
+            type: "CHATGPT_HANDOFF_FAIL",
+            jobId,
+            error: error && error.message ? error.message : String(error)
+          });
+        } catch (_) {}
+      }
+      throw error;
+    }
+  }
+
   async function poll() {
     if (busy) return;
     const composer = findComposer();
     if (!composer) return;
 
     busy = true;
-    let claimedJobId = "";
     try {
       const response = await sendRuntimeMessage({ type: "CHATGPT_HANDOFF_NEXT" });
-      if (!response.job) return;
-
-      claimedJobId = String(response.job.id || "");
-      if (!claimedJobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
-      fillComposer(composer, String(response.job.prompt || ""));
-
-      const ready = await sendRuntimeMessage({
-        type: "CHATGPT_HANDOFF_READY", jobId: claimedJobId
-      });
-      if (!ready.ready) throw new Error("لم يؤكد العامل السحابي تجهيز الطلب.");
-      claimedJobId = "";
-      lastReportedError = "";
-      showNotice(
-        "تم تجهيز الطلب من أدوات الباحث. راجع النص، واختر التطبيق المطلوب من @ إن لزم، ثم اضغط إرسال بنفسك.",
-        false
-      );
+      if (response.job) await processJob(response.job, composer);
     } catch (error) {
-      if (claimedJobId) {
-        try {
-          await sendRuntimeMessage({
-            type: "CHATGPT_HANDOFF_FAIL",
-            jobId: claimedJobId,
-            error: error && error.message ? error.message : String(error)
-          });
-        } catch (_) {
-          // Preserve the original failure; the relay may be unavailable too.
-        }
-      }
       reportError(error);
     } finally {
       busy = false;
@@ -185,7 +340,6 @@
   }
 
   // Presence is reported even when the ChatGPT composer is temporarily absent.
-  // Polling for queued prompts remains gated on a real, visible editable composer.
   setInterval(heartbeat, 12000);
   setInterval(poll, 1800);
   heartbeat();
