@@ -64,8 +64,11 @@ export default {
       if (!allowedOrigin(origin)) return new Response(null, { status: 403 });
       return new Response(null, { headers: corsHeaders(origin) });
     }
-    if (!allowedOrigin(origin)) {
-      return json({ error: "Origin not allowed" }, 403, origin);
+    // Requests from the Chrome extension service worker may arrive without
+    // an Origin header. Such requests are still protected by the Bearer token
+    // check below. When a browser Origin is present, keep enforcing the allowlist.
+    if (origin && !allowedOrigin(origin)) {
+      return json({ error: "Origin not allowed: " + origin }, 403, origin);
     }
     if (!env.DB || !env.RELAY_TOKEN) {
       return json({ error: "Worker is not configured" }, 500, origin);
