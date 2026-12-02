@@ -38,6 +38,18 @@ function authorized(request, env) {
 // Keep the presence record separate from the legacy extension heartbeat table.
 // This also lets existing D1 databases upgrade without a manual ALTER TABLE.
 let presenceTableReady = false;
+let resultsTableReady = false;
+async function ensureResultsTable(db) {
+  if (resultsTableReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_results (" +
+    "id TEXT PRIMARY KEY, " +
+    "answer TEXT NOT NULL, " +
+    "created_at INTEGER NOT NULL)"
+  ).run();
+  resultsTableReady = true;
+}
+
 async function ensurePresenceTable(db) {
   if (presenceTableReady) return;
   await db.prepare(
@@ -140,11 +152,35 @@ export default {
     const failMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/fail$/i);
     if (request.method === "POST" && failMatch) {
       const body = await request.json().catch(() => ({}));
-      const error = String(body.error || "تعذر إدراج الطلب في مربع الكتابة.").slice(0, 500);
+      const error = String(body.error || "تعذر إكمال طلب ChatGPT.").slice(0, 500);
       const result = await env.DB.prepare(
-        "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='delivered'"
+        "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state IN ('delivered','prompt_ready')"
       ).bind(error, now, failMatch[1]).run();
       return json({ failed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+    }
+
+    const resultMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/result$/i);
+    if (request.method === "POST" && resultMatch) {
+      const body = await request.json().catch(() => ({}));
+      const answer = String(body.answer || "").trim();
+      if (!answer) return json({ error: "ChatGPT returned an empty answer" }, 400, origin);
+      if (answer.length > 200000) return json({ error: "ChatGPT answer is too long" }, 413, origin);
+      const job = await env.DB.prepare(
+        "SELECT state FROM chatgpt_handoff_jobs WHERE id=?"
+      ).bind(resultMatch[1]).first();
+      if (!job) return json({ error: "Job not found" }, 404, origin);
+      if (job.state !== "prompt_ready" && job.state !== "delivered") {
+        return json({ error: "Job is not waiting for a ChatGPT answer" }, 409, origin);
+      }
+      await ensureResultsTable(env.DB);
+      await env.DB.prepare(
+        "INSERT INTO chatgpt_handoff_results (id,answer,created_at) VALUES (?,?,?) " +
+        "ON CONFLICT(id) DO UPDATE SET answer=excluded.answer,created_at=excluded.created_at"
+      ).bind(resultMatch[1], answer, now).run();
+      await env.DB.prepare(
+        "UPDATE chatgpt_handoff_jobs SET state='completed',error=NULL,updated_at=? WHERE id=?"
+      ).bind(now, resultMatch[1]).run();
+      return json({ completed: true }, 200, origin);
     }
 
     const jobMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)$/i);
@@ -153,6 +189,13 @@ export default {
         "SELECT id,state,created_at,updated_at,error FROM chatgpt_handoff_jobs WHERE id=?"
       ).bind(jobMatch[1]).first();
       if (!job) return json({ error: "Job not found" }, 404, origin);
+      if (job.state === "completed") {
+        await ensureResultsTable(env.DB);
+        const result = await env.DB.prepare(
+          "SELECT answer FROM chatgpt_handoff_results WHERE id=?"
+        ).bind(jobMatch[1]).first();
+        return json({ ...job, answer: String(result && result.answer || "") }, 200, origin);
+      }
       return json(job, 200, origin);
     }
 

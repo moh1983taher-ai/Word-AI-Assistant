@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Handoff for Research Tools",
-  "version": "0.2.0",
-  "description": "Transfers prompts from Research Tools into the signed-in ChatGPT composer, with explicit connection and composer readiness checks.",
+  "version": "0.3.0",
+  "description": "Automatically submits Research Tools prompts to the signed-in ChatGPT tab and returns completed answers.",
   "permissions": [
     "storage"
   ],
