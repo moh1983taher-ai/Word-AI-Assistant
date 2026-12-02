@@ -63,7 +63,7 @@
     });
   }
 
-  async function token() { return savedToken() || askForToken(); }
+  async function token() { return (savedToken() && savedBaseUrl()) ? savedToken() : askForToken(); }
   async function request(path, init) {
     const secret = await token();
     const baseUrl = savedBaseUrl();
