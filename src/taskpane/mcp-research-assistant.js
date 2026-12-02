@@ -984,6 +984,24 @@
     }).filter(function (match) { return match.text || match.pages.length; });
   }
 
+  function getArchivePageResolutionStatus(matches, insideResult) {
+    const rows = Array.isArray(matches) ? matches : [];
+    const result = insideResult || {};
+    if (result.error) return "unavailable";
+    if (!rows.length && result.indexed === false) return "unindexed";
+    const hasAssertedPage = rows.some(function (match) {
+      return Array.isArray(match.pages) && match.pages.some(function (page) {
+        return page.pageNumberType === "asserted";
+      });
+    });
+    if (hasAssertedPage) return "resolved";
+    const hasAnyPage = rows.some(function (match) {
+      return Array.isArray(match.pages) && match.pages.length > 0;
+    });
+    if (hasAnyPage) return "index_only";
+    return rows.length ? "unmapped" : "no_matches";
+  }
+
   async function resolveArchiveItemPages(item, query) {
     const identifier = String(item && item.identifier || "").trim();
     if (!identifier) return { status: "unavailable", error: "معرّف الكتاب غير متاح." };
@@ -1005,11 +1023,7 @@
       }
       const inside = await insidePromise;
       const matches = mapArchiveInsideMatches(inside.result.matches, identifier, pageMap);
-      const hasAssertedPage = matches.some(function (match) {
-        return match.pages.some(function (page) { return page.pageNumberType === "asserted"; });
-      });
-      const hasAnyPage = matches.some(function (match) { return match.pages.length > 0; });
-      const status = hasAssertedPage ? "resolved" : (hasAnyPage ? "index_only" : (matches.length ? "unmapped" : "no_matches"));
+      const status = getArchivePageResolutionStatus(matches, inside.result);
       return {
         status: status,
         source: "Archive.org Search Inside + BookReader scandata",
@@ -1018,6 +1032,7 @@
         totalMatches: Array.isArray(inside.result.matches) ? inside.result.matches.length : 0,
         scandataFile: scandataFile ? scandataFile.name : "",
         scandataError: scandataError,
+        searchError: inside.result && inside.result.error ? String(inside.result.error) : "",
         matches: matches
       };
     } catch (error) {
@@ -1062,7 +1077,7 @@
             status:pageResults.status,
             source:pageResults.source,
             totalMatches:pageResults.totalMatches,
-            error:pageResults.error || pageResults.scandataError || "",
+            error:pageResults.error || pageResults.searchError || pageResults.scandataError || "",
             matches:(Array.isArray(pageResults.matches)?pageResults.matches:[]).map(function(match){
               return {text:match.text,pageNumber:match.pageNumber,pageNumberType:match.pageNumberType,
                 pageIndex:match.pageIndex,pageUrl:match.pageUrl,pages:match.pages};
@@ -1178,7 +1193,7 @@
           : "- في أرشيف الإنترنت، ابدأ بـ ia_search_items للبحث في فهرس المواد وتثبيت معرّف الكتاب، ثم استفد من نتائج FTS التمهيدية إن أُرفقت للعثور على الملف وmatch_url؛ نتائج FTS استكشافية لا تكفي للاقتباس. استدعِ ia_get_item للكتب الأشد صلة (ثلاثة معرّفات في البداية، مع تقديم الكتاب الذي عيّنه المستخدم) للتحقق من العنوان والمؤلف وبيانات volume وقائمة الملفات؛ طابق file_basename مع اسم ملف DjVuTXT الفعلي، ولا تفترض أن candidate_text_file صحيح قبل مطابقته بالبيانات. بعد ذلك استخدم ia_get_text على الملف المحدد ومعامل find لقراءة النص وسياقه القريب. إذا تعددت ملفات OCR فميّز الجزء من بيانات الكتاب أو اسم الملف الصريح ولا تخلط بين الأجزاء. اجعل max_files لا يتجاوز 10 وmax_chars لا يتجاوز 6000 حرف."
       ] : []),
       ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
-        "- عند وجود page_results، استخدم مواضع Search Inside وروابط pageUrl. إذا كان status=resolved وpageNumberType=asserted فالرقم هو رقم الصفحة الذي يعرضه BookReader وفق scandata.xml؛ هذا اعتماد على بيانات العارض وليس تحققًا بصريًا من صورة الورقة. وإذا كان status=index_only أو pageNumberType=index فهو فهرس n لا رقم مطبوع. لا تحوّل فهرس العارض إلى رقم مطبوع بالتخمين، وأرفق match_url وpageUrl عند توفرهما."
+        "- عند وجود page_results، استخدم مواضع Search Inside وروابط pageUrl. إذا كان status=resolved وpageNumberType=asserted فالرقم هو رقم الصفحة الذي يعرضه BookReader وفق scandata.xml؛ هذا اعتماد على بيانات العارض وليس تحققًا بصريًا من صورة الورقة. وإذا كان status=index_only أو pageNumberType=index فهو فهرس n لا رقم مطبوع. أما unindexed فمعناه أن الكتاب غير مفهرس نصيًا، وno_matches يعني أن البحث لم يجد موضعًا، وunavailable يعني تعذر البحث تقنيًا؛ فلا تعرض أيًا منها على أنه دليل على عدم وجود النص. لا تحوّل فهرس العارض إلى رقم مطبوع بالتخمين، وأرفق match_url وpageUrl عند توفرهما."
       ] : []),
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
