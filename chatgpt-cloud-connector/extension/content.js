@@ -188,11 +188,75 @@
     };
   }
 
+  // Keep semantic paragraph, heading, and list boundaries when ChatGPT exposes
+  // its answer through nested prose containers rather than the older message DOM.
+  const BLOCK_TEXT_TAGS = new Set([
+    "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DL", "DIV", "DT",
+    "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6",
+    "HEADER", "MAIN", "OL", "P", "SECTION", "TABLE", "TBODY", "TFOOT",
+    "THEAD", "UL"
+  ]);
+
+  function normalizeCapturedText(value) {
+    return String(value || "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map(line => line.replace(/[ \t]+$/g, ""))
+      .join("\n")
+      .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n")
+      .trim();
+  }
+
+  function extractStructuredText(node) {
+    if (!node) return "";
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+
+    const tag = String(node.tagName || "").toUpperCase();
+    if (/^(BUTTON|SVG|SCRIPT|STYLE|NOSCRIPT|INPUT|TEXTAREA)$/.test(tag) ||
+        node.hasAttribute("hidden") ||
+        node.getAttribute("aria-hidden") === "true" ||
+        node.getAttribute("role") === "toolbar" ||
+        (node.getAttribute("data-testid") || "").includes("actions")) {
+      return "";
+    }
+    if (tag === "BR") return "\n";
+    if (tag === "HR") return "\n\n";
+    if (tag === "PRE") return "\n" + String(node.textContent || "") + "\n";
+
+    const children = Array.from(node.childNodes || []);
+    if (tag === "TR") {
+      const cells = children
+        .filter(child => child.nodeType === Node.ELEMENT_NODE && /^(TD|TH)$/.test(child.tagName))
+        .map(cell => normalizeCapturedText(extractStructuredText(cell)));
+      return cells.length ? "\n" + cells.join(" | ") + "\n" : "";
+    }
+
+    const childText = children.map(extractStructuredText).join("");
+    if (tag === "LI") {
+      const parent = node.parentElement;
+      const ordered = Boolean(parent && parent.tagName === "OL");
+      const siblings = ordered
+        ? Array.from(parent.children).filter(item => item.tagName === "LI")
+        : [];
+      const prefix = ordered ? (siblings.indexOf(node) + 1) + ". " : "• ";
+      const itemText = normalizeCapturedText(childText).replace(/^\n+|\n+$/g, "");
+      return itemText ? "\n" + prefix + itemText + "\n" : "";
+    }
+    return BLOCK_TEXT_TAGS.has(tag) ? "\n" + childText + "\n" : childText;
+  }
+
   function readAssistantText(node) {
     if (!node) return "";
     const clone = node.cloneNode(true);
-    clone.querySelectorAll("button,svg,[role='toolbar'],[data-testid*='actions']").forEach(el => el.remove());
-    const text = String(clone.innerText || clone.textContent || "").replace(/\u00a0/g, " ").trim();
+    clone.querySelectorAll(
+      "button,svg,[role='toolbar'],[data-testid*='actions'],script,style,noscript,input,textarea,[hidden],[aria-hidden='true']"
+    ).forEach(el => el.remove());
+
+    const structured = normalizeCapturedText(extractStructuredText(clone));
+    const fallback = normalizeCapturedText(clone.innerText || clone.textContent || "");
+    const text = structured || fallback;
     if (!text) return "";
 
     const links = [];
@@ -207,7 +271,7 @@
       .filter(item => item.href && !text.includes(item.href));
     return text + (usefulLinks.length
       ? "\n\nروابط وإحالات من الإجابة:\n" +
-        usefulLinks.map(item => "- " + (item.label || item.href) + ": " + item.href).join("\n")
+        usefulLinks.map(item => "- [" + (item.label || item.href) + "](" + item.href + ")").join("\n")
       : "");
   }
 
