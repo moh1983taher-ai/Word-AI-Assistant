@@ -10,7 +10,7 @@ const source = fs.readFileSync(
   "utf8"
 );
 const start = source.indexOf("  function decodeArchiveXmlText(value) {");
-const end = source.indexOf("  async function fetchArchiveMetadata(", start);
+const end = source.indexOf("  async function resolveArchiveItemPages(", start);
 assert.ok(start >= 0 && end > start, "BookReader page helpers must be present");
 
 const context = {};
