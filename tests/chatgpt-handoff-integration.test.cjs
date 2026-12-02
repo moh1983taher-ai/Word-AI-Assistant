@@ -28,7 +28,14 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.0");
+assert.equal(manifest.version, "0.4.1");
+has(contentScript, "اختبار التقاط الرد");
+has(contentScript, "runCaptureDiagnostic");
+has(contentScript, "latestNewAssistantAnswer");
+has(contentScript, "CHATGPT_HANDOFF_DIAGNOSTIC");
+has(contentScript, "طول الإجابة المرتبطة بآخر سؤال");
+has(background, "CHATGPT_HANDOFF_DIAGNOSTIC");
+has(background, 'relay("/v1/status"');
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "رصدت الإضافة رد ChatGPT");
