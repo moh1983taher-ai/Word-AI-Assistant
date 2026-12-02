@@ -216,7 +216,7 @@
     ));
   }
 
-  function waitForAssistantResponse(snapshot, composer) {
+  function waitForAssistantResponse(snapshot, composer, onProgress) {
     return new Promise((resolve, reject) => {
       let lastNode = null;
       let lastText = "";
@@ -248,6 +248,7 @@
           lastNode = latest.node;
           lastText = latest.text;
           stableSince = Date.now();
+          if (typeof onProgress === "function") onProgress(latest.text);
           return;
         }
 
@@ -320,6 +321,41 @@
     return response;
   }
 
+  function createProgressReporter(jobId) {
+    let latestAnswer = "";
+    let lastSentAnswer = "";
+    let timer = null;
+    let inFlight = false;
+    const flush = async () => {
+      timer = null;
+      if (inFlight || !latestAnswer || latestAnswer === lastSentAnswer) return;
+      const answer = latestAnswer;
+      inFlight = true;
+      try {
+        await sendRuntimeMessage({
+          type: "CHATGPT_HANDOFF_PROGRESS",
+          jobId,
+          partialAnswer: answer,
+          progress: "وصلت إجابة ChatGPT إلى أدوات الباحث..."
+        });
+        lastSentAnswer = answer;
+      } catch (error) {
+        console.warn("Research Tools ChatGPT progress relay:", error);
+      } finally {
+        inFlight = false;
+        if (latestAnswer && latestAnswer !== lastSentAnswer && !timer) {
+          timer = setTimeout(flush, 650);
+        }
+      }
+    };
+    return function queue(answer) {
+      const text = String(answer || "").trim();
+      if (!text || text === latestAnswer || text === lastSentAnswer) return;
+      latestAnswer = text;
+      if (!timer && !inFlight) timer = setTimeout(flush, 650);
+    };
+  }
+
   async function heartbeat() {
     if (heartbeatBusy) return;
     heartbeatBusy = true;
@@ -357,7 +393,8 @@
       sendButton.click();
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
-      const answer = await waitForAssistantResponse(before, composer);
+      const reportProgress = createProgressReporter(jobId);
+      const answer = await waitForAssistantResponse(before, composer, reportProgress);
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
