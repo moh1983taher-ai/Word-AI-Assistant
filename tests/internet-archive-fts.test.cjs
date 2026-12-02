@@ -41,5 +41,5 @@ assert.equal(response.items[0].match_url,"https://archive.org/details/al-aqta-sh
 assert.equal(response.items[1].match_url,"");
 const prompt=h.formatArchiveFtsContext(response);
 assert.match(prompt,/Archive\.org FTS/);
-assert.match(prompt,/لا يثبت بذاته رقم الصفحة المطبوع/);
+assert.match(prompt,/حُوّل رقم الورقة par\[\]\.page إلى فهرس BookReader/);
 console.log("Internet Archive FTS precision tests passed.");
