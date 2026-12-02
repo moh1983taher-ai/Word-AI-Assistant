@@ -1,0 +1,92 @@
+/* User-mediated handoff to the signed-in ChatGPT browser tab. */
+(function attachChatGPTWordBridge(root) {
+  "use strict";
+  if (root.ChatGPTWordBridge) return;
+
+  const BASE_URL = "https://chatgpt-handoff-relay.example.workers.dev";
+  const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
+  const POLL_INTERVAL_MS = 1200;
+  const MAX_WAIT_MS = 120000;
+
+  function savedToken() {
+    try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
+    catch (_) { return ""; }
+  }
+
+  function saveToken(token) {
+    try { root.localStorage.setItem(TOKEN_KEY, token); return true; }
+    catch (_) { return false; }
+  }
+
+  function askForToken() {
+    return new Promise((resolve, reject) => {
+      const overlay = document.createElement("div");
+      overlay.dir = "rtl";
+      overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:18px;background:#0f172a88";
+      const panel = document.createElement("div");
+      panel.style.cssText = "width:min(420px,100%);box-sizing:border-box;padding:22px;border-radius:14px;background:#fff;color:#172033;font:14px/1.7 Segoe UI,Tahoma,sans-serif";
+      const title = document.createElement("strong");
+      title.textContent = "ربط ChatGPT بأدوات الباحث";
+      const help = document.createElement("p");
+      help.textContent = "أدخل رمز RELAY_TOKEN الذي أعددته في Cloudflare. لا تدخل كلمة مرور حساب ChatGPT.";
+      const input = document.createElement("input");
+      input.type = "password"; input.autocomplete = "off"; input.placeholder = "رمز الربط";
+      input.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px";
+      const status = document.createElement("div");
+      status.style.cssText = "color:#b42318;min-height:22px";
+      const save = document.createElement("button");
+      save.textContent = "حفظ ومتابعة";
+      const cancel = document.createElement("button");
+      cancel.textContent = "إلغاء";
+      [save,cancel].forEach(b => b.style.cssText = "margin:8px 6px 0 0;padding:9px 14px;border:0;border-radius:8px;cursor:pointer");
+      save.addEventListener("click", () => {
+        const token = input.value.trim();
+        if (token.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
+        if (!saveToken(token)) { status.textContent = "تعذر حفظ الرمز."; return; }
+        overlay.remove(); resolve(token);
+      });
+      cancel.addEventListener("click", () => { overlay.remove(); reject(new Error("أُلغي الربط.")); });
+      panel.append(title,help,input,status,save,cancel);
+      overlay.appendChild(panel); document.body.appendChild(overlay); input.focus();
+    });
+  }
+
+  async function token() { return savedToken() || askForToken(); }
+  async function request(path, init) {
+    const secret = await token();
+    const response = await fetch(BASE_URL + path, {
+      method: "GET", mode: "cors", credentials: "omit", cache: "no-store",
+      ...init,
+      headers: { ...(init && init.headers || {}), "Authorization": "Bearer " + secret,
+        ...(init && init.body ? { "Content-Type": "application/json" } : {}) }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || ("موصل ChatGPT HTTP " + response.status));
+    return data;
+  }
+
+  function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+  async function getStatus() {
+    const status = await request("/v1/status");
+    return { extensionSeen: status.extensionSeen === true, lastSeen: status.lastSeen || 0 };
+  }
+
+  async function preparePrompt(prompt) {
+    const text = String(prompt || "").trim();
+    if (!text) throw new Error("اكتب السؤال أولًا.");
+    if (text.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
+    const accepted = await request("/v1/jobs", { method: "POST", body: JSON.stringify({ prompt: text }) });
+    if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
+    const started = Date.now();
+    while (Date.now() - started < MAX_WAIT_MS) {
+      await sleep(POLL_INTERVAL_MS);
+      const job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
+      if (job.state === "prompt_ready") return { ready: true, jobId: accepted.jobId };
+      if (job.state === "failed") throw new Error(job.error || "تعذر تجهيز الطلب في ChatGPT.");
+    }
+    throw new Error("لم يصل تأكيد تجهيز الطلب. تحقق من فتح ChatGPT وتثبيت الإضافة.");
+  }
+
+  root.ChatGPTWordBridge = Object.freeze({ getStatus, preparePrompt });
+})(typeof window !== "undefined" ? window : globalThis);
