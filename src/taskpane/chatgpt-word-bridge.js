@@ -118,10 +118,13 @@
   async function preparePrompt(prompt) {
     const text = String(prompt || "").trim();
     if (!text) throw new Error("اكتب السؤال أولًا.");
-    if (text.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
+    const routedPrompt =
+      "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب متى كانت ذات صلة بطلب الباحث، ونفّذ البحث من خلالها ثم أعد الإجابة النهائية.\\n\\n" +
+      text;
+    if (routedPrompt.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
     const accepted = await request("/v1/jobs", {
       method: "POST",
-      body: JSON.stringify({ prompt: text })
+      body: JSON.stringify({ prompt: routedPrompt })
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     const started = Date.now();
