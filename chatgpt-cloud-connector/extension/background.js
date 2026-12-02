@@ -78,8 +78,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/fail", {
       method: "POST",
-      body: JSON.stringify({ error: String(message.error || "تعذر إدراج الطلب في مربع الكتابة.") })
+      body: JSON.stringify({ error: String(message.error || "تعذر إكمال طلب ChatGPT.") })
     }).then(data => ({ failed: data.failed === true })), sendResponse);
+    return true;
+  }
+
+  if (message.type === "CHATGPT_HANDOFF_RESULT") {
+    const jobId = String(message.jobId || "");
+    const answer = String(message.answer || "").trim();
+    if (!jobId || !answer) {
+      sendResponse({ ok: false, error: "معرّف الطلب أو نص الإجابة مفقود." });
+      return false;
+    }
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/result", {
+      method: "POST",
+      body: JSON.stringify({ answer })
+    }).then(data => ({ completed: data.completed === true })), sendResponse);
     return true;
   }
 });
