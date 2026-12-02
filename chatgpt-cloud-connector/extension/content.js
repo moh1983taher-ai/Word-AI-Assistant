@@ -5,10 +5,9 @@
 
   function findComposer() {
     return document.querySelector("#prompt-textarea") ||
-      document.querySelector("textarea[data-testid*='prompt']") ||
-      document.querySelector("div[contenteditable='true'][data-testid*='composer']") ||
-      document.querySelector("div[contenteditable='true'].ProseMirror") ||
-      document.querySelector("div[contenteditable='true']");
+      document.querySelector("form textarea") ||
+      document.querySelector("form [contenteditable='true']") ||
+      document.querySelector("[data-testid='composer'] [contenteditable='true']");
   }
 
   function fillComposer(element, prompt) {
@@ -27,7 +26,7 @@
 
   let busy = false;
   async function poll() {
-    if (busy || document.visibilityState !== "visible") return;
+    if (busy) return;
     const composer = findComposer();
     if (!composer || composer.getAttribute("aria-disabled") === "true") return;
     busy = true;
