@@ -16,7 +16,7 @@ assert.ok(start >= 0 && end > start, "BookReader page helpers must be present");
 const context = {};
 vm.runInNewContext([
   source.slice(start, end),
-  "globalThis.helpers = { parseArchiveScandataPageEntries, buildArchiveBookReaderPageMap, resolveArchiveBookReaderPage, buildArchiveBookReaderPageUrl, mapArchiveInsideMatches };"
+  "globalThis.helpers = { parseArchiveScandataPageEntries, buildArchiveBookReaderPageMap, resolveArchiveBookReaderPage, buildArchiveBookReaderPageUrl, mapArchiveInsideMatches, getArchivePageResolutionStatus };"
 ].join("\n"), context);
 
 const helpers = context.helpers;
@@ -82,5 +82,14 @@ assert.equal(mappedMatches[0].pageNumber, "92");
 assert.equal(mappedMatches[0].pages.length, 2);
 assert.equal(mappedMatches[0].pages[1].pageNumber, "93");
 assert.equal(mappedMatches[0].pageUrl, "https://archive.org/details/example-book/page/92/mode/1up");
+
+assert.equal(helpers.getArchivePageResolutionStatus(mappedMatches, { indexed: true }), "resolved");
+assert.equal(helpers.getArchivePageResolutionStatus([{
+  pages: [{ pageNumberType: "index" }]
+}], { indexed: true }), "index_only");
+assert.equal(helpers.getArchivePageResolutionStatus([], { indexed: false }), "unindexed");
+assert.equal(helpers.getArchivePageResolutionStatus([], { indexed: true }), "no_matches");
+assert.equal(helpers.getArchivePageResolutionStatus([], { error: "Search Inside failed" }), "unavailable");
+assert.equal(helpers.getArchivePageResolutionStatus([{ pages: [] }], { indexed: true }), "unmapped");
 
 console.log("Internet Archive BookReader page mapping tests passed.");
