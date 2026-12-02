@@ -45,6 +45,16 @@ function respondWith(promise, sendResponse) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return;
 
+  if (message.type === "CHATGPT_HANDOFF_DIAGNOSTIC") {
+    respondWith(relay("/v1/status", { method: "GET" }).then(data => ({
+      workerReachable: true,
+      extensionSeen: data.extensionSeen === true,
+      composerReady: data.composerReady === true,
+      lastSeen: Number(data.lastSeen || 0)
+    })), sendResponse);
+    return true;
+  }
+
   if (message.type === "CHATGPT_HANDOFF_HEARTBEAT") {
     respondWith(relay("/v1/heartbeat", {
       method: "POST",
