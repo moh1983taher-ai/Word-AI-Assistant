@@ -188,13 +188,11 @@
     };
   }
 
-  // Keep semantic paragraph, heading, and list boundaries when ChatGPT exposes
-  // its answer through nested prose containers rather than the older message DOM.
+  // Rebuild Markdown from ChatGPT's rendered DOM so Word can preserve
+  // headings, emphasis, lists, tables, code blocks, links, and paragraph breaks.
   const BLOCK_TEXT_TAGS = new Set([
     "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DL", "DIV", "DT",
-    "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6",
-    "HEADER", "MAIN", "OL", "P", "SECTION", "TABLE", "TBODY", "TFOOT",
-    "THEAD", "UL"
+    "FIGCAPTION", "FIGURE", "FOOTER", "HEADER", "MAIN", "P", "SECTION"
   ]);
 
   function normalizeCapturedText(value) {
@@ -208,9 +206,43 @@
       .trim();
   }
 
+  function inlineMarkup(value) {
+    return normalizeCapturedText(value).replace(/\s*\n+\s*/g, " ").trim();
+  }
+
+  function extractTableMarkdown(table) {
+    const rowNodes = Array.from(table.querySelectorAll("tr"));
+    const rows = rowNodes.map(row =>
+      Array.from(row.children)
+        .filter(cell => /^(TD|TH)$/.test(cell.tagName))
+        .map(cell => inlineMarkup(extractStructuredText(cell)))
+    ).filter(row => row.length);
+    if (!rows.length) return "";
+
+    const firstRowHasHeader = Array.from(rowNodes[0].children)
+      .some(cell => cell.tagName === "TH");
+    if (!firstRowHasHeader) {
+      return "\n\n" + rows.map(row => row.join(" | ")).join("\n") + "\n\n";
+    }
+
+    const width = Math.max(...rows.map(row => row.length));
+    const formatRow = row => "| " +
+      Array.from({ length: width }, (_, index) =>
+        String(row[index] || "").replace(/\|/g, "\\|")
+      ).join(" | ") + " |";
+    const lines = [
+      formatRow(rows[0]),
+      "| " + Array(width).fill("---").join(" | ") + " |",
+      ...rows.slice(1).map(formatRow)
+    ];
+    return "\n\n" + lines.join("\n") + "\n\n";
+  }
+
   function extractStructuredText(node) {
     if (!node) return "";
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+    if (node.nodeType === Node.TEXT_NODE) {
+      return String(node.nodeValue || "").replace(/\u00a0/g, " ");
+    }
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
 
     const tag = String(node.tagName || "").toUpperCase();
@@ -223,28 +255,67 @@
     }
     if (tag === "BR") return "\n";
     if (tag === "HR") return "\n\n";
-    if (tag === "PRE") return "\n" + String(node.textContent || "") + "\n";
+    if (tag === "PRE") {
+      const code = String(node.textContent || "").replace(/\u00a0/g, " ").replace(/\n+$/g, "");
+      const fence = String.fromCharCode(96).repeat(3);
+      return "\n\n" + fence + "\n" + code + "\n" + fence + "\n\n";
+    }
+    if (tag === "TABLE") return extractTableMarkdown(node);
 
     const children = Array.from(node.childNodes || []);
-    if (tag === "TR") {
-      const cells = children
-        .filter(child => child.nodeType === Node.ELEMENT_NODE && /^(TD|TH)$/.test(child.tagName))
-        .map(cell => normalizeCapturedText(extractStructuredText(cell)));
-      return cells.length ? "\n" + cells.join(" | ") + "\n" : "";
-    }
-
     const childText = children.map(extractStructuredText).join("");
+
+    if (/^H[1-6]$/.test(tag)) {
+      const level = Number(tag.slice(1));
+      const heading = inlineMarkup(childText);
+      return heading ? "\n\n" + "#".repeat(level) + " " + heading + "\n\n" : "";
+    }
+    if (tag === "STRONG" || tag === "B") {
+      const value = inlineMarkup(childText);
+      return value ? "**" + value + "**" : "";
+    }
+    if (tag === "EM" || tag === "I") {
+      const value = inlineMarkup(childText);
+      return value ? "*" + value + "*" : "";
+    }
+    if (tag === "DEL" || tag === "S") {
+      const value = inlineMarkup(childText);
+      return value ? "~~" + value + "~~" : "";
+    }
+    if (tag === "CODE") {
+      const value = inlineMarkup(childText);
+      const tick = String.fromCharCode(96);
+      return value ? tick + value.split(tick).join("\\" + tick) + tick : "";
+    }
+    if (tag === "A") {
+      const href = String(node.href || node.getAttribute("href") || "").trim();
+      const label = inlineMarkup(childText);
+      if (/^https?:\/\//i.test(href)) {
+        return label && label !== href ? "[" + label + "](<" + href + ">)" : href;
+      }
+      return childText;
+    }
+    if (tag === "BLOCKQUOTE") {
+      const quote = normalizeCapturedText(childText);
+      return quote
+        ? "\n\n" + quote.split("\n").map(line => "> " + line).join("\n") + "\n\n"
+        : "";
+    }
     if (tag === "LI") {
       const parent = node.parentElement;
       const ordered = Boolean(parent && parent.tagName === "OL");
       const siblings = ordered
         ? Array.from(parent.children).filter(item => item.tagName === "LI")
         : [];
-      const prefix = ordered ? (siblings.indexOf(node) + 1) + ". " : "• ";
+      const prefix = ordered ? (siblings.indexOf(node) + 1) + ". " : "- ";
       const itemText = normalizeCapturedText(childText).replace(/^\n+|\n+$/g, "");
-      return itemText ? "\n" + prefix + itemText + "\n" : "";
+      return itemText ? "\n" + prefix + itemText.replace(/\n/g, "\n  ") + "\n" : "";
     }
-    return BLOCK_TEXT_TAGS.has(tag) ? "\n" + childText + "\n" : childText;
+    if (tag === "UL" || tag === "OL") {
+      const list = normalizeCapturedText(childText);
+      return list ? "\n\n" + list + "\n\n" : "";
+    }
+    return BLOCK_TEXT_TAGS.has(tag) ? "\n\n" + childText + "\n\n" : childText;
   }
 
   function readAssistantText(node) {
