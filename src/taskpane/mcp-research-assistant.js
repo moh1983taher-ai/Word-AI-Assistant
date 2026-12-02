@@ -603,7 +603,7 @@
       .replace(/^[\s،,؛;:]+|[\s،,؛;:]+$/g, "")
       .replace(/[.!؟?]+$/g, "").trim();
 
-    const isCatalogueLookup = /^(?:كتاب|الكتاب|عنوان|مؤلف|المؤلف|طبعة|نسخة|مجلد|سلسلة)\\s+/i.test(scope);
+    const isCatalogueLookup = /^(?:كتاب|الكتاب|عنوان|مؤلف|المؤلف|طبعة|نسخة|مجلد|سلسلة)\s+/i.test(scope);
     const hasTextSearchIntent = /(?:نص|عبارة|لفظ|قاعدة|موضع|ورد|قول|حكم|اقتباس|اقتبس|سياق|ذكر|نقل|استدلال|تخريج|مسألة|يقول)/i.test(question) || (marker !== null && !isCatalogueLookup);
     if (!hasTextSearchIntent || scope.length < 6) return "";
 
