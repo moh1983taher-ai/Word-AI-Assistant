@@ -28,7 +28,13 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.3.1");
+assert.equal(manifest.version, "0.3.2");
+has(contentScript, "latestSubmittedUser");
+has(contentScript, "data-message-author-role=\"user\"");
+has(contentScript, "رصدت الإضافة رد ChatGPT");
+has(contentScript, "requiredQuietMs = generationActive ? 15000 : 3500");
+has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
+
 has(manifest.background.service_worker, "background.js");
 has(manifest.optional_host_permissions[0], "https://");
 
