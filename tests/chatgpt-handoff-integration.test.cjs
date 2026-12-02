@@ -28,7 +28,15 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.1");
+assert.equal(manifest.version, "0.4.2");
+has(contentScript, "TURN_SELECTOR");
+has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
+has(contentScript, "getCaptureSelectorCounts");
+has(contentScript, "latestNewAssistantAnswer(snapshot, expectedPrompt)");
+has(contentScript, "normalizedText === normalizedPrompt");
+has(contentScript, ".replace(/\\s+/g, \" \").trim()");
+has(contentScript, "conversationTurns: count(TURN_SELECTOR)");
+has(contentScript, "waitForAssistantResponse(before, composer, reportProgress, prompt)");
 has(contentScript, "اختبار التقاط الرد");
 has(contentScript, "runCaptureDiagnostic");
 has(contentScript, "latestNewAssistantAnswer");
@@ -80,7 +88,7 @@ has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
 has(contentScript, "fillComposer(composer, prompt)");
 has(contentScript, "sendButton.click()");
-has(contentScript, "waitForAssistantResponse(before, composer, reportProgress)");
+has(contentScript, "waitForAssistantResponse(before, composer, reportProgress, prompt)");
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationActive ? 15000 : 3500");

@@ -24,6 +24,15 @@
     'button[aria-label*="إرسال"]'
   ];
   const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]';
+  const TURN_SELECTOR = '[data-testid^="conversation-turn-"]';
+  const FALLBACK_MESSAGE_SELECTORS = [
+    'main [data-message-id]',
+    'main .markdown',
+    'main [class*="markdown"]',
+    'main [class*="prose"]',
+    'main article',
+    'main [role="article"]'
+  ];
   const RESPONSE_TIMEOUT_MS = 360000;
   let busy = false;
   let heartbeatBusy = false;
@@ -125,7 +134,58 @@
   }
 
   function assistantNodes() {
-    return Array.from(document.querySelectorAll(ASSISTANT_SELECTOR));
+    const roleNodes = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR));
+    const roleSet = new Set(roleNodes);
+    const fallbackNodes = [];
+
+    // Current ChatGPT pages may render message turns without the older
+    // data-message-author-role attribute. Prefer turn containers that do not
+    // explicitly identify themselves as user messages.
+    const turns = Array.from(document.querySelectorAll(TURN_SELECTOR));
+    for (const turn of turns) {
+      const ownRole = turn.getAttribute("data-message-author-role");
+      const nestedRoles = Array.from(turn.querySelectorAll("[data-message-author-role]"));
+      if (ownRole === "user" || nestedRoles.some(node =>
+        node.getAttribute("data-message-author-role") === "user")) continue;
+      if (ownRole === "assistant" || nestedRoles.some(node =>
+        node.getAttribute("data-message-author-role") === "assistant")) continue;
+      fallbackNodes.push(turn);
+    }
+
+    // Last-resort structural selectors for layouts that expose article or
+    // markdown containers rather than named conversation turns.
+    if (!roleNodes.length && !fallbackNodes.length) {
+      for (const selector of FALLBACK_MESSAGE_SELECTORS) {
+        for (const node of document.querySelectorAll(selector)) {
+          if (node !== document.querySelector("main") && !fallbackNodes.includes(node)) {
+            fallbackNodes.push(node);
+          }
+        }
+        if (fallbackNodes.length) break;
+      }
+    }
+
+    const combined = roleNodes.concat(fallbackNodes.filter(node => !roleSet.has(node)));
+    return Array.from(new Set(combined)).sort((a, b) => {
+      if (a === b) return 0;
+      const position = a.compareDocumentPosition(b);
+      return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+    });
+  }
+
+  function getCaptureSelectorCounts() {
+    const count = selector => {
+      try { return document.querySelectorAll(selector).length; }
+      catch (_) { return 0; }
+    };
+    return {
+      assistantRole: count(ASSISTANT_SELECTOR),
+      conversationTurns: count(TURN_SELECTOR),
+      mainArticles: count("main article"),
+      messageIds: count("main [data-message-id]"),
+      markdown: count('main .markdown, main [class*="markdown"]'),
+      prose: count('main [class*="prose"]')
+    };
   }
 
   function readAssistantText(node) {
@@ -161,7 +221,7 @@
     };
   }
 
-  function latestNewAssistantAnswer(snapshot) {
+  function latestNewAssistantAnswer(snapshot, expectedPrompt) {
     const users = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
     let latestSubmittedUser = null;
     for (let i = users.length - 1; i >= 0; i -= 1) {
@@ -185,11 +245,17 @@
       }
     }
 
-    // Fallback for ChatGPT layouts that do not expose the user turn marker.
+    // Fallback for layouts without explicit assistant-role markers. Skip the
+    // newly submitted user turn itself, then accept the following new turn.
     const nodes = assistantNodes();
+    const normalizedPrompt = String(expectedPrompt || "").replace(/\s+/g, " ").trim();
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
       const text = readAssistantText(node);
+      const normalizedText = text.replace(/\s+/g, " ").trim();
+      if (normalizedPrompt &&
+          (normalizedText === normalizedPrompt ||
+           normalizedText.startsWith(normalizedPrompt + " "))) continue;
       const changed = !snapshot.nodes.has(node) ||
         snapshot.textByNode.get(node) !== text;
       if (changed && text.length > 0) return { node, text };
@@ -216,7 +282,7 @@
     ));
   }
 
-  function waitForAssistantResponse(snapshot, composer, onProgress) {
+  function waitForAssistantResponse(snapshot, composer, onProgress, expectedPrompt) {
     return new Promise((resolve, reject) => {
       let lastNode = null;
       let lastText = "";
@@ -238,7 +304,7 @@
         else resolve(answer);
       };
       const check = () => {
-        const latest = latestNewAssistantAnswer(snapshot);
+        const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         if (!latest) return;
         if (!captureNoticeShown) {
           captureNoticeShown = true;
@@ -275,7 +341,7 @@
       observer.observe(document.body, { subtree: true, childList: true, characterData: true });
       const fallbackTimer = setInterval(check, 750);
       const timeoutTimer = setTimeout(() => {
-        const latest = latestNewAssistantAnswer(snapshot);
+        const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         const detail = latest
           ? "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر بما يكفي لإرساله."
           : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
@@ -337,8 +403,9 @@
       "white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;" +
       "padding:12px;border-radius:8px;font:13px/1.7 Segoe UI,Tahoma,sans-serif";
     details.textContent = [
-      "عناصر رسائل المساعد: " + report.assistantCount,
+      "عناصر الإجابة المكتشفة: " + report.assistantCount,
       "العناصر المرئية: " + report.visibleAssistantCount,
+      "محددات الواجهة: " + JSON.stringify(report.selectorCounts || {}),
       "طول آخر إجابة قابلة للقراءة: " + report.latestAnswerLength + " حرفًا",
       "طول الإجابة المرتبطة بآخر سؤال: " + report.turnAnswerLength + " حرفًا",
       "اتصال Cloudflare Worker: " + (report.workerReachable ? "نجح" : "فشل"),
@@ -395,6 +462,7 @@
         users: new Set(),
         textByNode: new Map()
       });
+      const selectorCounts = getCaptureSelectorCounts();
       let worker = null;
       let workerError = "";
       try {
@@ -406,6 +474,7 @@
       showCaptureDiagnostic({
         assistantCount: nodes.length,
         visibleAssistantCount: visibleNodes.length,
+        selectorCounts,
         latestAnswerLength: latestAnswer.length,
         turnAnswerLength: turnMatch && turnMatch.text ? turnMatch.text.length : 0,
         preview: String(turnMatch && turnMatch.text || latestAnswer).slice(0, 1200),
@@ -418,6 +487,7 @@
       showCaptureDiagnostic({
         assistantCount: 0, visibleAssistantCount: 0, latestAnswerLength: 0,
         turnAnswerLength: 0, preview: "",
+        selectorCounts: getCaptureSelectorCounts(),
         workerReachable: false, extensionSeen: false, composerReady: false,
         workerError: error && error.message ? error.message : String(error)
       });
@@ -535,7 +605,7 @@
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
       const reportProgress = createProgressReporter(jobId);
-      const answer = await waitForAssistantResponse(before, composer, reportProgress);
+      const answer = await waitForAssistantResponse(before, composer, reportProgress, prompt);
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
