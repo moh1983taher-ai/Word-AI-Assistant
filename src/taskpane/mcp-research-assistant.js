@@ -66,6 +66,14 @@
       tools: Object.freeze([])
     }),
     Object.freeze({
+      id: "chatgpt_handoff",
+      label: "ChatGPT",
+      mentionLabel: "ChatGPT",
+      transport: "local",
+      description: "تجهيز الطلب في جلسة ChatGPT المفتوحة؛ يراجع المستخدم الطلب ويرسله بنفسه، ثم ينقل الرد إلى أدوات الباحث يدويًا.",
+      tools: Object.freeze([])
+    }),
+    Object.freeze({
       id: "normal_chat",
       label: "المحادثة العادية",
       mentionLabel: "المحادثة العادية",
@@ -1635,7 +1643,10 @@
     if (!question) { showNotice("اكتب السؤال بعد اختيار مصدر البحث."); return; }
 
     const useShamelaDirect = selectedServerIds.indexOf("shamela_direct") >= 0;
-    const cloudServerIds = selectedServerIds.filter(function (id) { return id !== "shamela_direct"; });
+    const useChatGPTDirect = selectedServerIds.indexOf("chatgpt_handoff") >= 0;
+    const cloudServerIds = selectedServerIds.filter(function (id) {
+      return id !== "shamela_direct" && id !== "chatgpt_handoff";
+    });
     const settings = loadSettings();
 
     state.busy = true;
@@ -1645,6 +1656,7 @@
     let pending = null;
     let shamelaStatus = null;
     let shamelaThreadPlan = null;
+    let chatgptStatus = null;
     try {
       if (cloudServerIds.length) validateProviderSettings(settings);
       if (useShamelaDirect) {
@@ -1666,6 +1678,23 @@
         }
         if (status.shamelaAuthenticated !== true) {
           showShamelaConnectionNotice("جلسة الشاملة غير مسجلة الدخول أو انتهت. سجّل الدخول ثم أعد المحاولة.");
+          return;
+        }
+      }
+      if (useChatGPTDirect) {
+        const chatgptBridge = window.ChatGPTWordBridge;
+        if (!chatgptBridge || typeof chatgptBridge.getStatus !== "function" ||
+            typeof chatgptBridge.preparePrompt !== "function") {
+          showNotice("موصل ChatGPT غير محمّل في هذه النسخة من أدوات الباحث.");
+          return;
+        }
+        try { chatgptStatus = await chatgptBridge.getStatus(); }
+        catch (error) {
+          showNotice("تعذر الاتصال بوسيط ChatGPT السحابي: " + String(error.message || error));
+          return;
+        }
+        if (!chatgptStatus || chatgptStatus.extensionSeen !== true) {
+          showNotice("افتح ChatGPT في Chrome، وتأكد من تثبيت إضافة موصل ChatGPT وترك التبويب مفتوحًا.");
           return;
         }
       }
@@ -1709,12 +1738,16 @@
         }
       }
       const selectedServerLabels = getSelectedSourceLabels(selectedServerIds).join(" + ");
+      const directNames = [];
+      if (useShamelaDirect) directNames.push("الشاملة المباشرة");
+      if (useChatGPTDirect) directNames.push("جلسة ChatGPT");
       const providerName = cloudServerIds.length
-        ? (useShamelaDirect ? "الشاملة المباشرة و" + (settings.provider === "groq" ? "Groq" : "Gemini")
-          : (settings.provider === "groq" ? "Groq" : "Gemini"))
-        : "الشاملة المباشرة";
+        ? (directNames.length ? directNames.join(" و") + " و" : "") +
+          (settings.provider === "groq" ? "Groq" : "Gemini")
+        : (directNames.join(" و") || "مصدر البحث");
       pending = bridge.addPendingMessage(chatId,
-        "يُنفّذ البحث في " + selectedServerLabels + " عبر " + providerName + "…");
+        (useChatGPTDirect ? "يُجهّز الطلب في " : "يُنفّذ البحث في ") +
+        selectedServerLabels + " عبر " + providerName + "…");
 
       const onShamelaProgress = function (update) {
         if (!pending || typeof bridge.updatePendingMessage !== "function") return;
@@ -1732,19 +1765,26 @@
             onProgress: onShamelaProgress
           })
         : Promise.resolve(null);
+      const chatgptPromise = useChatGPTDirect
+        ? window.ChatGPTWordBridge.preparePrompt(question)
+        : Promise.resolve(null);
       const outcomes = await Promise.all([
         Promise.resolve(cloudPromise).then(value => ({ value }), error => ({ error })),
-        Promise.resolve(directPromise).then(value => ({ value }), error => ({ error }))
+        Promise.resolve(directPromise).then(value => ({ value }), error => ({ error })),
+        Promise.resolve(chatgptPromise).then(value => ({ value }), error => ({ error }))
       ]);
       const cloudOutcome = outcomes[0];
       const directOutcome = outcomes[1];
+      const chatgptOutcome = outcomes[2];
       const directError = directOutcome.error || null;
       const directResult = directOutcome.value || null;
       const partialAnswer = directError ? String(directError.partialAnswer || "") : "";
       const partialSources = directError && Array.isArray(directError.sources) ? directError.sources : [];
 
-      if (!cloudOutcome.value && !directResult && !partialAnswer) {
-        throw directError || cloudOutcome.error || new Error("تعذر إكمال البحث في المصادر المختارة.");
+      const chatgptReady = Boolean(chatgptOutcome.value && chatgptOutcome.value.ready);
+      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptReady) {
+        throw chatgptOutcome.error || directError || cloudOutcome.error ||
+          new Error("تعذر إكمال الطلب في المصادر المختارة.");
       }
 
       const sections = [];
@@ -1761,6 +1801,11 @@
           "\n\n**تنبيه:** لم يصل حدث اكتمال الإجابة من الشاملة: " + String(directError.message || directError));
         allSources.push({ server: "shamela_direct", label: "الشاملة المباشرة", tool: "Shamela AI" });
       }
+      if (chatgptReady) {
+        sections.push("### تم تجهيز الطلب في ChatGPT\\n\\n" +
+          "نُقل سؤالك إلى مربع الكتابة في تبويب ChatGPT المفتوح. راجع نص الطلب، واختر التطبيق المتصل من @ إذا أردت البحث في مصدر بعينه، ثم اضغط إرسال بنفسك. بعد ظهور الإجابة انسخها والصقها هنا لاستكمال العمل داخل أدوات الباحث.");
+        allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "User-mediated browser handoff" });
+      }
       if (cloudOutcome.value) {
         sections.push("### نتائج البحث السحابي\n\n" +
           cloudOutcome.value.answer.trim() + formatToolTrace(cloudOutcome.value));
@@ -1773,6 +1818,9 @@
       if (cloudOutcome.error && directResult) {
         warnings.push("تعذر إكمال مصدر البحث السحابي: " + String(cloudOutcome.error.message || cloudOutcome.error));
       }
+      if (chatgptOutcome.error && (cloudOutcome.value || directResult)) {
+        warnings.push("تعذر تجهيز الطلب في ChatGPT: " + String(chatgptOutcome.error.message || chatgptOutcome.error));
+      }
       if (warnings.length) sections.push("**تنبيهات:**\n" + warnings.map(item => "- " + item).join("\n"));
 
       const answer = sections.join("\n\n---\n\n");
@@ -1780,9 +1828,11 @@
       pending = null;
       bridge.appendAssistantMessage(chatId, answer, {
         sources: allSources,
-        provider: directResult || partialAnswer
-          ? (cloudOutcome.value ? "mixed" : "shamela-direct")
-          : (cloudOutcome.value.provider || settings.provider),
+        provider: chatgptReady
+          ? "chatgpt-handoff"
+          : (directResult || partialAnswer
+            ? (cloudOutcome.value ? "mixed" : "shamela-direct")
+            : (cloudOutcome.value ? (cloudOutcome.value.provider || settings.provider) : settings.provider)),
         model: cloudOutcome.value ? (cloudOutcome.value.model || settings.model) : "",
         isError: Boolean(partialAnswer && !directResult)
       });
@@ -1792,7 +1842,7 @@
       const message = error && error.message ? error.message : "حدث خطأ غير متوقع أثناء البحث في المصادر.";
       if (chatId) {
         bridge.appendAssistantMessage(chatId, message, {
-          provider: useShamelaDirect ? "shamela-direct" : settings.provider,
+          provider: useChatGPTDirect ? "chatgpt-handoff" : (useShamelaDirect ? "shamela-direct" : settings.provider),
           model: cloudServerIds.length ? settings.model : "",
           isError: true
         });
