@@ -14,6 +14,10 @@
   const GEMINI_STREAM_RECONNECT_LIMIT = 3;
   const MAX_RESEARCH_HISTORY_CHARS = 10000;
   const MAX_RESEARCH_HISTORY_MESSAGES = 8;
+  const ARCHIVE_FTS_URL = "https://archive.org/services/search/beta/page_production/";
+  const ARCHIVE_FTS_TIMEOUT_MS = 120000;
+  const ARCHIVE_FTS_ROWS = 10;
+  const ARCHIVE_FTS_MAX_RESULTS = 8;
 
   const GROQ_REMOTE_MCP_MODELS = Object.freeze([
     "openai/gpt-oss-20b",
@@ -50,7 +54,7 @@
       label: "أرشيف الإنترنت",
       mentionLabel: "أرشيف الإنترنت",
       url: "https://internet-archive.caseyjhand.com/mcp",
-      description: "خادم MCP مجاني لأرشيف الإنترنت: البحث في فهرس الكتب والمواد، وجلب بيانات الكتاب وملفاته، واستخراج نص OCR والبحث عن عبارة داخله. لا يوفر أداة مستقلة مضمونة لاستخراج رقم الصفحة المطبوعة.",
+      description: "خادم MCP لأرشيف الإنترنت لجلب فهرس الكتب وبياناتها وملفات OCR، وتكمله أدوات الباحث ببحث FTS في النصوص الكاملة وإحالة مباشرة إلى صورة موضع المطابقة. رقم الصفحة المطبوع لا يُعتمد إلا بعد التحقق منه.",
       tools: Object.freeze([
         "ia_search_items",
         "ia_get_item",
@@ -562,7 +566,144 @@
       if (!["Shift","Control","Alt"].includes(event.key)) updateMentionMenu(input);
     });
   }
-  function buildResearchInput(messages, selectedServerIds, model) {
+  function getLatestResearchQuestionText(messages) {
+    const list = Array.isArray(messages) ? messages : [];
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const message = list[index];
+      if (message && message.role === "user") {
+        return String(message.text || message.content || "").trim();
+      }
+    }
+    return "";
+  }
+
+  function extractArchiveFtsQuery(messages) {
+    const question = getLatestResearchQuestionText(messages);
+    if (!question || /^(?:السلام عليكم|مرحبا|مرحبًا|أهلًا|اهلا|شكرًا|شكرا)[.!؟\s]*$/i.test(question)) return "";
+
+    const markerPattern = /(?:عن|حول|بشأن|بخصوص|في مسألة|في موضوع)\s+/g;
+    let marker = null;
+    let match;
+    while ((match = markerPattern.exec(question)) !== null) marker = match;
+    let scope = marker ? question.slice(marker.index + marker[0].length) : question;
+
+    const exact = scope.match(/"([^"]{4,240})"|“([^”]{4,240})”|«([^»]{4,240})»|‘([^’]{4,240})’/);
+    if (exact) {
+      const phrase = (exact[1] || exact[2] || exact[3] || exact[4] || "").replace(/\s+/g, " ").trim();
+      if (phrase.length >= 4) return '"' + phrase.slice(0, 240) + '"';
+    }
+
+    if (!marker) {
+      scope = scope
+        .replace(/^\s*(?:من فضلك\s*)?(?:ابحث|بحث|فتّش|فتش|استخرج|تحقق|اعثر|أريد|اريد|هات)\s*(?:لي\s*)?/i, "")
+        .replace(/^\s*(?:في|من)\s+(?:مكتبة\s+)?(?:أرشيف\s+الإنترنت|أرشيف\s+الانترنت|الأرشيف)\s*/i, "");
+    }
+
+    scope = scope.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ")
+      .replace(/^[\s،,؛;:]+|[\s،,؛;:]+$/g, "")
+      .replace(/[.!؟?]+$/g, "").trim();
+
+    const hasSearchIntent = /(?:ابحث|بحث|فتش|استخرج|تحقق|اعثر|موضع|نص|عبارة|لفظ|قاعدة|ورد|صفحة|جزء|اقتباس|تخريج)/i.test(question);
+    if (!hasSearchIntent || scope.length < 6) return "";
+
+    const stopWords = ["في","من","عن","على","الى","إلى","حول","بشأن","بخصوص","هذا","هذه","ذلك","تلك","هو","هي","ثم","مع","أو","او","ابحث","بحث","فتش","استخرج","تحقق","اعثر","أريد","اريد","كتاب","الكتاب","مكتبة","أرشيف","الإنترنت","الانترنت"];
+    const meaningfulWords = scope.split(/\s+/).filter(function(word){return word.length>2 && stopWords.indexOf(word)<0;});
+    return meaningfulWords.length >= 2 ? scope.slice(0,240) : "";
+  }
+
+  function buildArchiveFtsUrl(query, rows, page) {
+    const safeRows = Math.max(1, Math.min(ARCHIVE_FTS_ROWS, Number(rows) || ARCHIVE_FTS_ROWS));
+    const safePage = Math.max(1, Number(page) || 1);
+    return ARCHIVE_FTS_URL + "?user_query=" + encodeURIComponent(String(query || "")) +
+      "&service_backend=fts&hits_per_page=" + safeRows + "&page=" + safePage;
+  }
+
+  function normalizeArchiveField(value, maxItems) {
+    if (Array.isArray(value)) return value.filter(function(item){return item!==null && item!==undefined && String(item).trim();})
+      .slice(0,maxItems||3).map(function(item){return String(item).trim();}).join("; ");
+    return value===null || value===undefined ? "" : String(value).trim();
+  }
+
+  function safeArchiveMatchUrl(value) {
+    const href=String(value||"").trim();
+    if (/^https:\/\/archive\.org\//i.test(href)) return href;
+    if (href.charAt(0)==="/" && href.charAt(1)!=="/") return "https://archive.org"+href;
+    return "";
+  }
+
+  function normalizeArchiveFtsResponse(payload, query) {
+    const response=payload && payload.response ? payload.response : {};
+    const header=response.header || {};
+    if (header.succeeded===false) throw new Error(String(header.statusMessage || header.message || "رفضت واجهة أرشيف الإنترنت طلب البحث النصي."));
+    const hitBlock=(response.body || {}).hits || {};
+    const rawHits=Array.isArray(hitBlock.hits) ? hitBlock.hits : [];
+    const items=rawHits.slice(0,ARCHIVE_FTS_MAX_RESULTS).map(function(hit){
+      const fields=hit && hit.fields && typeof hit.fields==="object" ? hit.fields : {};
+      const identifier=normalizeArchiveField(fields.identifier,1);
+      if(!identifier) return null;
+      const basename=normalizeArchiveField(fields.file_basename,1);
+      const candidateTextFile=basename ? (/_djvu\.txt$/i.test(basename) ? basename : basename+"_djvu.txt") : "";
+      const highlights=hit && hit.highlight && Array.isArray(hit.highlight.text) ? hit.highlight.text : [];
+      return {
+        identifier:identifier,
+        title:normalizeArchiveField(fields.title,1),
+        creator:normalizeArchiveField(fields.creator,3),
+        file_basename:basename,
+        candidate_text_file:candidateTextFile,
+        item_url:"https://archive.org/details/"+encodeURIComponent(identifier),
+        match_url:safeArchiveMatchUrl(fields.__href__),
+        snippets:highlights.slice(0,3).map(function(snippet){return String(snippet||"").replace(/[\r\n\t]+/g," ").replace(/\s+/g," ").trim().slice(0,700);}).filter(Boolean)
+      };
+    }).filter(Boolean);
+    const total=Number(hitBlock.total);
+    return {searched:true,query:String(query||""),total:Number.isFinite(total)?total:items.length,page:1,rows:ARCHIVE_FTS_ROWS,items:items};
+  }
+
+  function formatArchiveFtsContext(results) {
+    if(!results) return "";
+    if(results.searched!==true) return [
+      "ملاحظة بشأن البحث التمهيدي في نصوص أرشيف الإنترنت:",
+      "تعذر تنفيذ واجهة FTS من بيئة الإضافة أو لم تستجب الواجهة. تابع البحث عبر MCP، ولا تعتبر تعذر FTS دليلًا على غياب النص.",
+      String(results.error||"").slice(0,500)
+    ].filter(Boolean).join("\n");
+    const compact={
+      query:results.query,total_found:results.total,
+      hits:(Array.isArray(results.items)?results.items:[]).map(function(item){
+        return {identifier:item.identifier,title:item.title,creator:item.creator,file_basename:item.file_basename,
+          candidate_text_file:item.candidate_text_file,item_url:item.item_url,match_url:item.match_url,snippets:item.snippets};
+      })
+    };
+    return [
+      "نتائج بحث تمهيدي في النصوص الكاملة للكتب الممسوحة عبر واجهة Archive.org FTS:",
+      "هذه النتائج للاستكشاف وتحديد الكتاب والملف وموضع الصورة، وليست وحدها دليلًا صالحًا للاقتباس أو العزو.",
+      "تحقق من identifier عبر ia_get_item، وطابق file_basename مع قائمة ملفات DjVuTXT الفعلية، ثم اقرأ الملف المحدد عبر ia_get_text بمعامل find.",
+      "match_url رابط لموضع الصورة/صفحة الأرشيف. لا يثبت بذاته رقم الصفحة المطبوع، ولا يساوي رقم الصفحة الرقمية بالضرورة رقم الصفحة المطبوعة.",
+      JSON.stringify(compact,null,2)
+    ].join("\n");
+  }
+
+  async function searchArchiveFullText(query) {
+    const controller=typeof AbortController!=="undefined"?new AbortController():null;
+    let timer=null;
+    if(controller && typeof window!=="undefined" && typeof window.setTimeout==="function") {
+      timer=window.setTimeout(function(){controller.abort();},ARCHIVE_FTS_TIMEOUT_MS);
+    }
+    try {
+      const options={method:"GET",mode:"cors",cache:"no-store",credentials:"omit",headers:{"Accept":"application/json"}};
+      if(controller) options.signal=controller.signal;
+      const response=await fetch(buildArchiveFtsUrl(query,ARCHIVE_FTS_ROWS,1),options);
+      if(!response.ok) throw new Error("واجهة Archive.org FTS أعادت HTTP "+response.status+".");
+      return normalizeArchiveFtsResponse(await response.json(),query);
+    } catch(error) {
+      if(error && error.name==="AbortError") throw new Error("انتهت مهلة البحث داخل نصوص أرشيف الإنترنت بعد دقيقتين.");
+      if(error instanceof TypeError) throw new Error("تعذر الوصول إلى واجهة FTS من بيئة الإضافة (قد يكون السبب اتصالًا أو سياسة CORS).");
+      throw error;
+    } finally {
+      if(timer!==null && typeof window!=="undefined" && typeof window.clearTimeout==="function") window.clearTimeout(timer);
+    }
+  }
+
+  function buildResearchInput(messages, selectedServerIds, model, archiveFtsResults) {
     const selectedServers = getSelectedMcpServers(selectedServerIds);
     if (!selectedServers.length) {
       throw new Error("لم تحدد مصدرًا. اكتب @ في مربع المراسلة واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
@@ -635,8 +776,11 @@
       "- لا تعتمد على مقتطفات البحث في نقل الأقوال أو الاستدلال؛ افتح الصفحة أو الموضع المحيط بالنتيجة مع سياقه القريب، لا الكتاب كله، وتحقق منه قبل الاقتباس أو النسبة. انقل النص حرفيًا، وأظهر الحذف بـ[…].",
       ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
         isGeminiFlashLite(model)
-          ? "- في أرشيف الإنترنت، استخدم ia_search_items للبحث عن المادة، ثم ia_get_text لقراءة نصها؛ تختار الأداة ملف النص المتاح تلقائيًا. اجعل rows وmax_chars محدودين. لا تستنتج رقم الصفحة من موضع الأحرف، ولا تذكر جزءًا أو صفحة إلا بدليل صريح."
-          : "- في أرشيف الإنترنت، استخدم ia_search_items للبحث في الفهرس مع rows لا يتجاوز 10، ثم ia_get_item عند الحاجة إلى بيانات الكتاب أو اختيار ملف النص؛ اطلب max_files لا يتجاوز 10، وفضّل format: DjVuTXT عند اختيار ملفات OCR. استخدم ia_get_text للبحث عن العبارة بمعامل find، واجعل max_chars لا يتجاوز 6000 حرف، واكتفِ بثلاث قراءات نصية محددة للمسألة ما لم يطلب المستخدم استقصاءً أوسع. لا تطلب النص الكامل للكتاب أو تقرأ دفعات كثيرة إلا إذا طلب المستخدم ذلك صراحة. أداة ia_get_text تعيد موضع الأحرف لا رقم الصفحة المطبوعة؛ فلا تحوّل char_offset إلى رقم صفحة ولا تخمّن الجزء أو الصفحة. اذكر الجزء أو بيانات الطبعة إذا وردت صراحة، وصرّح بأن رقم الصفحة غير متاح عند غياب دليل صريح عليه."
+          ? "- في أرشيف الإنترنت، استفد من نتائج FTS التمهيدية إن أُرفقت لتحديد identifier والملف وموضع الصورة، ثم استخدم ia_get_item للتحقق من بيانات الكتاب وقائمة ملفات DjVuTXT، وبعدها ia_get_text بملف محدد ومعامل find للتحقق من العبارة. لا تقتبس مقتطفات FTS وحدها."
+          : "- في أرشيف الإنترنت، استخدم نتائج FTS التمهيدية إن أُرفقت للعثور على الكتاب والملف وmatch_url، لكنها نتائج استكشافية لا تكفي للاقتباس. استدعِ ia_get_item لكل معرّف مرشح للتحقق من العنوان والمؤلف وبيانات volume وقائمة الملفات؛ طابق file_basename مع اسم ملف DjVuTXT الفعلي، ولا تفترض أن candidate_text_file صحيح قبل مطابقته بالبيانات. بعد ذلك استخدم ia_get_text على الملف المحدد ومعامل find لقراءة النص وسياقه القريب. إذا تعددت ملفات OCR فميّز الجزء من بيانات الكتاب أو اسم الملف الصريح ولا تخلط بين الأجزاء. اجعل max_files لا يتجاوز 20 وmax_chars لا يتجاوز 6000."
+      ] : []),
+      ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
+        "- أدرج match_url رابطًا مباشرًا إلى موضع الصورة الممسوحة عند توفره. لا تستنتج رقم الصفحة المطبوعة من char_offset أو عدد صفحات OCR أو مقطع /page/n... في الرابط. لا تذكر الجزء أو الصفحة إلا إذا وردا صراحة في بيانات الكتاب أو أمكن التحقق من الرقم المطبوع في صورة الأصل؛ وإلا فصرّح بأن رقم الصفحة المطبوع لم يتأكد وأرفق رابط الصورة."
       ] : []),
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
@@ -648,6 +792,7 @@
       "- التزم بمنهجية المستخدم وهيكله إذا حددهما. وإذا طلب مادة خامًا، فقدم النصوص كما وردت موثقة دون إعادة صياغة أو تحليل غير مطلوب.",
       "- اجعل الإجابة موجزة موثقة في أصلها، وأضف التحليل أو المقارنة عند طلبهما أو الحاجة الواضحة إليهما.",
       "المكتبات المتاحة لهذه المهمة وفق اختيار المستخدم: " + selectedLabels.join("، ") + ".",
+      ...(archiveFtsResults ? ["", formatArchiveFtsContext(archiveFtsResults)] : []),
       "",
       "سجل المحادثة:",
       history
@@ -707,7 +852,7 @@
           // ia_get_text selects a suitable OCR/text file without a manifest lookup.
           tools: server.id === "internet_archive" && isGeminiFlashLite(model)
             ? server.tools.filter(function (name) {
-                return name === "ia_search_items" || name === "ia_get_text";
+                return name === "ia_search_items" || name === "ia_get_item" || name === "ia_get_text";
               })
             : server.tools.slice()
         }]
@@ -1437,7 +1582,7 @@
     return { answer: answer, toolCalls: completed };
   }
 
-  async function callGroqResearch(messages, settings, selectedServerIds) {
+  async function callGroqResearch(messages, settings, selectedServerIds, archiveFtsResults) {
     if (GROQ_REMOTE_MCP_MODELS.indexOf(settings.model) < 0) {
       throw new Error("النموذج المختار في Groq لا يدعم Remote MCP. اختر أحد النماذج المدعومة: " + GROQ_REMOTE_MCP_MODELS.join("، "));
     }
@@ -1447,7 +1592,7 @@
       { Authorization: "Bearer " + settings.key },
       {
         model: settings.model,
-        input: buildResearchInput(messages, selectedServerIds),
+        input: buildResearchInput(messages, selectedServerIds, settings.model, archiveFtsResults),
         tools: getGroqTools(selectedServerIds),
         max_output_tokens: 12000
       },
@@ -1461,18 +1606,20 @@
     const answer = extractGroqAnswer(payload);
     const toolCalls = extractGroqToolCalls(payload, selectedServerIds);
     const validated = validateResearchResult("Groq", answer, toolCalls, selectedServerIds, messages);
+    const finalToolCalls = validated.toolCalls.slice();
+    if (archiveFtsResults && archiveFtsResults.searched === true) finalToolCalls.unshift({ server: "internet_archive", label: "أرشيف الإنترنت", tool: "بحث النصوص الكاملة (Archive.org FTS)", completed: true });
     return {
       answer: validated.answer,
-      toolCalls: validated.toolCalls,
+      toolCalls: finalToolCalls,
       model: settings.model,
       provider: "groq"
     };
   }
 
-  async function callGeminiResearch(messages, settings, selectedServerIds) {
+  async function callGeminiResearch(messages, settings, selectedServerIds, archiveFtsResults) {
     const requestBody = {
       model: settings.model,
-      input: buildResearchInput(messages, selectedServerIds, settings.model),
+      input: buildResearchInput(messages, selectedServerIds, settings.model, archiveFtsResults),
       environment: "remote",
       tools: getGeminiTools(
         selectedServerIds,
@@ -1514,9 +1661,11 @@
     }
     const toolCalls = extractGeminiToolCalls(payload, selectedServerIds);
     const validated = validateResearchResult("Gemini", answer, toolCalls, selectedServerIds, messages);
+    const finalToolCalls = validated.toolCalls.slice();
+    if (archiveFtsResults && archiveFtsResults.searched === true) finalToolCalls.unshift({ server: "internet_archive", label: "أرشيف الإنترنت", tool: "بحث النصوص الكاملة (Archive.org FTS)", completed: true });
     return {
       answer: validated.answer,
-      toolCalls: validated.toolCalls,
+      toolCalls: finalToolCalls,
       model: settings.model,
       provider: "gemini"
     };
@@ -1528,8 +1677,22 @@
     if (!selected.length) {
       throw new Error("لم تحدد مصدرًا للبحث. اكتب @ واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
-    if (active.provider === "groq") return callGroqResearch(messages, active, selected);
-    if (active.provider === "gemini") return callGeminiResearch(messages, active, selected);
+    let archiveFtsResults = null;
+    if (selected.indexOf("internet_archive") >= 0) {
+      const archiveQuery = extractArchiveFtsQuery(messages);
+      if (archiveQuery) {
+        showNotice("يجري البحث التمهيدي داخل نصوص الكتب الممسوحة في أرشيف الإنترنت...");
+        try {
+          archiveFtsResults = await searchArchiveFullText(archiveQuery);
+        } catch (error) {
+          archiveFtsResults = { searched: false, query: archiveQuery, error: String(error && error.message ? error.message : error).slice(0, 500) };
+        } finally {
+          hideNotice();
+        }
+      }
+    }
+    if (active.provider === "groq") return callGroqResearch(messages, active, selected, archiveFtsResults);
+    if (active.provider === "gemini") return callGeminiResearch(messages, active, selected, archiveFtsResults);
     throw new Error("البحث السحابي عبر MCP متاح حالياً مع Groq وGemini فقط.");
   }
 
