@@ -827,14 +827,38 @@
     return null;
   }
 
+  async function fetchArchiveResource(url, options, label) {
+    const requestOptions = Object.assign({}, options || {});
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timer = null;
+    if (controller) {
+      requestOptions.signal = controller.signal;
+      if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+        timer = window.setTimeout(function () { controller.abort(); }, 15000);
+      }
+    }
+    try {
+      return await fetch(url, requestOptions);
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        throw new Error("انتهت مهلة " + (label || "طلب أرشيف الإنترنت") + " بعد 15 ثانية.");
+      }
+      throw error;
+    } finally {
+      if (timer !== null && typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+        window.clearTimeout(timer);
+      }
+    }
+  }
+
   async function fetchArchiveMetadata(identifier) {
-    const response = await fetch("https://archive.org/metadata/" + encodeURIComponent(identifier), {
+    const response = await fetchArchiveResource("https://archive.org/metadata/" + encodeURIComponent(identifier), {
       method: "GET",
       mode: "cors",
       cache: "no-store",
       credentials: "omit",
       headers: { "Accept": "application/json" }
-    });
+    }, "بيانات الكتاب");
     if (!response.ok) throw new Error("تعذر جلب بيانات موضع التخزين (HTTP " + response.status + ").");
     const payload = await response.json();
     if (!payload || !payload.metadata || !Array.isArray(payload.files)) {
@@ -847,12 +871,12 @@
     const fileName = String(file && file.name || "");
     if (!fileName) throw new Error("اسم ملف scandata.xml غير متاح.");
     const url = "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + encodeURIComponent(fileName);
-    const response = await fetch(url, {
+    const response = await fetchArchiveResource(url, {
       method: "GET",
       mode: "cors",
       cache: "no-store",
       credentials: "omit"
-    });
+    }, "ملف scandata.xml");
     if (!response.ok) throw new Error("تعذر تنزيل scandata.xml (HTTP " + response.status + ").");
     return parseArchiveScandataPageEntries(await response.text());
   }
@@ -889,6 +913,8 @@
         "&doc=" + encodeURIComponent(doc) +
         "&path=" + encodedPath +
         "&q=" + encodeURIComponent(query) +
+        "&pre_tag=" + encodeURIComponent("{{{") +
+        "&post_tag=" + encodeURIComponent("}}}") +
         "&callback=" + encodeURIComponent(callbackName);
       script.async = true;
       script.src = url;
@@ -908,13 +934,19 @@
     }
     let lastResult = null;
     let lastError = null;
+    let lastHost = hosts[0];
+    let lastDoc = docCandidates[0];
     for (const doc of docCandidates) {
       for (const host of hosts) {
         try {
           const result = await requestArchiveInsideJsonp(host, identifier, doc, path, query);
           lastResult = result;
-          if (result && Array.isArray(result.matches) && result.matches.length) {
-            return { result: result, host: host, doc: doc, path: path };
+          lastHost = host;
+          lastDoc = doc;
+          if (result && Array.isArray(result.matches)) {
+            if (result.matches.length || result.indexed === true) {
+              return { result: result, host: host, doc: doc, path: path };
+            }
           }
           if (result && result.error) lastError = new Error(String(result.error));
         } catch (error) {
@@ -923,7 +955,7 @@
       }
     }
     if (lastResult && Array.isArray(lastResult.matches)) {
-      return { result: lastResult, host: hosts[0], doc: docCandidates[0], path: path };
+      return { result: lastResult, host: lastHost, doc: lastDoc, path: path };
     }
     throw lastError || new Error("لم تُرجع خدمة البحث داخل الكتاب نتائج قابلة للقراءة.");
   }
@@ -973,8 +1005,13 @@
       }
       const inside = await insidePromise;
       const matches = mapArchiveInsideMatches(inside.result.matches, identifier, pageMap);
+      const hasAssertedPage = matches.some(function (match) {
+        return match.pages.some(function (page) { return page.pageNumberType === "asserted"; });
+      });
+      const hasAnyPage = matches.some(function (match) { return match.pages.length > 0; });
+      const status = hasAssertedPage ? "resolved" : (hasAnyPage ? "index_only" : (matches.length ? "unmapped" : "no_matches"));
       return {
-        status: matches.length ? (pageMap.length ? "resolved" : "index_only") : "no_matches",
+        status: status,
         source: "Archive.org Search Inside + BookReader scandata",
         doc: inside.doc,
         host: inside.host,
@@ -1141,7 +1178,7 @@
           : "- في أرشيف الإنترنت، ابدأ بـ ia_search_items للبحث في فهرس المواد وتثبيت معرّف الكتاب، ثم استفد من نتائج FTS التمهيدية إن أُرفقت للعثور على الملف وmatch_url؛ نتائج FTS استكشافية لا تكفي للاقتباس. استدعِ ia_get_item للكتب الأشد صلة (ثلاثة معرّفات في البداية، مع تقديم الكتاب الذي عيّنه المستخدم) للتحقق من العنوان والمؤلف وبيانات volume وقائمة الملفات؛ طابق file_basename مع اسم ملف DjVuTXT الفعلي، ولا تفترض أن candidate_text_file صحيح قبل مطابقته بالبيانات. بعد ذلك استخدم ia_get_text على الملف المحدد ومعامل find لقراءة النص وسياقه القريب. إذا تعددت ملفات OCR فميّز الجزء من بيانات الكتاب أو اسم الملف الصريح ولا تخلط بين الأجزاء. اجعل max_files لا يتجاوز 10 وmax_chars لا يتجاوز 6000 حرف."
       ] : []),
       ...(selectedServerIds.indexOf("internet_archive") >= 0 ? [
-        "- عند وجود page_results.status=resolved في نتائج FTS، اعتمد pageNumber وpageUrl المستخرجين من مسار Search Inside وBookReader؛ pageNumberType=asserted هو رقم الصفحة الذي يعرضه BookReader وفق scandata.xml، وليس تحققًا بصريًا من صورة الورقة. أما pageNumberType=index فيمثل فهرس العارض n وليس رقمًا مطبوعًا. أرفق match_url وpageUrl عند توفرهما، ولا تستنتج الصفحة من char_offset أو ترتيب صفحات OCR."
+        "- عند وجود page_results، استخدم مواضع Search Inside وروابط pageUrl. إذا كان status=resolved وpageNumberType=asserted فالرقم هو رقم الصفحة الذي يعرضه BookReader وفق scandata.xml؛ هذا اعتماد على بيانات العارض وليس تحققًا بصريًا من صورة الورقة. وإذا كان status=index_only أو pageNumberType=index فهو فهرس n لا رقم مطبوع. لا تحوّل فهرس العارض إلى رقم مطبوع بالتخمين، وأرفق match_url وpageUrl عند توفرهما."
       ] : []),
       "- انسب الأقوال إلى أصحابها، وقدّم النقل من المصدر الأصلي ما أمكن. وعند نسبة قول إلى مذهب، اعتمد مصادره ما أمكن، ولا تعمم قولًا من مصدر منفرد على المذهب كله. وإن كان النقل بواسطة مصدر آخر فسمِّ الواسطة. ولا تنسب حكمًا حديثيًا أو فقهيًا إلى عالم أو مصدر دون ثبوت نسبته إليه.",
       "- إذا اختلفت الطبعات أو النسخ في اللفظ، فنبّه إلى الاختلاف وبيّن ما اعتمدت. ووثّق النصوص باسم الكتاب والمؤلف والطبعة والجزء والصفحة، وأدرج الرابط المباشر إذا ورد في مخرجات الأداة. صرّح بالبيانات الناقصة ولا تستكملها بالتخمين.",
