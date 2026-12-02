@@ -28,6 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
+assert.equal(manifest.version, "0.3.1");
 has(manifest.background.service_worker, "background.js");
 has(manifest.optional_host_permissions[0], "https://");
 
@@ -53,7 +54,13 @@ has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
 has(contentScript, "fillComposer(composer, prompt)");
 has(contentScript, "sendButton.click()");
-has(contentScript, "waitForAssistantResponse(before)");
+has(contentScript, "waitForAssistantResponse(before, composer)");
+has(contentScript, "waitForAssistantResponse(before, composer)");
+has(contentScript, 'function isGenerating(composer)');
+has(contentScript, 'composer.closest("form")');
+has(contentScript, "Boolean(findSendButton(composer))");
+has(contentScript, "التقطت الإضافة نص الإجابة");
+lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
 has(contentScript, "CHATGPT_HANDOFF_RESULT");
 has(contentScript, "لم يُعثر على مربع كتابة صالح");

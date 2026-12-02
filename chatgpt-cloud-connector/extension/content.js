@@ -171,19 +171,25 @@
     return null;
   }
 
-  function isGenerating() {
+  function isGenerating(composer) {
+    // ChatGPT can expose stop controls elsewhere in the page. Only inspect the
+    // active composer so an unrelated control cannot hold response capture open.
+    const scope = (composer && composer.closest("form")) ||
+      (composer && composer.closest('[data-testid="composer"]')) ||
+      document.querySelector('[data-testid="composer"]') ||
+      document;
     const selectors = [
       'button[data-testid="stop-button"]',
+      '[data-testid="stop-button"]',
       'button[aria-label*="Stop"]',
-      'button[aria-label*="إيقاف"]',
-      '[data-testid="stop-button"]'
+      'button[aria-label*="إيقاف"]'
     ];
     return selectors.some(selector =>
-      Array.from(document.querySelectorAll(selector)).some(isVisible)
+      Array.from(scope.querySelectorAll(selector)).some(isVisible)
     );
   }
 
-  function waitForAssistantResponse(snapshot) {
+  function waitForAssistantResponse(snapshot, composer) {
     return new Promise((resolve, reject) => {
       let lastNode = null;
       let lastText = "";
@@ -211,7 +217,12 @@
           stableSince = Date.now();
           return;
         }
-        if (!isGenerating() && stableSince && Date.now() - stableSince >= 3500) {
+        const generationActive = isGenerating(composer);
+        // Once the composer has returned to its send state, the answer is
+        // complete even if ChatGPT leaves another stop-like control elsewhere.
+        const composerReady = Boolean(findSendButton(composer));
+        if ((!generationActive || composerReady) &&
+            stableSince && Date.now() - stableSince >= 4000) {
           const answer = latest.text.trim();
           if (answer) finish(null, answer);
         }
@@ -220,7 +231,11 @@
       observer.observe(document.body, { subtree: true, childList: true, characterData: true });
       const fallbackTimer = setInterval(check, 1000);
       const timeoutTimer = setTimeout(() => {
-        finish(new Error("انتهت مهلة انتظار إجابة ChatGPT دون اكتمال رد قابل للاستلام."));
+        const latest = latestNewAssistantAnswer(snapshot);
+        const detail = latest
+          ? "التقطت الإضافة نص الإجابة، لكن لم تتأكد من انتهاء التوليد في مربع ChatGPT."
+          : "لم تتمكن الإضافة من تحديد رسالة المساعد في صفحة ChatGPT.";
+        finish(new Error("انتهت مهلة انتظار إجابة ChatGPT. " + detail));
       }, RESPONSE_TIMEOUT_MS);
       check();
     });
@@ -299,7 +314,7 @@
       sendButton.click();
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
-      const answer = await waitForAssistantResponse(before);
+      const answer = await waitForAssistantResponse(before, composer);
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
