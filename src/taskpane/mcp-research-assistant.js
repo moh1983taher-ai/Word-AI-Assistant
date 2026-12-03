@@ -2343,6 +2343,25 @@
         bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
       };
 
+      let chatgptPrompt = question;
+      if (useChatGPTDirect) {
+        const wordContextBridge = window.ChatGPTWordContext;
+        if (!wordContextBridge || typeof wordContextBridge.capture !== "function" ||
+            typeof wordContextBridge.buildPrompt !== "function") {
+          throw new Error("طبقة سياق مستند Word غير محمّلة؛ أعد تحميل أدوات الباحث.");
+        }
+        const wordContext = await wordContextBridge.capture(question);
+        chatgptPrompt = wordContextBridge.buildPrompt(question, wordContext);
+        if (wordContext.type !== "none" && pending &&
+            typeof bridge.updatePendingMessage === "function") {
+          bridge.updatePendingMessage(
+            pending,
+            "يرسل السؤال إلى ChatGPT مع " + wordContext.label + " (" +
+              Number(wordContext.characters || 0).toLocaleString("ar") + " حرف)…"
+          );
+        }
+      }
+
       const cloudPromise = cloudServerIds.length
         ? callCloudResearch(history, settings, cloudServerIds)
         : Promise.resolve(null);
@@ -2353,7 +2372,7 @@
           })
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
-        ? window.ChatGPTWordBridge.preparePrompt(question, {
+        ? window.ChatGPTWordBridge.preparePrompt(chatgptPrompt, {
             onProgress: onChatGPTProgress,
             wordChatId: chatId
           })
