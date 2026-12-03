@@ -175,13 +175,10 @@
         if (!capture.paragraphs.length) {
             throw new Error("لم يعثر Word على فقرات قابلة للتنظيم في المستند.");
         }
+
         const totalCharacters = capture.paragraphs.reduce(function (sum, item) {
             return sum + String(item && item.text || "").length;
         }, 0);
-        if (capture.paragraphs.length > 220 || totalCharacters > 42000) {
-            throw new Error("المستند أطول من الحد الآمن لمراجعة بنيته دفعة واحدة. حدّد مهمة تنظيمية أضيق أو قسّمها إلى مراحل، ولم يُجر أي تعديل.");
-        }
-
         const modelParagraphs = capture.paragraphs.map(function (paragraph) {
             return {
                 paragraphId: String(paragraph.id || ""),
@@ -191,6 +188,41 @@
                     : String(paragraph.text || "")
             };
         });
+        const attachmentContent = JSON.stringify({
+            format: "researchtools-word-paragraphs-v1",
+            paragraphCount: modelParagraphs.length,
+            paragraphs: modelParagraphs
+        }, null, 2);
+        const useAttachment = attachmentContent.length > 10000;
+        const promptParts = [
+            "تعليمات الباحث:",
+            String(userInstruction || "").trim(),
+            ""
+        ];
+
+        if (useAttachment) {
+            promptParts.push(
+                "أُرفق ملف نصي باسم word-document-paragraphs.txt يتضمن جميع فقرات المستند ومعرّفاتها الثابتة بالترتيب الأصلي.",
+                "اقرأ الملف المرفق كاملًا، ولا تعتمد على عينة أو مقتطف منه.",
+                "إذا لم تتمكن من قراءة الملف كاملًا أو من معالجة جميع الفقرات في سياقك المتاح، فأعد سؤال استيضاح يشرح القيد ويقترح تقسيم العمل؛ لا تُنشئ خطة جزئية."
+            );
+        } else {
+            promptParts.push(
+                "فقرات المستند بالترتيب الحالي:",
+                "<<<BEGIN_PARAGRAPHS>>>",
+                attachmentContent,
+                "<<<END_PARAGRAPHS>>>"
+            );
+        }
+
+        promptParts.push(
+            "",
+            "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً.",
+            "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في الترتيب النهائي أو في قائمة الحذف.",
+            "لا تعِد كتابة نص فقرة موجودة؛ استخدم معرّفها حتى يبقى نصها وتنسيقها كما هما.",
+            "إذا لم تستطع معالجة المستند كله، فأعد status=clarify ولا تقدم خطة جزئية."
+        );
+
         return {
             systemPrompt: [
                 "أنت محرر أكاديمي يتولى تنظيم بنية مستند Word وفق تعليمات الباحث.",
@@ -203,24 +235,21 @@
                 "لا تحذف فقرة مقفلة، ولا تنقلها، ولا تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
                 "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
+                "اقرأ كامل ملف الفقرات المرفق عند وجوده، وتحقق من أنك عالجت جميع معرّفاته؛ لا تُخفِ العجز عن قراءة المستند كاملًا.",
                 "أعد JSON صالحًا فقط وفق الهيئة: {\"status\":\"ready\",\"mode\":\"structure\",\"paragraphs\":[{\"paragraphId\":\"p0001\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0002\"]}.",
-                "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
+                "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري أو تعذر معالجة المستند كاملًا، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
             ].join("\n"),
-            userPrompt: [
-                "تعليمات الباحث:",
-                String(userInstruction || "").trim(),
-                "",
-                "فقرات المستند بالترتيب الحالي:",
-                "<<<BEGIN_PARAGRAPHS>>>",
-                JSON.stringify(modelParagraphs),
-                "<<<END_PARAGRAPHS>>>",
-                "",
-                "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً."
-            ].join("\n"),
+            userPrompt: promptParts.join("\n"),
+            attachment: useAttachment ? {
+                fileName: "word-document-paragraphs.txt",
+                mimeType: "text/plain",
+                content: attachmentContent
+            } : null,
             revision: {
                 structural: true,
                 paragraphCount: modelParagraphs.length,
-                sourceCharacterCount: totalCharacters
+                sourceCharacterCount: totalCharacters,
+                usesTextAttachment: useAttachment
             }
         };
     }
