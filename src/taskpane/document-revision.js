@@ -2640,8 +2640,11 @@
                             inserted.insertText(item.text, "Replace");
                         }
                     }
-                    inserted.load("text");
-                    insertedObjects.push({ object: inserted, expectedText: item.text });
+                    const verifiedInsertion = rewrittenSet.has(item.paragraphId)
+                        ? inserted.insertText(item.text, "Replace")
+                        : inserted;
+                    verifiedInsertion.load("text");
+                    insertedObjects.push({ object: verifiedInsertion, expectedText: item.text });
                 }
             });
 
