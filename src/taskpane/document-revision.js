@@ -85,7 +85,7 @@
                 DocumentRevisionPreflight.hasTrackedChanges(ooxml);
             const hasNoteReference = text.includes("\u0002") ||
                 /<w:(?:footnoteReference|endnoteReference)\b/i.test(ooxml);
-            const hasUnsupportedContent = /<w:(?:drawing|pict|object|hyperlink|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr)\b|\br:(?:id|embed|link)=/i.test(ooxml);
+            const hasUnsupportedContent = /<w:(?:drawing|pict|object|hyperlink|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|txbxContent|altChunk|subDoc|customXml|smartTag|proofErr|footnoteReference|endnoteReference)\b|\br:(?:id|embed|link)=/i.test(ooxml);
             const isInTable = Number(record.tableNestingLevel) > 0;
             const overlapsProtectedRange = protectedItems.some(function (range) {
                 const rangeIndex = Number(range && range.paragraphIndex);
