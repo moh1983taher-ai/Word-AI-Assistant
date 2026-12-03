@@ -1879,12 +1879,13 @@
                     let structuralOoxmlResults = [];
                     if (structuralMode) {
                         if (!paragraphItems.every(function (paragraph) {
-                            return typeof paragraph.getOoxml === "function";
+                            return typeof paragraph.getRange === "function" &&
+                                typeof paragraph.getRange().getOoxml === "function";
                         })) {
                             throw new Error("يتعذر التقاط بنية OOXML لجميع فقرات المستند؛ لم يُفعّل التحرير البنيوي.");
                         }
                         structuralOoxmlResults = paragraphItems.map(function (paragraph) {
-                            return paragraph.getOoxml();
+                            return paragraph.getRange().getOoxml();
                         });
                         await context.sync();
                     }
@@ -1900,13 +1901,14 @@
                     });
                 } else {
                     if (!paragraphItems.every(function (paragraph) {
-                        return typeof paragraph.getOoxml === "function";
+                        return typeof paragraph.getRange === "function" &&
+                            typeof paragraph.getRange().getOoxml === "function";
                     })) {
                         throw new Error("يتعذر فحص التغييرات المتعقبة في فقرات المستند بهذا الإصدار من Word؛ أُوقف التدقيق حمايةً للمراجعات السابقة.");
                     }
 
                     const paragraphResults = paragraphItems.map(function (paragraph) {
-                        return paragraph.getOoxml();
+                        return paragraph.getRange().getOoxml();
                     });
                     await context.sync();
 
@@ -2320,12 +2322,13 @@
                 throw new Error("تغير عدد فقرات المستند بعد إعداد المعاينة؛ أُوقف التطبيق.");
             }
             if (!liveItems.every(function (paragraph) {
-                return typeof paragraph.getOoxml === "function";
+                return typeof paragraph.getRange === "function" &&
+                    typeof paragraph.getRange().getOoxml === "function";
             })) {
                 throw new Error("تعذر فحص تنسيق جميع فقرات المستند قبل التنظيم؛ لم يُعدّل المستند.");
             }
             const liveOoxml = liveItems.map(function (paragraph) {
-                return paragraph.getOoxml();
+                return paragraph.getRange().getOoxml();
             });
             await context.sync();
 
