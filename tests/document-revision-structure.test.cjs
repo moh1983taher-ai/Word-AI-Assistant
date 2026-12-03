@@ -107,6 +107,18 @@ function main() {
     },
     { text: "فقرة عادية." }
   ]);
+  const richRequest = revision.buildStructureRequest(
+    richContent,
+    "انقل الفقرة الثانية قبل الأولى مع المحافظة على عناصرها."
+  );
+  const richPayload = JSON.parse(richRequest.userPrompt.split("<<<BEGIN_PARAGRAPHS>>>")[1]
+    .split("<<<END_PARAGRAPHS>>>")[0]);
+  assert.equal(richPayload.paragraphs[0].locked, false);
+  assert.equal(richPayload.paragraphs[0].textLocked, true);
+  assert.equal(richPayload.paragraphs[0].deleteLocked, true);
+  assert.match(richRequest.systemPrompt, /textLocked=true/);
+  assert.match(richRequest.systemPrompt, /deleteLocked=true/);
+
   const movedRichContent = revision.parseStructureResponse(response([
     { paragraphId: "p0002" },
     { paragraphId: "p0001" }
