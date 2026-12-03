@@ -941,15 +941,15 @@
     let readySince = 0;
     const ready = await waitForCondition(() => {
       const visibleText = String(form && form.innerText || "");
-      const preview = form && form.querySelector(
+      const preview = form && Array.from(form.querySelectorAll(
         '[data-testid*="file"],[data-testid*="attachment"],[aria-label*="file" i]'
-      );
+      )).some(node => node !== input && isVisible(node));
       const showsFile = visibleText.includes(attachment.fileName) || Boolean(preview);
       const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(visibleText);
       const failed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(visibleText);
-      const progress = form && form.querySelector(
+      const progress = form && Array.from(form.querySelectorAll(
         '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
-      );
+      )).some(isVisible);
       const stable = !failed && showsFile && !uploading && !progress &&
         Boolean(findSendButton(composer));
       if (!stable) {
