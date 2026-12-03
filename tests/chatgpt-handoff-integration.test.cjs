@@ -14,6 +14,10 @@ const routing = read("src/taskpane/mcp-research-assistant.js");
 const worker = read("chatgpt-cloud-connector/cloudflare/chatgpt-handoff-worker.js");
 const webpack = read("webpack.config.js");
 const readme = read("chatgpt-cloud-connector/README-AR.md");
+const taskpane = read("src/taskpane/taskpane.js");
+const revision = read("src/taskpane/document-revision.js");
+const wordEditor = read("src/taskpane/chatgpt-word-editor.js");
+
 
 const has = (source, fragment) => assert.ok(
   source.includes(fragment),
@@ -57,6 +61,14 @@ has(routing, 'id: "chatgpt_handoff"');
 has(routing, "window.ChatGPTWordBridge.preparePrompt");
 has(routing, "wordContextBridge.capture(question)");
 has(routing, "wordContextBridge.buildPrompt(question, wordContext)");
+has(routing, "window.ChatGPTWordEditor");
+has(routing, "wordEditor.review(question, capture");
+has(routing, "documentRevision: chatgptOutcome.value && chatgptOutcome.value.documentRevision");
+has(taskpane, "documentRevision: details.documentRevision");
+has(webpack, "chatgpt-word-editor.js");
+has(bridge, "settings.documentRevision === true");
+has(revision, "أضف|اضف|إضافة|احذف|حذف|استبدل|استبدال");
+
 has(routing, "### إجابة ChatGPT");
 has(routing, "ينتظر عودة الإجابة إلى أدوات الباحث");
 has(webpack, "chatgpt-word-bridge.js");

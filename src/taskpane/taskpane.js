@@ -56993,6 +56993,9 @@ function appendMcpAssistantMessage(chatId, text, metadata) {
         mcpProvider: String(details.provider || ""),
         mcpModel: String(details.model || ""),
         mcpError: details.isError === true,
+        documentRevision: details.documentRevision && typeof details.documentRevision === "object"
+            ? { ...details.documentRevision }
+            : null,
         createdAt: new Date().toISOString()
     });
 
