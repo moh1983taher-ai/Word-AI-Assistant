@@ -37,6 +37,7 @@
   let busy = false;
   let heartbeatBusy = false;
   let lastReportedError = "";
+  let navigationPending = false;
 
   function isVisible(element) {
     if (!element) return false;
@@ -133,14 +134,32 @@
     });
   }
 
+  function hasReasoningUiMarker(node) {
+    let current = node;
+    let depth = 0;
+    while (current && current.nodeType === Node.ELEMENT_NODE && depth < 7) {
+      const marker = [
+        current.getAttribute("data-testid"),
+        current.getAttribute("data-state"),
+        current.getAttribute("data-status"),
+        current.getAttribute("aria-label"),
+        typeof current.className === "string" ? current.className : ""
+      ].filter(Boolean).join(" ");
+      if (/(?:reasoning|analysis|thought(?:s)?|thinking)(?:[-_\\s]|$)|(?:التفكير|الاستدلال)/i.test(marker)) {
+        return true;
+      }
+      current = current.parentElement;
+      depth += 1;
+    }
+    return false;
+  }
+
   function assistantNodes() {
-    const roleNodes = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR));
+    const roleNodes = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR))
+      .filter(node => !hasReasoningUiMarker(node));
     const roleSet = new Set(roleNodes);
     const fallbackNodes = [];
 
-    // Current ChatGPT pages may render message turns without the older
-    // data-message-author-role attribute. Prefer turn containers that do not
-    // explicitly identify themselves as user messages.
     const turns = Array.from(document.querySelectorAll(TURN_SELECTOR));
     for (const turn of turns) {
       const ownRole = turn.getAttribute("data-message-author-role");
@@ -149,15 +168,15 @@
         node.getAttribute("data-message-author-role") === "user")) continue;
       if (ownRole === "assistant" || nestedRoles.some(node =>
         node.getAttribute("data-message-author-role") === "assistant")) continue;
-      fallbackNodes.push(turn);
+      if (!hasReasoningUiMarker(turn)) fallbackNodes.push(turn);
     }
 
-    // Last-resort structural selectors for layouts that expose article or
-    // markdown containers rather than named conversation turns.
     if (!roleNodes.length && !fallbackNodes.length) {
       for (const selector of FALLBACK_MESSAGE_SELECTORS) {
         for (const node of document.querySelectorAll(selector)) {
-          if (node !== document.querySelector("main") && !fallbackNodes.includes(node)) {
+          if (node !== document.querySelector("main") &&
+              !fallbackNodes.includes(node) &&
+              !hasReasoningUiMarker(node)) {
             fallbackNodes.push(node);
           }
         }
@@ -166,9 +185,9 @@
     }
 
     const combined = roleNodes.concat(fallbackNodes.filter(node => !roleSet.has(node)));
-    return Array.from(new Set(combined)).sort((a, b) => {
-      if (a === b) return 0;
-      const position = a.compareDocumentPosition(b);
+    return Array.from(new Set(combined)).sort((left, right) => {
+      if (left === right) return 0;
+      const position = left.compareDocumentPosition(right);
       return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
     });
   }
@@ -403,14 +422,21 @@
     const activeForm = composer && composer.closest("form");
     const activeComposer = composer && composer.closest('[data-testid="composer"]');
     const currentComposer = document.querySelector('[data-testid="composer"]');
-    [activeForm, activeComposer, currentComposer, document].forEach(scope => {
+    const main = document.querySelector("main");
+    [activeForm, activeComposer, currentComposer, main, document].forEach(scope => {
       if (scope && !scopes.includes(scope)) scopes.push(scope);
     });
+
     const selectors = [
       'button[data-testid="stop-button"]',
-      '[data-testid="stop-button"]',
-      'button[aria-label*="Stop"]',
-      'button[aria-label*="إيقاف"]'
+      '[data-testid*="stop-button" i]',
+      'button[aria-label*="Stop" i]',
+      'button[aria-label*="إيقاف"]',
+      'button[title*="Stop" i]',
+      '[data-is-streaming="true"]',
+      '[data-message-status="in_progress"]',
+      '[data-state="streaming"]',
+      '[aria-busy="true"]'
     ];
     return scopes.some(scope => selectors.some(selector =>
       Array.from(scope.querySelectorAll(selector)).some(isVisible)
@@ -424,6 +450,7 @@
       let stableSince = 0;
       let settled = false;
       let captureNoticeShown = false;
+      let generationObserved = false;
       const started = Date.now();
 
       const cleanup = () => {
@@ -439,33 +466,43 @@
         else resolve(answer);
       };
       const check = () => {
+        const generationActive = isGenerating(composer);
+        if (generationActive) {
+          generationObserved = true;
+          // Do not publish or accept a stable thought/progress fragment while
+          // ChatGPT is still generating the turn.
+          stableSince = 0;
+          return;
+        }
+
         const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
-        if (!latest) return;
+        if (!latest || hasReasoningUiMarker(latest.node)) return;
+
         if (!captureNoticeShown) {
           captureNoticeShown = true;
-          showNotice("رصدت الإضافة رد ChatGPT، وتتحقق الآن من اكتماله…", false);
+          showNotice("انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية…", false);
         }
+
         if (latest.node !== lastNode || latest.text !== lastText) {
           lastNode = latest.node;
           lastText = latest.text;
           stableSince = Date.now();
-          if (typeof onProgress === "function") onProgress(latest.text);
           return;
         }
 
-        const generationActive = isGenerating(composer);
-        const stableFor = stableSince ? Date.now() - stableSince : 0;
-        // Normal completion needs a short quiet period. If ChatGPT leaves a
-        // stale stop indicator in its page, a longer quiet period is a safe
-        // fallback so the handoff cannot hang until the global timeout.
-        const requiredQuietMs = generationActive ? 15000 : 3500;
+        if (!stableSince) stableSince = Date.now();
+        const stableFor = Date.now() - stableSince;
+        // A visible stop/streaming signal must disappear before the answer
+        // can be accepted. Fast responses use a longer fallback quiet window.
+        const requiredQuietMs = generationObserved ? 2200 : 9000;
         if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
           if (answer) {
-            console.info("Research Tools ChatGPT response captured", {
+            if (typeof onProgress === "function") onProgress(answer);
+            console.info("Research Tools ChatGPT final response captured", {
               characters: answer.length,
               stableFor,
-              generationActive,
+              generationObserved,
               elapsed: Date.now() - started
             });
             finish(null, answer);
@@ -473,14 +510,14 @@
         }
       };
       const observer = new MutationObserver(check);
-      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
-      const fallbackTimer = setInterval(check, 750);
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      const fallbackTimer = setInterval(check, 500);
       const timeoutTimer = setTimeout(() => {
         const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         const detail = latest
-          ? "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر بما يكفي لإرساله."
+          ? "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد؛ لم تُرسل المقاطع المرحلية بوصفها إجابة."
           : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
-        finish(new Error("انتهت مهلة انتظار إجابة ChatGPT. " + detail));
+        finish(new Error("انتهت مهلة انتظار الإجابة النهائية من ChatGPT. " + detail));
       }, RESPONSE_TIMEOUT_MS);
       check();
     });
