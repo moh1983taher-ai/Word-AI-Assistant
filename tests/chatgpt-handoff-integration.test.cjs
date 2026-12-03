@@ -33,7 +33,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.6");
+assert.equal(manifest.version, "0.4.7");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -199,7 +199,9 @@ has(worker, "A valid ChatGPT conversation URL is required");
 has(worker, "Word chat ID is required; the request was not queued.");
 has(worker, "await env.DB.batch([");
 has(worker, "Old builds could leave queued jobs without a Word chat context.");
-has(contentScript, 'document.visibilityState !== "visible"');
+lacks(contentScript, 'document.visibilityState !== "visible"');
+has(contentScript, "if (heartbeatBusy) return;");
+has(contentScript, "if (busy || navigationPending) return;");
 has(contentScript, "لم يصل معرّف محادثة Word إلى الإضافة");
 has(contentScript, "const conversationReady = await waitForCondition(");
 const sessionRoutingBlock = contentScript.slice(
