@@ -76,6 +76,17 @@ function main() {
   assert.ok(!largeRequest.userPrompt.includes("فقرة طويلة رقم"),
     "large source text must not be placed inside the prompt body");
 
+  const manyParagraphs = capture(Array.from({length: 350}, (_, index) => ({
+    text: "محتوى الفقرة رقم " + (index + 1)
+  })));
+  const manyPlanItems = manyParagraphs.paragraphs.map(item => ({
+    paragraphId: item.id
+  }));
+  [manyPlanItems[0], manyPlanItems[1]] = [manyPlanItems[1], manyPlanItems[0]];
+  const manyParsed = revision.parseStructureResponse(response(manyPlanItems, []), manyParagraphs);
+  assert.equal(manyParsed.paragraphs.length, 350, "the structural planner must not reintroduce a paragraph-count ceiling");
+  assert.deepEqual(manyParsed.movedParagraphIds, ["p0001"]);
+
   const parsed = revision.parseStructureResponse(response([
     { paragraphId: "p0003" },
     { newParagraphId: "new-intro", text: "تهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها." },
