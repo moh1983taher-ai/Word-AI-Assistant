@@ -137,34 +137,51 @@
     function longestCommonSubsequence(leftValues, rightValues) {
         const left = Array.isArray(leftValues) ? leftValues : [];
         const right = Array.isArray(rightValues) ? rightValues : [];
-        const rows = left.length + 1;
-        const columns = right.length + 1;
-        const table = Array.from({ length: rows }, function () {
-            return new Uint16Array(columns);
+        if (!left.length || !right.length) return [];
+
+        // Paragraph IDs are unique. Their LCS is therefore the longest
+        // increasing subsequence of right-side positions in left-side order.
+        // This avoids allocating an O(n*m) matrix for long Word documents.
+        const rightPositions = new Map();
+        right.forEach(function (value, index) {
+            rightPositions.set(value, index);
         });
 
-        for (let i = left.length - 1; i >= 0; i--) {
-            for (let j = right.length - 1; j >= 0; j--) {
-                table[i][j] = left[i] === right[j]
-                    ? table[i + 1][j + 1] + 1
-                    : Math.max(table[i + 1][j], table[i][j + 1]);
+        const candidates = [];
+        left.forEach(function (value) {
+            if (rightPositions.has(value)) {
+                candidates.push({
+                    value: value,
+                    position: rightPositions.get(value)
+                });
             }
-        }
+        });
+        if (!candidates.length) return [];
+
+        const tails = [];
+        const tailCandidateIndexes = [];
+        const previousIndexes = new Array(candidates.length).fill(-1);
+
+        candidates.forEach(function (candidate, index) {
+            let low = 0;
+            let high = tails.length;
+            while (low < high) {
+                const middle = (low + high) >>> 1;
+                if (tails[middle] < candidate.position) low = middle + 1;
+                else high = middle;
+            }
+            if (low > 0) previousIndexes[index] = tailCandidateIndexes[low - 1];
+            tails[low] = candidate.position;
+            tailCandidateIndexes[low] = index;
+        });
 
         const result = [];
-        let i = 0;
-        let j = 0;
-        while (i < left.length && j < right.length) {
-            if (left[i] === right[j]) {
-                result.push(left[i]);
-                i++;
-                j++;
-            } else if (table[i + 1][j] >= table[i][j + 1]) {
-                i++;
-            } else {
-                j++;
-            }
+        let cursor = tailCandidateIndexes[tails.length - 1];
+        while (cursor >= 0) {
+            result.push(candidates[cursor].value);
+            cursor = previousIndexes[cursor];
         }
+        result.reverse();
         return result;
     }
 
@@ -320,8 +337,8 @@
             });
         });
 
-        if (finalParagraphs.length < 1 || finalParagraphs.length > 280) {
-            throw new Error("عدد الفقرات في البنية النهائية خارج الحد الآمن.");
+        if (finalParagraphs.length < 1) {
+            throw new Error("لا يمكن أن يخلو الترتيب النهائي من جميع الفقرات.");
         }
         sourceParagraphs.forEach(function (source) {
             const id = String(source.id || "");
