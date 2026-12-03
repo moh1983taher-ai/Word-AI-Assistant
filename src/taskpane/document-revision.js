@@ -332,7 +332,7 @@
                 if (deleted.includes(sourceId)) throw new Error("أُدرجت الفقرة نفسها في قائمة الحذف والترتيب النهائي.");
                 const nextText = hasText ? String(item.text) : String(source.text || "");
                 if (hasText && (!nextText.trim() || nextText.length > 12000 ||
-                    /[\\r\\n\\u0002]/.test(nextText) || /\\[\\[WB_KEEP_/i.test(nextText))) {
+                    /[\r\n\u0002]/.test(nextText) || /\[\[WB_KEEP_/i.test(nextText))) {
                     throw new Error("نص الفقرة المعدلة فارغ أو يتضمن فواصل أو علامة إحالة محمية؛ أُلغي إعداد المعاينة.");
                 }
                 seenSource.add(sourceId);
@@ -2637,7 +2637,6 @@
                             if (!inserted || typeof inserted.insertText !== "function") {
                                 throw new Error("لا يدعم Word استبدال نص الفقرة المنقولة مع الحفاظ على بنيتها؛ لم يُحذف النص الأصلي.");
                             }
-                            inserted.insertText(item.text, "Replace");
                         }
                     }
                     const verifiedInsertion = rewrittenSet.has(item.paragraphId)
