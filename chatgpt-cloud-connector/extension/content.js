@@ -938,6 +938,7 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
 
     const form = composer && composer.closest("form");
+    let readySince = 0;
     const ready = await waitForCondition(() => {
       const visibleText = String(form && form.innerText || "");
       const preview = form && form.querySelector(
@@ -946,7 +947,17 @@
       const showsFile = visibleText.includes(attachment.fileName) || Boolean(preview);
       const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(visibleText);
       const failed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(visibleText);
-      return !failed && showsFile && !uploading && Boolean(findSendButton(composer));
+      const progress = form && form.querySelector(
+        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
+      );
+      const stable = !failed && showsFile && !uploading && !progress &&
+        Boolean(findSendButton(composer));
+      if (!stable) {
+        readySince = 0;
+        return false;
+      }
+      if (!readySince) readySince = Date.now();
+      return Date.now() - readySince >= 1000;
     }, 120000);
 
     if (!ready) {
