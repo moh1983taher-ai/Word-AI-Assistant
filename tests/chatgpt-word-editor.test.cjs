@@ -18,7 +18,7 @@ const revision = {
   buildStructureRequest: (capture, instruction) => ({
     systemPrompt: "STRUCTURE PLAN",
     userPrompt: "STRUCTURE_PLAN:" + instruction,
-    attachment: {fileName:"word-document-paragraphs.txt",mimeType:"text/plain",content:"{\\"paragraphs\\":[]}"},
+    attachment: {fileName:"word-document-paragraphs.txt",mimeType:"text/plain",content:"sample TXT content"},
     revision: {structural:true}
   }),
   parseStructureResponse: (answer, capture) => {
