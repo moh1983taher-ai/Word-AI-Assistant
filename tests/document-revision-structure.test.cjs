@@ -65,7 +65,7 @@ function main() {
   assert.equal(lockedPayload.paragraphs[3].locked, true);
   assert.equal(lockedPayload.paragraphs[3].lockReason, "تغييرات متعقبة سابقة");
   assert.equal(lockedPayload.paragraphs[3].text, "فقرة ثابتة ذات تغييرات متعقبة.");
-  assert.match(request.systemPrompt, /لفهم السياق فقط/);
+  assert.match(request.systemPrompt, /textLocked=true/);
   assert.equal(request.attachment, null, "short documents should remain inline");
 
   expectRejected(response([
