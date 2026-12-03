@@ -915,6 +915,7 @@
                         ? "أعد كل تصحيح مرتبطًا بمعرّف فقرة موجود حرفيًا في المدخلات. لا تنقل تصحيحًا إلى فقرة أخرى. اجعل original عبارة مطابقة حرفيًا داخل تلك الفقرة، ولا تضمّن فاصل فقرة. إذا تكررت العبارة داخل الفقرة نفسها فاذكر التصحيح مرة واحدة؛ سيُطبّق على جميع مطابقاتها الدقيقة في تلك الفقرة وحدها. تجاهل الفقرات المقفلة. أعد مصفوفة edits فارغة إذا لم توجد تصحيحات."
                         : "أعد مصفوفة edits، واجعلها فارغة إذا لم توجد تصحيحات. لا تضف نصًا خارج JSON.")
                     : "أعد جميع segmentId الواردة في المدخلات وبالترتيب نفسه، واجعل text لكل مقطع في فقرة واحدة.",
+                "عند تضمين اقتباس داخل قيمة نصية، استعمل علامتي الاقتباس العربيتين « »، ولا تضع علامة الاقتباس الإنجليزية المزدوجة داخل JSON دون تهريبها.",
                 "أعد JSON صالحًا فقط."
             ].join("\n"),
             userPrompt: [
@@ -1210,6 +1211,134 @@
         return output;
     }
 
+    // Recover unescaped quotation marks inside JSON text values without
+    // guessing fields or content. A quote closes a string only when the next
+    // token is valid for its JSON position (object key/value, array value, or root).
+    function skipJSONWhitespace(raw, position) {
+        let cursor = Math.max(0, Number(position) || 0);
+        while (cursor < raw.length && /\s/.test(raw[cursor])) cursor++;
+        return cursor;
+    }
+
+    function findJSONQuotedStringEnd(raw, start) {
+        if (raw[start] !== '"') return -1;
+        let escaped = false;
+        for (let index = start + 1; index < raw.length; index++) {
+            const ch = raw[index];
+            if (escaped) escaped = false;
+            else if (ch === "\\") escaped = true;
+            else if (ch === '"') return index;
+        }
+        return -1;
+    }
+
+    function looksLikeJSONObjectMember(raw, position) {
+        const start = skipJSONWhitespace(raw, position);
+        if (raw[start] === "}") return true; // trailing commas are handled separately
+        if (raw[start] !== '"') return false;
+        const end = findJSONQuotedStringEnd(raw, start);
+        if (end < 0) return false;
+        return raw[skipJSONWhitespace(raw, end + 1)] === ":";
+    }
+
+    function looksLikeJSONArrayValue(raw, position) {
+        const start = skipJSONWhitespace(raw, position);
+        const first = raw[start];
+        if (first === "}" || first === "]") return true; // permit trailing-comma recovery
+        if (first === "{" || first === "[") return true;
+        if (first === '"') {
+            const end = findJSONQuotedStringEnd(raw, start);
+            if (end < 0) return false;
+            const next = raw[skipJSONWhitespace(raw, end + 1)];
+            return next === "," || next === "]";
+        }
+        const remainder = raw.slice(start);
+        if (/^(?:true|false|null)(?=\s*(?:,|\]))/.test(remainder)) return true;
+        return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?=\s*(?:,|\]))/.test(remainder);
+    }
+
+    function isLikelyJSONQuoteTerminator(raw, position, stringRole, containers) {
+        const nextPosition = skipJSONWhitespace(raw, position + 1);
+        const next = raw[nextPosition];
+        const container = containers[containers.length - 1];
+
+        if (stringRole === "key") return next === ":";
+        if (container === "object") {
+            return next === "}" ||
+                (next === "," && looksLikeJSONObjectMember(raw, nextPosition + 1));
+        }
+        if (container === "array") {
+            return next === "]" ||
+                (next === "," && looksLikeJSONArrayValue(raw, nextPosition + 1));
+        }
+        return nextPosition >= raw.length;
+    }
+
+    function escapeUnescapedJSONQuotes(rawValue) {
+        const raw = String(rawValue || "");
+        const rootStart = raw.indexOf("{");
+        if (rootStart < 0) return raw;
+
+        let output = raw.slice(0, rootStart);
+        const containers = [];
+        let inString = false;
+        let escaped = false;
+        let stringRole = "";
+        let lastSignificant = "";
+
+        for (let index = rootStart; index < raw.length; index++) {
+            const ch = raw[index];
+
+            if (inString) {
+                if (escaped) {
+                    output += ch;
+                    escaped = false;
+                    continue;
+                }
+                if (ch === "\\") {
+                    output += ch;
+                    escaped = true;
+                    continue;
+                }
+                if (ch === '"') {
+                    if (isLikelyJSONQuoteTerminator(raw, index, stringRole, containers)) {
+                        output += ch;
+                        inString = false;
+                        lastSignificant = ch;
+                    } else {
+                        output += '\\"';
+                    }
+                    continue;
+                }
+                output += ch;
+                continue;
+            }
+
+            output += ch;
+            if (ch === '"') {
+                const parent = containers[containers.length - 1];
+                stringRole = parent === "object"
+                    ? (lastSignificant === ":" ? "value" : "key")
+                    : (parent === "array" ? "value" : "root");
+                inString = true;
+                escaped = false;
+                continue;
+            }
+            if (ch === "{") containers.push("object");
+            else if (ch === "[") containers.push("array");
+            else if (ch === "}" || ch === "]") {
+                containers.pop();
+                if (!containers.length) {
+                    output += raw.slice(index + 1);
+                    return output;
+                }
+            }
+            if (!/\s/.test(ch)) lastSignificant = ch;
+        }
+
+        return output;
+    }
+
     // JSON forbids literal U+0000–U+001F characters inside quoted strings.
     // Models sometimes place real line breaks or tabs in Arabic text fields.
     // Escape only those characters while inside a JSON string; preserve all
@@ -1263,7 +1392,11 @@
     }
 
     function parseStructuredRevisionJSON(rawValue) {
-        const candidate = extractRevisionJSON(rawValue);
+        // Repair raw inner quotes before extracting the object: otherwise a
+        // quote inside a text value can confuse the brace-depth scanner when
+        // the quoted passage itself contains braces.
+        const quoteRepairedRaw = escapeUnescapedJSONQuotes(rawValue);
+        const candidate = extractRevisionJSON(quoteRepairedRaw);
         try {
             return JSON.parse(candidate);
         } catch (firstError) {
@@ -1273,7 +1406,9 @@
             const candidates = [
                 escapeJSONControlChars(candidate),
                 escapeJSONControlChars(withoutTrailingCommas),
-                removeJSONTrailingCommas(escapeJSONControlChars(candidate))
+                removeJSONTrailingCommas(escapeJSONControlChars(candidate)),
+                escapeJSONControlChars(escapeUnescapedJSONQuotes(candidate)),
+                escapeJSONControlChars(removeJSONTrailingCommas(escapeUnescapedJSONQuotes(candidate)))
             ];
             for (const recovered of candidates) {
                 if (recovered === candidate) continue;
