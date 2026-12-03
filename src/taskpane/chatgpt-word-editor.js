@@ -201,10 +201,94 @@
     return answer;
   }
 
+
+  async function reviewStructure(instruction, capture, options, services) {
+    const revision = services.revision;
+    const chatgpt = services.chatgpt;
+    if (!capture || !capture.id || capture.targetType !== "document" ||
+        !Array.isArray(capture.paragraphs) || !capture.paragraphs.length) {
+      throw new Error("يتطلب تنظيم الفقرات التقاط المستند كاملًا. أزل تحديد النص ثم أعد إرسال التعليمات.");
+    }
+    if (typeof revision.buildStructureRequest !== "function" ||
+        typeof revision.parseStructureResponse !== "function") {
+      throw new Error("أدوات التخطيط البنيوي غير مكتملة؛ أعد تحميل أدوات الباحث.");
+    }
+
+    report(options, "يراجع ChatGPT بنية المستند ويحدد الفقرات المراد إضافتها أو حذفها أو نقلها…");
+    const request = revision.buildStructureRequest(capture, instruction);
+    const prompt = [
+      request.systemPrompt,
+      "",
+      request.userPrompt,
+      "",
+      "أعد الاستجابة بالصيغة المنظمة المحددة فقط، ولا تكتب شرحًا خارج JSON."
+    ].join("\n");
+    const outcome = await chatgpt.preparePrompt(prompt, {
+      wordChatId: String(options.wordChatId || ""),
+      documentRevision: true
+    });
+    const answer = String(outcome && outcome.answer || "").trim();
+    if (!answer) throw new Error("لم يرجع ChatGPT خطة تنظيم قابلة للتحقق.");
+    report(options, "يتحقق من هوية كل فقرة، ومن مواضع الإضافة والحذف وإعادة الترتيب…");
+    const parsed = revision.parseStructureResponse(answer, capture);
+
+    if (parsed.status === "clarify") {
+      await revision.release();
+      return {
+        ready: true,
+        answer: parsed.question,
+        documentRevision: null,
+        clarified: true
+      };
+    }
+
+    const lockedCount = capture.paragraphs.filter(function (item) {
+      return item && item.locked;
+    }).length;
+    const documentRevision = Object.assign({}, parsed, {
+      id: capture.id,
+      targetType: "document",
+      originalText: String(capture.originalText || ""),
+      protectedParagraphCount: lockedCount,
+      notes: [],
+      notesSupported: capture.notesSupported !== false,
+      status: "ready",
+      applied: false
+    });
+    const answerText = [
+      "اكتملت معاينة تنظيم المستند.",
+      "الفقرات الجديدة: " + parsed.insertedParagraphCount + ".",
+      "الفقرات المحذوفة: " + parsed.deletedParagraphCount + ".",
+      "الفقرات المنقولة إلى مواضع أخرى: " + parsed.movedParagraphCount + ".",
+      lockedCount
+        ? "بقيت " + lockedCount + " فقرة محمية في موضعها، ولم تُنقل أو تُحذف."
+        : "لم تُرصد فقرات محمية في هذا المستند.",
+      "لم يُغيّر النظام نص الفقرات الموجودة أو تنسيقها؛ عُدّلت البنية فقط. راجع الترتيب المقترح قبل التطبيق."
+    ].join("\n");
+    return {
+      ready: true,
+      answer: answerText,
+      documentRevision: documentRevision
+    };
+  }
+
   async function review(instruction, capture, options) {
     const settings = options || {};
     const services = requireBridges();
     const revision = services.revision;
+    if (typeof revision.isStructuralRequest === "function" &&
+        revision.isStructuralRequest(instruction)) {
+      if (!String(settings.wordChatId || "").trim()) {
+        throw new Error("تعذر تحديد محادثة Word المرتبطة بطلب تنظيم المستند.");
+      }
+      try {
+        return await reviewStructure(instruction, capture, settings, services);
+      } catch (error) {
+        try { await revision.release(); } catch (_) {}
+        if (error && Object.prototype.hasOwnProperty.call(error, "partialAnswer")) error.partialAnswer = "";
+        throw error;
+      }
+    }
     if (!capture || !capture.id || typeof capture.originalText !== "string") {
       throw new Error("بيانات النص الملتقط من Word غير مكتملة؛ لم يُرسل طلب التحرير.");
     }
