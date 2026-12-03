@@ -223,7 +223,7 @@
       "",
       "أعد الاستجابة بالصيغة المنظمة المحددة فقط، ولا تكتب شرحًا خارج JSON."
     ].join("\n");
-    report(options, "يرسل جميع فقرات المستند دفعة واحدة داخل رسالة ChatGPT لإعداد خطة التحرير الموحدة…");
+    report(options, "يرسل جميع فقرات المستند كاملة في رسالة واحدة إلى ChatGPT لإعداد خطة التحرير الموحدة…");
     const outcome = await chatgpt.preparePrompt(prompt, {
       wordChatId: String(options.wordChatId || ""),
       documentRevision: true
