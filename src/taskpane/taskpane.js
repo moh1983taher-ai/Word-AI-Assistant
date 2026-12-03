@@ -22044,6 +22044,7 @@ function renderChat() {
                         deletedHeading.style.marginTop = "10px";
                         deletedHeading.style.fontWeight = "600";
                         deletedHeading.style.fontSize = "12px";
+                        structuralPanel.appendChild(deletedHeading);
                         deletedParagraphs.forEach(function (item, index) {
                             const deletedItem = document.createElement("div");
                             deletedItem.style.marginTop = "6px";
@@ -22056,9 +22057,6 @@ function renderChat() {
                             deletedItem.textContent = (index + 1) + ". " + String(item.text || "");
                             structuralPanel.appendChild(deletedItem);
                         });
-                        structuralPanel.insertBefore(deletedHeading, deletedParagraphs.length
-                            ? structuralPanel.lastChild && structuralPanel.lastChild.previousSibling
-                            : null);
                     }
                     div.appendChild(structuralPanel);
                 }
