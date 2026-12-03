@@ -126,6 +126,9 @@
       text;
     if (routedPrompt.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
     const wordChatId = String(settings.wordChatId || "").trim();
+    if (!wordChatId) {
+      throw new Error("تعذر تحديد محادثة Word المرتبطة بهذا السؤال؛ لم يُرسل الطلب. أعد تحميل أدوات الباحث ثم أعد المحاولة.");
+    }
     if (wordChatId.length > 128) throw new Error("معرّف محادثة Word أطول من الحد المسموح.");
     const accepted = await request("/v1/jobs", {
       method: "POST",
