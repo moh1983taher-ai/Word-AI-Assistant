@@ -443,7 +443,7 @@
     ));
   }
 
-  function waitForAssistantResponse(snapshot, composer, onProgress, expectedPrompt) {
+  function waitForAssistantResponse(snapshot, composer, onProgress, expectedPrompt, timeoutMs) {
     return new Promise((resolve, reject) => {
       let lastNode = null;
       let lastText = "";
@@ -518,7 +518,7 @@
           ? "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد؛ لم تُرسل المقاطع المرحلية بوصفها إجابة."
           : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
         finish(new Error("انتهت مهلة انتظار الإجابة النهائية من ChatGPT. " + detail));
-      }, RESPONSE_TIMEOUT_MS);
+      }, Math.max(RESPONSE_TIMEOUT_MS, Number(timeoutMs) || RESPONSE_TIMEOUT_MS));
       check();
     });
   }
@@ -1054,7 +1054,13 @@
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
       const reportProgress = createProgressReporter(jobId);
-      const answer = await waitForAssistantResponse(before, composer, reportProgress, prompt);
+      const answer = await waitForAssistantResponse(
+        before,
+        composer,
+        reportProgress,
+        prompt,
+        job.attachment ? 900000 : RESPONSE_TIMEOUT_MS
+      );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
         12000
