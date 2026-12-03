@@ -2,7 +2,6 @@
   "use strict";
   if (root.ChatGPTWordEditor) return;
   const MAX_TARGET_CHARS_PER_REQUEST = 4500;
-  const MAX_WORD_HANDOFF_PROMPT_CHARS = 120000;
 
   function requireBridges() {
     const revision = root.DocumentRevision;
@@ -224,13 +223,6 @@
       "",
       "أعد الاستجابة بالصيغة المنظمة المحددة فقط، ولا تكتب شرحًا خارج JSON."
     ].join("\n");
-    if (prompt.length > MAX_WORD_HANDOFF_PROMPT_CHARS) {
-      throw new Error(
-        "حجم المستند يتجاوز سعة الإرسال في رسالة واحدة (" +
-        MAX_WORD_HANDOFF_PROMPT_CHARS.toLocaleString("en-US") +
-        " حرف). لم يُقسَّم المستند ولم تُرسل بيانات ناقصة."
-      );
-    }
     report(options, "يرسل جميع فقرات المستند دفعة واحدة داخل رسالة ChatGPT لإعداد خطة التحرير الموحدة…");
     const outcome = await chatgpt.preparePrompt(prompt, {
       wordChatId: String(options.wordChatId || ""),
