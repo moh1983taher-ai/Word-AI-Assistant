@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.4");
+assert.equal(manifest.version, "0.4.5");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -146,6 +146,25 @@ has(bridge, "wordChatId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
 has(worker, "chatgpt_handoff_sessions");
+has(worker, "Number(claim.meta && claim.meta.changes || 0) !== 1");
+has(worker, "A valid ChatGPT conversation URL is required");
+has(contentScript, 'document.visibilityState !== "visible"');
+has(contentScript, "لم يصل معرّف محادثة Word إلى الإضافة");
+has(contentScript, "const conversationReady = await waitForCondition(");
+const sessionRoutingBlock = contentScript.slice(
+  contentScript.indexOf("async function ensureWordChatConversation"),
+  contentScript.indexOf("async function processJob")
+);
+assert.ok(
+  sessionRoutingBlock.indexOf("conversationLink.click()") <
+    sessionRoutingBlock.indexOf("await requeueJobForNavigation(jobId)"),
+  "SPA conversation switching must keep the job claimed; requeue is reserved for full navigation."
+);
+assert.ok(
+  sessionRoutingBlock.indexOf("newChatControl.click()") <
+    sessionRoutingBlock.lastIndexOf("await requeueJobForNavigation(jobId)"),
+  "New-chat SPA switching must keep the job claimed until a full-navigation fallback is required."
+);
 has(worker, "conversation_url");
 has(worker, "wordChatId, conversationUrl");
 has(worker, "normalizeConversationUrl(body.conversationUrl)");
