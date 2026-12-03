@@ -220,6 +220,45 @@ async function main() {
     assert.equal(paragraphData[1].xml,originalParagraphData[0].xml,
         "the second moved paragraph must retain its captured Word OOXML formatting");
 
+    // Proofing markers are transient Word annotations and must not lock
+    // the whole paragraph. Rich inline objects remain protected from text
+    // replacement/deletion but can be moved intact; anchored ranges stay fixed.
+    const savedParagraphData = paragraphData;
+    paragraphData = [
+        {
+            text:"علامة تدقيق إملائي.",
+            xml:"<w:p><w:r><w:proofErr w:type=\"spellStart\"/><w:t>علامة تدقيق إملائي.</w:t><w:proofErr w:type=\"spellEnd\"/></w:r></w:p>"
+        },
+        {
+            text:"نص رابط.",
+            xml:"<w:p><w:hyperlink r:id=\"rId7\"><w:r><w:t>نص رابط.</w:t></w:r></w:hyperlink></w:p>"
+        },
+        {
+            text:"نص ذو إشارة مرجعية.",
+            xml:"<w:p><w:bookmarkStart w:id=\"4\" w:name=\"target\"/><w:r><w:t>نص ذو إشارة مرجعية.</w:t></w:r><w:bookmarkEnd w:id=\"4\"/></w:p>"
+        }
+    ];
+    const metadataCapture = await revision.capture({scope:"document",structural:true});
+    assert.equal(metadataCapture.paragraphs.length,3);
+    const proofingParagraph = metadataCapture.paragraphs[0];
+    assert.equal(proofingParagraph.locked,false,
+        "w:proofErr alone must not make an ordinary text paragraph structurally locked");
+    assert.equal(proofingParagraph.textLocked,false);
+    assert.equal(proofingParagraph.deleteLocked,false);
+    const hyperlinkParagraph = metadataCapture.paragraphs[1];
+    assert.equal(hyperlinkParagraph.locked,false,
+        "an intact inline hyperlink paragraph may be moved as complete OOXML");
+    assert.equal(hyperlinkParagraph.textLocked,true,
+        "rewriting a hyperlink paragraph could discard its link");
+    assert.equal(hyperlinkParagraph.deleteLocked,true,
+        "a paragraph containing a hyperlink must not be deleted automatically");
+    const bookmarkParagraph = metadataCapture.paragraphs[2];
+    assert.equal(bookmarkParagraph.locked,true,
+        "bookmark anchors must remain at their original position");
+    assert.equal(bookmarkParagraph.textLocked,true);
+    assert.equal(bookmarkParagraph.deleteLocked,true);
+    paragraphData = savedParagraphData;
+
     // A single combined plan may rewrite existing paragraphs while inserting,
     // deleting and moving other paragraphs; rewritten OOXML keeps its style.
     paragraphData = [
