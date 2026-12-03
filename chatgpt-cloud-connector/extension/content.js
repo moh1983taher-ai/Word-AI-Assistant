@@ -761,8 +761,8 @@
       const parsed = new URL(value || window.location.href);
       const host = parsed.hostname.toLowerCase();
       if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
-      const match = parsed.pathname.match(/^\/c\/([a-zA-Z0-9-]+)\/?$/);
-      return match ? "/c/" + match[1] : "";
+      const match = parsed.pathname.match(/^\/(?:[a-zA-Z0-9_-]+\/)*c\/[a-zA-Z0-9-]+\/?$/);
+      return match ? match[0].replace(/\/$/, "") : "";
     } catch (_) {
       return "";
     }
