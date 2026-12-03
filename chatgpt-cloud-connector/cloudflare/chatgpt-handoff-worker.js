@@ -114,6 +114,18 @@ function splitAttachmentContent(value, maxLength) {
   return chunks.length ? chunks : [""];
 }
 
+async function deleteJobAttachment(db, jobId) {
+  await ensureAttachmentTables(db);
+  await db.batch([
+    db.prepare(
+      "DELETE FROM chatgpt_handoff_attachment_chunks WHERE job_id=?"
+    ).bind(jobId),
+    db.prepare(
+      "DELETE FROM chatgpt_handoff_attachment_meta WHERE job_id=?"
+    ).bind(jobId)
+  ]);
+}
+
 function normalizeAttachment(value) {
   if (!value || typeof value !== "object") return null;
   const content = String(value.content || "");
@@ -359,7 +371,9 @@ export default {
       const result = await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state IN ('delivered','prompt_ready')"
       ).bind(error, now, failMatch[1]).run();
-      return json({ failed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+      const failed = Number(result.meta && result.meta.changes || 0) > 0;
+      if (failed) await deleteJobAttachment(env.DB, failMatch[1]);
+      return json({ failed }, 200, origin);
     }
 
     const progressMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/progress$/i);
@@ -425,6 +439,9 @@ export default {
       await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='completed',error=NULL,updated_at=? WHERE id=?"
       ).bind(now, resultMatch[1]).run();
+      // The TXT has already been uploaded to the active ChatGPT conversation.
+      // Remove the relay's temporary copy as soon as the answer is safely stored.
+      await deleteJobAttachment(env.DB, resultMatch[1]);
       return json({ completed: true }, 200, origin);
     }
 
