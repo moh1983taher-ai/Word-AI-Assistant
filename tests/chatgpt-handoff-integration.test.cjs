@@ -172,7 +172,8 @@ has(worker, "state='completed'");
 has(worker, "partialAnswer: answer");
 
 has(readme, "ولا يرسل أي مقطع مرحلي من التفكير بوصفه إجابة");
-has(readme, "تُنشأ محادثة ChatGPT جديدة لأول سؤال في كل محادثة Word");
+has(readme, "داخل مشروع ChatGPT المخصص لمساعد Word");
+has(readme, "لا يعيد الموصل إرسال سجل الأدوات مع كل طلب");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 
