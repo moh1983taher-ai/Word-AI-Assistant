@@ -170,7 +170,7 @@
       "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>",
       "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
       "لا تشرح ولا تنفّذ أي تعديل هنا."
-    ].join("\\n");
+    ].join("\n");
   }
 
   function stripFence(value) {
