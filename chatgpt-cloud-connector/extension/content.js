@@ -145,7 +145,7 @@
         current.getAttribute("aria-label"),
         typeof current.className === "string" ? current.className : ""
       ].filter(Boolean).join(" ");
-      if (/(?:reasoning|analysis|thought(?:s)?|thinking)(?:[-_\\s]|$)|(?:التفكير|الاستدلال)/i.test(marker)) {
+      if (/(?:reasoning|analysis|thought(?:s)?|thinking)(?:[-_\s]|$)|(?:التفكير|الاستدلال)/i.test(marker)) {
         return true;
       }
       current = current.parentElement;
@@ -341,7 +341,7 @@
     if (!node) return "";
     const clone = node.cloneNode(true);
     clone.querySelectorAll(
-      "button,svg,[role='toolbar'],[data-testid*='actions'],script,style,noscript,input,textarea,[hidden],[aria-hidden='true']"
+      "button,svg,[role='toolbar'],[data-testid*='actions'],[data-testid*='reasoning' i],[data-testid*='analysis' i],[data-testid*='thought' i],[data-state='thinking'],[data-state='reasoning'],script,style,noscript,input,textarea,[hidden],[aria-hidden='true']"
     ).forEach(el => el.remove());
 
     const structured = normalizeCapturedText(extractStructuredText(clone));
@@ -393,7 +393,7 @@
       const userIndex = allMessages.indexOf(latestSubmittedUser);
       for (let i = allMessages.length - 1; i > userIndex; i -= 1) {
         const node = allMessages[i];
-        if (node.getAttribute("data-message-author-role") !== "assistant") continue;
+        if (node.getAttribute("data-message-author-role") !== "assistant" || hasReasoningUiMarker(node)) continue;
         const text = readAssistantText(node);
         if (text) return { node, text };
       }
@@ -761,7 +761,7 @@
       const parsed = new URL(value || window.location.href);
       const host = parsed.hostname.toLowerCase();
       if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
-      const match = parsed.pathname.match(/^\\/c\\/([a-zA-Z0-9-]+)\\/?$/);
+      const match = parsed.pathname.match(/^\/c\/([a-zA-Z0-9-]+)\/?$/);
       return match ? "/c/" + match[1] : "";
     } catch (_) {
       return "";
@@ -797,8 +797,8 @@
     return Array.from(document.querySelectorAll("a[href]")).find(anchor => {
       if (!isVisible(anchor)) return false;
       try {
-        const path = new URL(anchor.href, window.location.origin).pathname.replace(/\\/$/, "");
-        return path === targetPath.replace(/\\/$/, "");
+        const path = new URL(anchor.href, window.location.origin).pathname.replace(/\/$/, "");
+        return path === targetPath.replace(/\/$/, "");
       } catch (_) {
         return false;
       }
@@ -950,7 +950,7 @@
   }
 
   async function poll() {
-    if (busy) return;
+    if (busy || navigationPending) return;
     const composer = findComposer();
     if (!composer) return;
 
