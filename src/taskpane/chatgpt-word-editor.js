@@ -223,9 +223,16 @@
       "",
       "أعد الاستجابة بالصيغة المنظمة المحددة فقط، ولا تكتب شرحًا خارج JSON."
     ].join("\n");
+    report(
+      options,
+      request.attachment
+        ? "المستند طويل؛ يُجهّز ملف TXT كاملًا لإرساله إلى ChatGPT بدل وضع محتواه كله في الرسالة…"
+        : "يرسل بنية المستند إلى ChatGPT لإعداد خطة التنظيم…"
+    );
     const outcome = await chatgpt.preparePrompt(prompt, {
       wordChatId: String(options.wordChatId || ""),
-      documentRevision: true
+      documentRevision: true,
+      attachment: request.attachment || null
     });
     const answer = String(outcome && outcome.answer || "").trim();
     if (!answer) throw new Error("لم يرجع ChatGPT خطة تنظيم قابلة للتحقق.");
