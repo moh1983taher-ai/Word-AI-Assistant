@@ -142,12 +142,18 @@ has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
+has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
+has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
+has(bridge, "accepted.wordChatId");
 has(bridge, "wordChatId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
 has(worker, "chatgpt_handoff_sessions");
 has(worker, "Number(claim.meta && claim.meta.changes || 0) !== 1");
 has(worker, "A valid ChatGPT conversation URL is required");
+has(worker, "Word chat ID is required; the request was not queued.");
+has(worker, "await env.DB.batch([");
+has(worker, "Old builds could leave queued jobs without a Word chat context.");
 has(contentScript, 'document.visibilityState !== "visible"');
 has(contentScript, "لم يصل معرّف محادثة Word إلى الإضافة");
 has(contentScript, "const conversationReady = await waitForCondition(");
