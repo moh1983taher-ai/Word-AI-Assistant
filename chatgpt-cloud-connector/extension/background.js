@@ -80,6 +80,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "CHATGPT_HANDOFF_REQUEUE" || message.type === "CHATGPT_HANDOFF_CLAIM") {
+    const jobId = String(message.jobId || "");
+    if (!jobId) {
+      sendResponse({ ok: false, error: "معرّف الطلب مفقود." });
+      return false;
+    }
+    const action = message.type === "CHATGPT_HANDOFF_REQUEUE" ? "requeue" : "claim";
+    const field = action === "requeue" ? "requeued" : "claimed";
+    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/" + action, {
+      method: "POST",
+      body: JSON.stringify({})
+    }).then(data => ({ [field]: data[field] === true })), sendResponse);
+    return true;
+  }
+
   if (message.type === "CHATGPT_HANDOFF_FAIL") {
     const jobId = String(message.jobId || "");
     if (!jobId) {
@@ -119,7 +134,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/result", {
       method: "POST",
-      body: JSON.stringify({ answer })
+      body: JSON.stringify({
+        answer,
+        conversationUrl: String(message.conversationUrl || "")
+      })
     }).then(data => ({ completed: data.completed === true })), sendResponse);
     return true;
   }
