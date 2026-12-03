@@ -171,6 +171,26 @@
     ].join("\n");
   }
 
+  function buildStructureChoiceValidationPrompt(instruction) {
+    return [
+      "راجع قرار اختيار أداة Word قبل تنفيذ أي تعديل.",
+      "طلب الباحث الأصلي كاملًا:",
+      String(instruction || "").trim(),
+      "",
+      "الاختيار الأول هو prepare_structure_revision. هذه الأداة تغيّر بنية الفقرات فقط، وتحافظ على نص كل فقرة موجودة حرفيًا، ولا تستطيع إعادة صياغته.",
+      "أعد تقييم الاختيار استنادًا إلى مقصد الباحث كاملًا:",
+      "إذا كان الطلب يتضمن تعديل نص فقرة موجودة إلى جانب الإضافة أو الحذف أو النقل أو إعادة الترتيب، فاختر prepare_combined_revision.",
+      "إذا كان الطلب يقتصر على التغييرات البنيوية ويشترط بقاء نص الفقرات الموجودة كما هو، فأبقِ prepare_structure_revision.",
+      "لا تعتمد على فعل منفرد أو كلمة مفتاحية؛ تحقّق من أن الاختيار يغطي جميع أجزاء الطلب.",
+      "",
+      "أعد استدعاء أداة واحدة فقط بالصيغة الإلزامية:",
+      "<TOOL_CALL>",
+      "{\"name\":\"prepare_structure_revision أو prepare_combined_revision\",\"arguments\":{}}",
+      "</TOOL_CALL>",
+      "لا تشرح ولا تنفّذ أي تعديل هنا."
+    ].join("\n");
+  }
+
   function stripFence(value) {
     return String(value || "").trim()
       .replace(/^\uFEFF/, "")
@@ -300,15 +320,39 @@
       });
       const answer = String(outcome && outcome.answer || "").trim();
       if (!answer) throw new Error("لم يرجع ChatGPT نتيجة لاختيار أدوات Word.");
-      const decision = parseAgentResponse(answer);
+      let decision = parseAgentResponse(answer);
       if (decision.type === "final") {
         return { ready: true, answer: decision.answer || "لم يقدم ChatGPT إجابة.", documentRevision: null };
       }
 
-      const tool = TOOL_CATALOG.find(function (item) { return item.name === decision.name; });
+      let tool = TOOL_CATALOG.find(function (item) { return item.name === decision.name; });
       if (!tool) {
         throw new Error("اختار ChatGPT أداة غير موجودة في سجل أدوات Word: " + decision.name);
       }
+
+      if (decision.name === "prepare_structure_revision") {
+        report(settings, "يتحقق ChatGPT من أن أداة التنظيم وحدها تغطي طلب الباحث كاملًا…");
+        const verification = await services.bridge.preparePrompt(
+          buildStructureChoiceValidationPrompt(text),
+          { wordChatId: wordChatId, onProgress: settings.onProgress }
+        );
+        const verifiedAnswer = String(verification && verification.answer || "").trim();
+        if (!verifiedAnswer) throw new Error("لم يؤكد ChatGPT ملاءمة أداة التنظيم قبل تنفيذها.");
+        const verifiedDecision = parseAgentResponse(verifiedAnswer);
+        if (verifiedDecision.type === "final") {
+          return {
+            ready: true,
+            answer: verifiedDecision.answer || "طلب ChatGPT استيضاحًا قبل تحرير المستند.",
+            documentRevision: null
+          };
+        }
+        if (!["prepare_structure_revision", "prepare_combined_revision"].includes(verifiedDecision.name)) {
+          throw new Error("لم يؤكد ChatGPT اختيار أداة مناسبة للتنظيم البنيوي؛ أوقف التنفيذ دون تعديل المستند.");
+        }
+        decision = verifiedDecision;
+        tool = TOOL_CATALOG.find(function (item) { return item.name === decision.name; });
+      }
+
       const signature = decision.name + "|" + JSON.stringify(decision.arguments);
       if (executed.has(signature)) {
         throw new Error("كرر ChatGPT استدعاء الأداة نفسها دون الاستفادة من نتيجتها؛ أوقف النظام الحلقة لتجنب التكرار.");
