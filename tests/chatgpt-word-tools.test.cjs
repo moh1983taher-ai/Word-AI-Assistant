@@ -84,8 +84,9 @@ async function main() {
   assert.equal(editorCalls[0].kind,"text");
   assert.ok(bridgeCalls[1].prompt.includes("نص المستند المراد فحصه."));
   assert.equal(editorCalls[0].options.wordChatId,"word-chat-tools-1");
-  assert.ok(bridgeCalls[0].prompt.includes("تعليمات مشروع مساعد Word"));
-  assert.ok(bridgeCalls[0].prompt.includes("اقرأ المستند، ثم صححه لغويًا."));
+  assert.equal(bridgeCalls[0].prompt, "اقرأ المستند، ثم صححه لغويًا.",
+    "the first message must contain the researcher's exact request, without a wrapper");
+  assert.ok(!bridgeCalls[0].prompt.includes("تعليمات مشروع مساعد Word"));
   assert.ok(!bridgeCalls[0].prompt.includes('"name":"read_document"'),
     "the tool catalog must come from persistent project instructions, not every task prompt");
 
@@ -124,6 +125,8 @@ async function main() {
   });
   assert.equal(normal.answer,"هذا سؤال لا يحتاج إلى قراءة المستند.");
   assert.equal(normal.documentRevision,null);
+  assert.equal(bridgeCalls[bridgeCalls.length - 1].prompt, "ما المقصود بالاستصحاب؟",
+    "ordinary questions must also be passed to ChatGPT verbatim");
 
   process.stdout.write("ChatGPT model-directed Word tools tests passed.\\n");
 }
