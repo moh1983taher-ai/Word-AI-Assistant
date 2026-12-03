@@ -209,32 +209,21 @@
             }
             return modelParagraph;
         });
-        const attachmentContent = JSON.stringify({
+        const paragraphPayload = JSON.stringify({
             format: "researchtools-word-paragraphs-v1",
             paragraphCount: modelParagraphs.length,
             paragraphs: modelParagraphs
-        }, null, 2);
-        const useAttachment = attachmentContent.length > 10000;
+        });
         const promptParts = [
             "تعليمات الباحث:",
             String(userInstruction || "").trim(),
-            ""
+            "",
+            "بيانات جميع فقرات المستند بالترتيب الحالي، مع معرّفاتها الثابتة:",
+            "<<<BEGIN_PARAGRAPHS>>>",
+            paragraphPayload,
+            "<<<END_PARAGRAPHS>>>",
+            "هذه البيانات جزء من رسالة واحدة؛ عالجها كاملة ولا تطلب تقسيمها أو رفعها في ملف."
         ];
-
-        if (useAttachment) {
-            promptParts.push(
-                "أُرفق ملف نصي باسم word-document-paragraphs.txt يتضمن جميع فقرات المستند ومعرّفاتها الثابتة بالترتيب الأصلي.",
-                "اقرأ الملف المرفق كاملًا، ولا تعتمد على عينة أو مقتطف منه.",
-                "إذا لم تتمكن من قراءة الملف كاملًا أو من معالجة جميع الفقرات في سياقك المتاح، فأعد سؤال استيضاح يشرح القيد ويقترح تقسيم العمل؛ لا تُنشئ خطة جزئية."
-            );
-        } else {
-            promptParts.push(
-                "فقرات المستند بالترتيب الحالي:",
-                "<<<BEGIN_PARAGRAPHS>>>",
-                attachmentContent,
-                "<<<END_PARAGRAPHS>>>"
-            );
-        }
 
         const outputSchema = allowRewrite
             ? "{\"status\":\"ready\",\"mode\":\"combined\",\"paragraphs\":[{\"paragraphId\":\"p0001\",\"text\":\"صياغة بديلة\"},{\"paragraphId\":\"p0002\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0003\"]}"
@@ -266,22 +255,18 @@
                 "أعد معرّف الفقرة المقفلة وحده دون حقل text، وحافظ على موضعها وترتيبها، ولا تحذفها أو تنقلها أو تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
                 "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
-                "اقرأ كامل ملف الفقرات المرفق عند وجوده، وتحقق من أنك عالجت جميع معرّفاته؛ لا تُخفِ العجز عن قراءة المستند كاملًا.",
+                "اعتمد على جميع بيانات الفقرات المضمنة في هذه الرسالة، وتحقق من أنك عالجت جميع معرّفاتها؛ لا تُخفِ العجز عن معالجة المستند كاملًا.",
                 "أعد JSON صالحًا فقط وفق الهيئة: " + outputSchema + ".",
                 "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري أو تعذر معالجة المستند كاملًا، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
             ].join("\n"),
             userPrompt: promptParts.join("\n"),
-            attachment: useAttachment ? {
-                fileName: "word-document-paragraphs.txt",
-                mimeType: "text/plain",
-                content: attachmentContent
-            } : null,
+            attachment: null,
             revision: {
                 structural: true,
                 allowRewrite: allowRewrite,
                 paragraphCount: modelParagraphs.length,
                 sourceCharacterCount: totalCharacters,
-                usesTextAttachment: useAttachment
+                usesInlineStructureData: true
             }
         };
     }
