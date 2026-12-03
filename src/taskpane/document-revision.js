@@ -2253,6 +2253,32 @@
             return { applied: false, unchanged: true, changedParts: 0 };
         }
 
+        const gapPlan = [];
+        let plannedGap = [];
+        finalParagraphs.forEach(function (item) {
+            if (!item.isNew && stableSet.has(item.paragraphId)) {
+                if (plannedGap.length) {
+                    gapPlan.push({
+                        items: plannedGap,
+                        anchorId: item.paragraphId,
+                        location: "Before"
+                    });
+                    plannedGap = [];
+                }
+            } else {
+                plannedGap.push(item);
+            }
+        });
+        if (plannedGap.length) {
+            gapPlan.push({
+                items: plannedGap,
+                anchorId: stableIds.length
+                    ? stableIds[stableIds.length - 1]
+                    : sourceParagraphs[0].id,
+                location: stableIds.length ? "After" : "Before"
+            });
+        }
+
         const trackedTarget = pendingTarget.range;
         let mutationStarted = false;
         let appliedCount = 0;
@@ -2295,25 +2321,32 @@
                 }
             });
 
-            const insertionAnchorId = stableIds.length ? stableIds[0] : sourceParagraphs[0].id;
-            const canInsertBefore = sourceById.get(insertionAnchorId);
-            const canInsertAfter = stableIds.length ? sourceById.get(stableIds[stableIds.length - 1]) : null;
             if (revision.preflightOnly) {
-                if (insertedCount && !canInsertBefore) throw new Error("تعذر تثبيت موضع الفقرة الجديدة قبل التطبيق.");
-                if (movedIds.some(function (id) {
-                    const item = sourceById.get(id);
-                    return !item || !item.ooxml || typeof item.paragraph.getRange !== "function";
-                })) {
-                    throw new Error("تعذر نقل إحدى الفقرات مع الحفاظ على تنسيق Word؛ لم يُعدّل المستند.");
-                }
                 if (deletedIds.concat(movedIds).some(function (id) {
                     const item = sourceById.get(id);
                     return !item || typeof item.paragraph.delete !== "function";
                 })) {
                     throw new Error("لا يدعم Word حذف إحدى الفقرات المستهدفة بأمان.");
                 }
-                if (insertedCount && typeof canInsertBefore.paragraph.insertParagraph !== "function") {
-                    throw new Error("لا يدعم Word إدراج فقرة جديدة في موضعها المطلوب.");
+                for (const gap of gapPlan) {
+                    const anchor = sourceById.get(gap.anchorId);
+                    if (!anchor || !anchor.paragraph) {
+                        throw new Error("تعذر تثبيت إحدى مراسي مواضع الفقرات قبل التطبيق.");
+                    }
+                    for (const item of gap.items) {
+                        if (item.isNew) {
+                            if (typeof anchor.paragraph.insertParagraph !== "function") {
+                                throw new Error("لا يدعم Word إدراج إحدى الفقرات الجديدة في موضعها المطلوب.");
+                            }
+                        } else {
+                            if (!sourceById.get(item.paragraphId) ||
+                                !sourceById.get(item.paragraphId).ooxml ||
+                                typeof anchor.paragraph.getRange !== "function" ||
+                                typeof anchor.paragraph.getRange().insertOoxml !== "function") {
+                                throw new Error("لا يدعم Word نقل إحدى الفقرات مع الحفاظ على تنسيقها.");
+                            }
+                        }
+                    }
                 }
                 return {
                     preflight: true,
@@ -2323,45 +2356,27 @@
             }
 
             const insertedObjects = [];
-            let gap = [];
-            function insertGap(anchorId, location) {
-                if (!gap.length) return;
-                const anchor = sourceById.get(anchorId);
+            gapPlan.forEach(function (gap) {
+                const anchor = sourceById.get(gap.anchorId);
                 if (!anchor || !anchor.paragraph) {
                     throw new Error("تعذر تثبيت مرساة موضع الفقرات قبل إدراجها.");
                 }
-                for (let index = gap.length - 1; index >= 0; index--) {
-                    const item = gap[index];
+                for (let index = gap.items.length - 1; index >= 0; index--) {
+                    const item = gap.items[index];
                     let inserted;
                     if (item.isNew) {
-                        inserted = anchor.paragraph.insertParagraph(item.text, location);
+                        inserted = anchor.paragraph.insertParagraph(item.text, gap.location);
                     } else {
                         const source = sourceById.get(item.paragraphId);
                         if (!source || !source.ooxml || !source.paragraphXml) {
                             throw new Error("تعذر استعادة تنسيق الفقرة المنقولة؛ أُوقف التطبيق.");
                         }
-                        inserted = anchor.paragraph.getRange().insertOoxml(source.ooxml, location);
+                        inserted = anchor.paragraph.getRange().insertOoxml(source.ooxml, gap.location);
                     }
                     inserted.load("text");
                     insertedObjects.push({ object: inserted, expectedText: item.text });
                 }
-                gap = [];
-            }
-
-            for (const item of finalParagraphs) {
-                if (!item.isNew && stableSet.has(item.paragraphId)) {
-                    insertGap(item.paragraphId, "Before");
-                } else {
-                    gap.push(item);
-                }
-            }
-            if (gap.length) {
-                if (stableIds.length) {
-                    insertGap(stableIds[stableIds.length - 1], "After");
-                } else {
-                    insertGap(sourceParagraphs[0].id, "Before");
-                }
-            }
+            });
 
             try {
                 await context.sync();
