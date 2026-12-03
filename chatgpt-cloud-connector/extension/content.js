@@ -756,6 +756,151 @@
     }
   }
 
+  function conversationPath(value) {
+    try {
+      const parsed = new URL(value || window.location.href);
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
+      const match = parsed.pathname.match(/^\\/c\\/([a-zA-Z0-9-]+)\\/?$/);
+      return match ? "/c/" + match[1] : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function currentConversationUrl() {
+    const path = conversationPath(window.location.href);
+    return path ? window.location.origin + path : "";
+  }
+
+  function findNewChatControl() {
+    const selectors = [
+      '[data-testid="create-new-chat-button"]',
+      'button[aria-label*="New chat" i]',
+      'a[aria-label*="New chat" i]',
+      'button[title*="New chat" i]',
+      'a[title*="New chat" i]',
+      'button[aria-label*="محادثة جديدة"]',
+      'a[aria-label*="محادثة جديدة"]',
+      'button[title*="محادثة جديدة"]',
+      'a[title*="محادثة جديدة"]',
+      'a[href="/"]'
+    ];
+    for (const selector of selectors) {
+      const control = Array.from(document.querySelectorAll(selector)).find(isVisible);
+      if (control) return control;
+    }
+    return null;
+  }
+
+  function findConversationLink(targetPath) {
+    return Array.from(document.querySelectorAll("a[href]")).find(anchor => {
+      if (!isVisible(anchor)) return false;
+      try {
+        const path = new URL(anchor.href, window.location.origin).pathname.replace(/\\/$/, "");
+        return path === targetPath.replace(/\\/$/, "");
+      } catch (_) {
+        return false;
+      }
+    }) || null;
+  }
+
+  function waitForCondition(predicate, timeoutMs) {
+    return new Promise(resolve => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        let ready = false;
+        try { ready = Boolean(predicate()); } catch (_) {}
+        if (ready) {
+          clearInterval(timer);
+          resolve(true);
+        } else if (Date.now() - started >= timeoutMs) {
+          clearInterval(timer);
+          resolve(false);
+        }
+      }, 250);
+    });
+  }
+
+  async function requeueJobForNavigation(jobId) {
+    const response = await sendRuntimeMessage({
+      type: "CHATGPT_HANDOFF_REQUEUE",
+      jobId
+    });
+    if (!response.requeued) {
+      throw new Error("تعذر إعادة الطلب إلى قائمة الانتظار قبل تبديل محادثة ChatGPT.");
+    }
+  }
+
+  async function claimRequeuedJob(jobId) {
+    const response = await sendRuntimeMessage({
+      type: "CHATGPT_HANDOFF_CLAIM",
+      jobId
+    });
+    if (!response.claimed) {
+      throw new Error("تعذر استئناف الطلب بعد تبديل محادثة ChatGPT.");
+    }
+  }
+
+  async function ensureWordChatConversation(job, composer) {
+    const jobId = String(job && job.id || "");
+    const wordChatId = String(job && job.wordChatId || "").trim();
+    if (!wordChatId) return composer; // Compatibility with older Word builds.
+
+    const savedUrl = String(job && job.conversationUrl || "").trim();
+    const targetPath = savedUrl ? conversationPath(savedUrl) : "";
+    if (savedUrl && !targetPath) {
+      throw new Error("رابط محادثة ChatGPT المحفوظ غير صالح؛ لم يُرسل السؤال إلى محادثة أخرى.");
+    }
+
+    if (targetPath) {
+      if (conversationPath(window.location.href) === targetPath) return composer;
+
+      await requeueJobForNavigation(jobId);
+      const conversationLink = findConversationLink(targetPath);
+      if (conversationLink) {
+        conversationLink.click();
+      } else {
+        navigationPending = true;
+        window.location.assign(savedUrl);
+        return null;
+      }
+
+      const switched = await waitForCondition(() =>
+        conversationPath(window.location.href) === targetPath && Boolean(findComposer()), 15000
+      );
+      if (!switched) {
+        await claimRequeuedJob(jobId).catch(() => {});
+        throw new Error("تعذر فتح محادثة ChatGPT المرتبطة بهذه المحادثة في Word. لم أرسل السؤال في أي محادثة أخرى.");
+      }
+      await claimRequeuedJob(jobId);
+      return findComposer() || composer;
+    }
+
+    // The first prompt in a Word chat must begin in a clean ChatGPT thread.
+    const currentPath = conversationPath(window.location.href);
+    if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
+
+    await requeueJobForNavigation(jobId);
+    const newChatControl = findNewChatControl();
+    if (!newChatControl) {
+      await claimRequeuedJob(jobId).catch(() => {});
+      throw new Error("لم أجد زر «محادثة جديدة» في ChatGPT؛ لم أرسل السؤال داخل المحادثة المفتوحة.");
+    }
+
+    newChatControl.click();
+    const startedNewChat = await waitForCondition(() => {
+      const path = conversationPath(window.location.href);
+      return path !== currentPath && Boolean(findComposer());
+    }, 15000);
+    if (!startedNewChat) {
+      await claimRequeuedJob(jobId).catch(() => {});
+      throw new Error("تعذر إنشاء محادثة ChatGPT جديدة. لم أرسل السؤال في المحادثة السابقة.");
+    }
+    await claimRequeuedJob(jobId);
+    return findComposer() || composer;
+  }
+
   async function processJob(job, composer) {
     const jobId = String(job && job.id || "");
     if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
@@ -764,6 +909,8 @@
       const prompt = String(job.prompt || "").trim();
       if (!prompt) throw new Error("وصل سؤال فارغ من أدوات الباحث.");
 
+      composer = await ensureWordChatConversation(job, composer);
+      if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       const before = snapshotAssistantMessages();
       fillComposer(composer, prompt);
 
@@ -781,7 +928,8 @@
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
-        answer
+        answer,
+        conversationUrl: currentConversationUrl()
       });
       if (!stored.completed) throw new Error("وصل رد ChatGPT، لكن تعذر إعادته إلى أدوات الباحث.");
       shouldFail = false;
