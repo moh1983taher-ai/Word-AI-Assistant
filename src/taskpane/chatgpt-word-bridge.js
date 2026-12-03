@@ -135,6 +135,9 @@
       body: JSON.stringify({ prompt: routedPrompt, wordChatId })
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
+    if (String(accepted.wordChatId || "").trim() !== wordChatId) {
+      throw new Error("لم يؤكد العامل السحابي حفظ معرّف محادثة Word؛ أوقف الموصل الطلب ولم يرسله إلى ChatGPT.");
+    }
     const started = Date.now();
     let lastPartialAnswer = "";
     let lastProgress = "";
