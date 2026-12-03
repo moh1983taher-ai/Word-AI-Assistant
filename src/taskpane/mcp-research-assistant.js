@@ -2343,25 +2343,6 @@
         bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
       };
 
-      let chatgptPrompt = question;
-      if (useChatGPTDirect) {
-        const wordContextBridge = window.ChatGPTWordContext;
-        if (!wordContextBridge || typeof wordContextBridge.capture !== "function" ||
-            typeof wordContextBridge.buildPrompt !== "function") {
-          throw new Error("طبقة سياق مستند Word غير محمّلة؛ أعد تحميل أدوات الباحث.");
-        }
-        const wordContext = await wordContextBridge.capture(question);
-        chatgptPrompt = wordContextBridge.buildPrompt(question, wordContext);
-        if (wordContext.type !== "none" && pending &&
-            typeof bridge.updatePendingMessage === "function") {
-          bridge.updatePendingMessage(
-            pending,
-            "يرسل السؤال إلى ChatGPT مع " + wordContext.label + " (" +
-              Number(wordContext.characters || 0).toLocaleString("ar") + " حرف)…"
-          );
-        }
-      }
-
       const cloudPromise = cloudServerIds.length
         ? callCloudResearch(history, settings, cloudServerIds)
         : Promise.resolve(null);
@@ -2372,10 +2353,54 @@
           })
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
-        ? window.ChatGPTWordBridge.preparePrompt(chatgptPrompt, {
-            onProgress: onChatGPTProgress,
-            wordChatId: chatId
-          })
+        ? (async function () {
+            const revisionEngine = window.DocumentRevision;
+            const wordEditor = window.ChatGPTWordEditor;
+            const isRevisionRequest = Boolean(
+              revisionEngine && wordEditor &&
+              typeof revisionEngine.isRequest === "function" &&
+              typeof wordEditor.review === "function" &&
+              revisionEngine.isRequest(question)
+            );
+            if (isRevisionRequest) {
+              if (pending && typeof bridge.updatePendingMessage === "function") {
+                bridge.updatePendingMessage(pending, "يلتقط Word النص ويحمي مواضع التعديل قبل إعداد المعاينة…");
+              }
+              const capture = await revisionEngine.capture({
+                scope: revisionEngine.getRequestedScope(question)
+              });
+              return wordEditor.review(question, capture, {
+                wordChatId: chatId,
+                onProgress: function (update) {
+                  if (!pending || typeof bridge.updatePendingMessage !== "function") return;
+                  bridge.updatePendingMessage(
+                    pending,
+                    String(update && update.progress || "جارٍ إعداد معاينة التعديلات…")
+                  );
+                }
+              });
+            }
+
+            const wordContextBridge = window.ChatGPTWordContext;
+            if (!wordContextBridge || typeof wordContextBridge.capture !== "function" ||
+                typeof wordContextBridge.buildPrompt !== "function") {
+              throw new Error("طبقة سياق مستند Word غير محمّلة؛ أعد تحميل أدوات الباحث.");
+            }
+            const wordContext = await wordContextBridge.capture(question);
+            const chatgptPrompt = wordContextBridge.buildPrompt(question, wordContext);
+            if (wordContext.type !== "none" && pending &&
+                typeof bridge.updatePendingMessage === "function") {
+              bridge.updatePendingMessage(
+                pending,
+                "يرسل السؤال إلى ChatGPT مع " + wordContext.label + " (" +
+                  Number(wordContext.characters || 0).toLocaleString("ar") + " حرف)…"
+              );
+            }
+            return window.ChatGPTWordBridge.preparePrompt(chatgptPrompt, {
+              onProgress: onChatGPTProgress,
+              wordChatId: chatId
+            });
+          })()
         : Promise.resolve(null);
       const outcomes = await Promise.all([
         Promise.resolve(cloudPromise).then(value => ({ value }), error => ({ error })),
@@ -2448,7 +2473,10 @@
             ? (cloudOutcome.value ? "mixed" : "shamela-direct")
             : (cloudOutcome.value ? (cloudOutcome.value.provider || settings.provider) : settings.provider)),
         model: cloudOutcome.value ? (cloudOutcome.value.model || settings.model) : "",
-        isError: Boolean(partialAnswer && !directResult)
+        isError: Boolean(partialAnswer && !directResult),
+        documentRevision: chatgptOutcome.value && chatgptOutcome.value.documentRevision
+          ? chatgptOutcome.value.documentRevision
+          : null
       });
       if (useShamelaDirect) persistShamelaThreadRecord(chatId, shamelaThreadPlan, directResult || directError, bridge);
     } catch (error) {
