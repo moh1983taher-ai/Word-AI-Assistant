@@ -232,7 +232,7 @@ assert.ok(
   "SPA conversation switching must keep the job claimed; requeue is reserved for full navigation."
 );
 const newSessionBlock = sessionRoutingBlock.slice(
-  sessionRoutingBlock.indexOf("A Word chat without a saved session")
+  sessionRoutingBlock.indexOf("A new Word chat starts inside the dedicated project")
 );
 assert.ok(
   newSessionBlock.indexOf("await requeueJobForNavigation(jobId)") <
