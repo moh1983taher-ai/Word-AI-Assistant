@@ -55,6 +55,8 @@ has(manifest.optional_host_permissions[0], "https://");
 
 has(routing, 'id: "chatgpt_handoff"');
 has(routing, "window.ChatGPTWordBridge.preparePrompt");
+has(routing, "wordContextBridge.capture(question)");
+has(routing, "wordContextBridge.buildPrompt(question, wordContext)");
 has(routing, "### إجابة ChatGPT");
 has(routing, "ينتظر عودة الإجابة إلى أدوات الباحث");
 has(webpack, "chatgpt-word-bridge.js");
