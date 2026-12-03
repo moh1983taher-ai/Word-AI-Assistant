@@ -173,7 +173,7 @@ has(worker, "wordChatId, conversationUrl");
 has(worker, "normalizeConversationUrl(body.conversationUrl)");
 has(contentScript, "function ensureWordChatConversation(job, composer)");
 has(contentScript, "function currentConversationUrl()");
-has(contentScript, "conversationUrl: currentConversationUrl()");
+has(contentScript, "const conversationUrl = currentConversationUrl();");
 has(contentScript, "The first prompt in a Word chat must begin in a clean ChatGPT thread");
 has(contentScript, "window.location.assign(savedUrl)");
 has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
