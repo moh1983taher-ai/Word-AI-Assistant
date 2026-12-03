@@ -169,7 +169,7 @@ async function main() {
   const combinedCapture = {
     ...structuralCapture,
     id:"structure-test-3",
-    originalText:"فقرة أولى قديمة.\\nفقرة ثانية قديمة.",
+    originalText:"فقرة أولى قديمة.\nفقرة ثانية قديمة.",
     paragraphs:[
       {id:"p0001",index:0,text:"فقرة أولى قديمة.",locked:false},
       {id:"p0002",index:1,text:"فقرة ثانية قديمة.",locked:false}
