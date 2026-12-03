@@ -814,25 +814,34 @@
       throw new Error("بيانات ملف المستند النصي غير مكتملة؛ أوقف الموصل الإرسال.");
     }
 
-    const chunks = [];
+    const chunks = new Array(chunkCount);
     let receivedChars = 0;
-    for (let index = 0; index < chunkCount; index++) {
-      const result = await sendRuntimeMessage({
-        type: "CHATGPT_HANDOFF_ATTACHMENT_CHUNK",
-        jobId,
-        chunkIndex: index
+    for (let offset = 0; offset < chunkCount; offset += 8) {
+      const indices = Array.from(
+        { length: Math.min(8, chunkCount - offset) },
+        (_, index) => offset + index
+      );
+      const results = await Promise.all(indices.map(index =>
+        sendRuntimeMessage({
+          type: "CHATGPT_HANDOFF_ATTACHMENT_CHUNK",
+          jobId,
+          chunkIndex: index
+        })
+      ));
+      results.forEach((result, resultIndex) => {
+        const index = indices[resultIndex];
+        if (Number(result.chunkIndex) !== index ||
+            Number(result.chunkCount) !== chunkCount ||
+            String(result.fileName || "") !== fileName) {
+          throw new Error("تعذر التحقق من تسلسل أجزاء ملف المستند؛ لم يُرفق الملف.");
+        }
+        const chunk = String(result.content || "");
+        if (!chunk && expectedChars > 0) {
+          throw new Error("وصل جزء فارغ من ملف المستند؛ لم يُرفق الملف.");
+        }
+        chunks[index] = chunk;
+        receivedChars += chunk.length;
       });
-      if (Number(result.chunkIndex) !== index ||
-          Number(result.chunkCount) !== chunkCount ||
-          String(result.fileName || "") !== fileName) {
-        throw new Error("تعذر التحقق من تسلسل أجزاء ملف المستند؛ لم يُرفق الملف.");
-      }
-      const chunk = String(result.content || "");
-      if (!chunk && expectedChars > 0) {
-        throw new Error("وصل جزء فارغ من ملف المستند؛ لم يُرفق الملف.");
-      }
-      chunks.push(chunk);
-      receivedChars += chunk.length;
     }
     if (expectedChars && receivedChars !== expectedChars) {
       throw new Error("لم يكتمل نقل ملف المستند النصي؛ المتوقع " +
