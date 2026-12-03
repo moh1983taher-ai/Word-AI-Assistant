@@ -121,9 +121,12 @@
     const onProgress = typeof settings.onProgress === "function" ? settings.onProgress : null;
     const text = String(prompt || "").trim();
     if (!text) throw new Error("اكتب السؤال أولًا.");
-    const routedPrompt =
-      "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب متى كانت ذات صلة بطلب الباحث، ونفّذ البحث من خلالها ثم أعد الإجابة النهائية.\n\n" +
-      text;
+    const routedPrompt = settings.documentRevision === true
+      ? text
+      : (
+        "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب متى كانت ذات صلة بطلب الباحث، ونفّذ البحث من خلالها ثم أعد الإجابة النهائية.\\n\\n" +
+        text
+      );
     if (routedPrompt.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
     const wordChatId = String(settings.wordChatId || "").trim();
     if (!wordChatId) {
