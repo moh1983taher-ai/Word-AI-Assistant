@@ -84,6 +84,10 @@ async function main() {
   assert.equal(editorCalls[0].kind,"text");
   assert.ok(bridgeCalls[1].prompt.includes("نص المستند المراد فحصه."));
   assert.equal(editorCalls[0].options.wordChatId,"word-chat-tools-1");
+  assert.ok(bridgeCalls[0].prompt.includes("تعليمات مشروع مساعد Word"));
+  assert.ok(bridgeCalls[0].prompt.includes("اقرأ المستند، ثم صححه لغويًا."));
+  assert.ok(!bridgeCalls[0].prompt.includes('"name":"read_document"'),
+    "the tool catalog must come from persistent project instructions, not every task prompt");
 
   // A compound request is routed by the model to one unified preview.
   answers = [
