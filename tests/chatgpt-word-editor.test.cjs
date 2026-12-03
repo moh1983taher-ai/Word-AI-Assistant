@@ -15,11 +15,11 @@ const revision = {
     return chunks.length ? chunks : [value];
   },
   countParagraphsBefore: (text, offset) => (String(text).slice(0,offset).match(/\n/g)||[]).length,
-  buildStructureRequest: (capture, instruction) => ({
+  buildStructureRequest: (capture, instruction, options) => ({
     systemPrompt: "STRUCTURE PLAN",
-    userPrompt: "STRUCTURE_PLAN:" + instruction,
+    userPrompt: "STRUCTURE_PLAN:" + (options && options.allowRewrite ? "COMBINED:" : "") + instruction,
     attachment: {fileName:"word-document-paragraphs.txt",mimeType:"text/plain",content:"sample TXT content"},
-    revision: {structural:true}
+    revision: {structural:true,allowRewrite:Boolean(options && options.allowRewrite)}
   }),
   parseStructureResponse: (answer, capture) => {
     const payload = JSON.parse(answer);
@@ -78,12 +78,18 @@ global.ChatGPTWordBridge = {
     if (prompt.includes("STRUCTURE_PLAN:")) {
       return {answer:JSON.stringify({
         status:"ready",
-        mode:"structure",
-        paragraphs:[
-          {paragraphId:"p0002"},
-          {newParagraphId:"new1",text:"فقرة مضافة."},
-          {paragraphId:"p0001"}
-        ],
+        mode:prompt.includes("COMBINED:") ? "combined" : "structure",
+        paragraphs:prompt.includes("COMBINED:")
+          ? [
+              {paragraphId:"p0002",text:"فقرة ثانية محررة."},
+              {newParagraphId:"new1",text:"فقرة مضافة."},
+              {paragraphId:"p0001"}
+            ]
+          : [
+              {paragraphId:"p0002"},
+              {newParagraphId:"new1",text:"فقرة مضافة."},
+              {paragraphId:"p0001"}
+            ],
         deletedParagraphIds:[]
       })};
     }
@@ -145,7 +151,7 @@ async function main() {
     notes:[],
     notesSupported:true
   };
-  const structural = await editor.review("أعد ترتيب فقرات المستند وأضف فقرة جديدة",structuralCapture,{
+  const structural = await editor.reviewStructure("أعد ترتيب فقرات المستند وأضف فقرة جديدة",structuralCapture,{
     wordChatId:"word-chat-1",
     onProgress:update=>progress.push(update.progress)
   });
@@ -159,6 +165,27 @@ async function main() {
   assert.equal(calls[2].options.wordChatId,"word-chat-1");
   assert.equal(calls[2].options.attachment.fileName,"word-document-paragraphs.txt");
   assert.equal(calls[2].options.attachment.mimeType,"text/plain");
+
+  const combinedCapture = {
+    ...structuralCapture,
+    id:"structure-test-3",
+    originalText:"فقرة أولى قديمة.\\nفقرة ثانية قديمة.",
+    paragraphs:[
+      {id:"p0001",index:0,text:"فقرة أولى قديمة.",locked:false},
+      {id:"p0002",index:1,text:"فقرة ثانية قديمة.",locked:false}
+    ]
+  };
+  const combined = await editor.reviewCombined(
+    "أعد صياغة بعض الفقرات وأضف فقرة جديدة ثم أعد ترتيب المستند",
+    combinedCapture,
+    {wordChatId:"word-chat-1",onProgress:update=>progress.push(update.progress)}
+  );
+  assert.equal(combined.ready,true);
+  assert.equal(combined.documentRevision.mode,"structure");
+  assert.equal(combined.documentRevision.planMode,"combined");
+  assert.equal(combined.documentRevision.paragraphs[0].text,"فقرة ثانية محررة.");
+  assert.ok(combined.answer.includes("معاينة موحدة"));
+  assert.equal(calls[3].options.documentRevision,true);
   console.log("ChatGPT Word editor orchestration tests passed.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
