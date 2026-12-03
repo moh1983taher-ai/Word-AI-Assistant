@@ -39,6 +39,8 @@ function main() {
   assert.equal(revision.isStructuralRequest("انقل الفقرة الثالثة بعد الفقرة الأولى"), true);
   assert.equal(revision.isStructuralRequest("أضف فقرة تمهيدية إلى المستند"), true);
   assert.equal(revision.isStructuralRequest("صحح المستند لغويًا"), false);
+  assert.equal(revision.isStructuralRequest("احذف النص المكرر من الفقرة"), false);
+  assert.equal(revision.isStructuralRequest("أعد تنظيم المستند الحالي"), true);
   assert.equal(revision.isRequest("أعد ترتيب فقرات الفصل الثاني"), true);
 
   const source = capture([
