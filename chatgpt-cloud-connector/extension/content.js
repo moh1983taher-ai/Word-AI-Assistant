@@ -34,6 +34,8 @@
     'main [role="article"]'
   ];
   const RESPONSE_TIMEOUT_MS = 360000;
+  // New Word conversations are opened inside the researcher's dedicated ChatGPT project.
+  const WORD_ASSISTANT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project";
   let busy = false;
   let heartbeatBusy = false;
   let lastReportedError = "";
@@ -814,6 +816,18 @@
     }
   }
 
+  function projectPath(value) {
+    try {
+      const parsed = new URL(value || window.location.href);
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
+      const match = parsed.pathname.match(/^\/g\/(g-p-[a-zA-Z0-9-]+)\/project\/?$/);
+      return match ? "/g/" + match[1] + "/project" : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
   function currentConversationUrl() {
     const path = conversationPath(window.location.href);
     return path ? window.location.origin + path : "";
@@ -1059,15 +1073,22 @@
       return null;
     }
 
-    // A Word chat without a saved session always starts at ChatGPT's clean
-    // home route. Requeue only for this full-page navigation; after reload,
-    // this same request is claimed again on the blank composer.
-    const currentPath = conversationPath(window.location.href);
-    if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
+    // A new Word chat starts inside the dedicated project so it inherits
+    // that project's persistent instructions. Existing saved sessions above
+    // continue in their original ChatGPT conversations.
+    const targetProjectPath = projectPath(WORD_ASSISTANT_PROJECT_URL);
+    if (!targetProjectPath) {
+      throw new Error("رابط مشروع مساعد Word غير صالح؛ لم يُرسل الطلب إلى محادثة خارج المشروع.");
+    }
+    if (projectPath(window.location.href) === targetProjectPath && findComposer()) {
+      return composer;
+    }
 
+    // Requeue before full navigation. After the project page loads, the same
+    // request is reclaimed and sent into a new chat within that project.
     await requeueJobForNavigation(jobId);
     navigationPending = true;
-    window.location.assign(window.location.origin + "/");
+    window.location.assign(WORD_ASSISTANT_PROJECT_URL);
     return null;
   }
 
