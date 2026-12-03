@@ -14,6 +14,10 @@ const routing = read("src/taskpane/mcp-research-assistant.js");
 const worker = read("chatgpt-cloud-connector/cloudflare/chatgpt-handoff-worker.js");
 const webpack = read("webpack.config.js");
 const readme = read("chatgpt-cloud-connector/README-AR.md");
+const taskpane = read("src/taskpane/taskpane.js");
+const revision = read("src/taskpane/document-revision.js");
+const wordEditor = read("src/taskpane/chatgpt-word-editor.js");
+
 
 const has = (source, fragment) => assert.ok(
   source.includes(fragment),
