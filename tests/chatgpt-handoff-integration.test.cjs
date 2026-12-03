@@ -108,8 +108,8 @@ has(worker, "chatgpt_handoff_results");
 has(worker, "state='completed'");
 has(worker, "partialAnswer: answer");
 
-has(readme, "ينقل أجزاء الإجابة إلى Word أثناء توليدها");
-has(readme, "يستقبل Word الأجزاء المتتابعة ويحدّث رسالة الانتظار");
+has(readme, "ولا يرسل أي مقطع مرحلي من التفكير بوصفه إجابة");
+has(readme, "تُنشأ محادثة ChatGPT جديدة لأول سؤال في كل محادثة Word");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 
