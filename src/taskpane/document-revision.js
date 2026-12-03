@@ -197,13 +197,16 @@
             return sum + String(item && item.text || "").length;
         }, 0);
         const modelParagraphs = capture.paragraphs.map(function (paragraph) {
-            return {
+            const locked = Boolean(paragraph.locked);
+            const modelParagraph = {
                 paragraphId: String(paragraph.id || ""),
-                locked: Boolean(paragraph.locked),
-                text: paragraph.locked
-                    ? "[فقرة محمية؛ لا تنقلها ولا تحذفها ولا تعدّلها]"
-                    : String(paragraph.text || "")
+                locked: locked,
+                text: String(paragraph.text || "").replace(/\u0002/g, "〔إحالة حاشية محفوظة〕")
             };
+            if (locked) {
+                modelParagraph.lockReason = String(paragraph.lockReason || "حماية بنية المستند");
+            }
+            return modelParagraph;
         });
         const attachmentContent = JSON.stringify({
             format: "researchtools-word-paragraphs-v1",
@@ -237,6 +240,7 @@
             "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً.",
             "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في الترتيب النهائي أو في قائمة الحذف.",
             "لا تعِد كتابة نص فقرة موجودة؛ استخدم معرّفها حتى يبقى نصها وتنسيقها كما هما.",
+            "قد يظهر نص الفقرة المقفلة في البيانات لفهم السياق فقط، مع بيان lockReason؛ لا تعدّله ولا تعِد حقل text لها.",
             "إذا لم تستطع معالجة المستند كله، فأعد status=clarify ولا تقدم خطة جزئية."
         );
 
@@ -249,7 +253,8 @@
                 "للحذف اذكر المعرّف في deletedParagraphIds ولا تضعه في paragraphs.",
                 "لإعادة الترتيب أخرج الفقرات الموجودة بترتيبها النهائي في paragraphs.",
                 "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في paragraphs أو في deletedParagraphIds.",
-                "لا تحذف فقرة مقفلة، ولا تنقلها، ولا تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
+                "قد يظهر النص الكامل للفقرة المقفلة لفهم السياق فقط؛ هذا لا يمنح إذنًا بتعديله أو إعادة كتابته.",
+                "أعد معرّف الفقرة المقفلة وحده دون حقل text، وحافظ على موضعها وترتيبها، ولا تحذفها أو تنقلها أو تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
                 "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
                 "اقرأ كامل ملف الفقرات المرفق عند وجوده، وتحقق من أنك عالجت جميع معرّفاته؛ لا تُخفِ العجز عن قراءة المستند كاملًا.",
@@ -308,6 +313,9 @@
             if (sourceId && !newId) {
                 const source = sourceById.get(sourceId);
                 if (!source) throw new Error("تتضمن خطة التنظيم معرّف فقرة غير موجود: " + sourceId);
+                if (Object.prototype.hasOwnProperty.call(item, "text")) {
+                    throw new Error("لا يجوز إعادة كتابة نص فقرة أصلية؛ أعد معرّفها وحده للمحافظة على نصها وتنسيقها.");
+                }
                 if (seenSource.has(sourceId)) throw new Error("تكرر معرّف الفقرة " + sourceId + " في الترتيب النهائي.");
                 if (deleted.includes(sourceId)) throw new Error("أُدرجت الفقرة نفسها في قائمة الحذف والترتيب النهائي.");
                 seenSource.add(sourceId);
