@@ -160,10 +160,13 @@ assert.ok(
     sessionRoutingBlock.indexOf("await requeueJobForNavigation(jobId)"),
   "SPA conversation switching must keep the job claimed; requeue is reserved for full navigation."
 );
+const newSessionBlock = sessionRoutingBlock.slice(
+  sessionRoutingBlock.indexOf("A Word chat without a saved session")
+);
 assert.ok(
-  sessionRoutingBlock.indexOf("newChatControl.click()") <
-    sessionRoutingBlock.lastIndexOf("await requeueJobForNavigation(jobId)"),
-  "New-chat SPA switching must keep the job claimed until a full-navigation fallback is required."
+  newSessionBlock.indexOf("await requeueJobForNavigation(jobId)") <
+    newSessionBlock.indexOf('window.location.assign(window.location.origin + "/")'),
+  "A new Word chat must requeue before opening ChatGPT's clean home route."
 );
 has(worker, "conversation_url");
 has(worker, "wordChatId, conversationUrl");
