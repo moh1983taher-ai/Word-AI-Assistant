@@ -185,8 +185,10 @@
       "",
       "أعد استدعاء أداة واحدة فقط بالصيغة الإلزامية:",
       "<TOOL_CALL>",
-      "{\"name\":\"prepare_structure_revision أو prepare_combined_revision\",\"arguments\":{}}",
-      "</TOOL_CALL>",
+      "يجب أن تكون قيمة name إحدى الأداتين: prepare_structure_revision أو prepare_combined_revision.",
+      "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
+      "أو",
+      "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>",
       "لا تشرح ولا تنفّذ أي تعديل هنا."
     ].join("\n");
   }
