@@ -157,7 +157,12 @@ has(contentScript, "const streamingSelectors = [");
 has(contentScript, "const busySelectors = [");
 has(contentScript, "A page-wide aria-busy flag can");
 has(contentScript, "        45000");
-lacks(contentScript, "      '[aria-busy=\\"true\\"]'");
+const generationBlock = contentScript.slice(
+  contentScript.indexOf("function isGenerating(composer)"),
+  contentScript.indexOf("function waitForAssistantResponse")
+);
+lacks(generationBlock, "'[aria-busy=\\"true\\"]'");
+has(generationBlock, "'[data-message-author-role=\\"assistant\\"][aria-busy=\\"true\\"]'");
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
