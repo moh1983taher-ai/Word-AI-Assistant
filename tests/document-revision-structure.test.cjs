@@ -41,6 +41,11 @@ function main() {
   assert.equal(revision.isStructuralRequest("صحح المستند لغويًا"), false);
   assert.equal(revision.isStructuralRequest("احذف النص المكرر من الفقرة"), false);
   assert.equal(revision.isStructuralRequest("أعد تنظيم المستند الحالي"), true);
+  assert.equal(
+    revision.isStructuralRequest("أكمل النص الذي في المستند واضف فقرات إليه وعدل فقرات المستند بالترتيب الحالي"),
+    true,
+    "the mixed add-and-edit instruction must use the structural paragraph-ID workflow, not one-to-one rewrite segments"
+  );
   assert.equal(revision.isRequest("أعد ترتيب فقرات الفصل الثاني"), true);
 
   const source = capture([
