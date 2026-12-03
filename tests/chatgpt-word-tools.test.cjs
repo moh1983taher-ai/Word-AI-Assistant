@@ -98,6 +98,21 @@ async function main() {
   assert.equal(captureCalls[1].scope,"document");
   assert.equal(captureCalls[1].structural,true);
 
+  // If the model initially picks structure-only for a compound request,
+  // it must review that choice before the host executes it.
+  answers = [
+    "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>",
+    "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>"
+  ];
+  const correctedRoute = await tools.assist(
+    "أعد صياغة الفقرات القائمة، وأضف فقرة جديدة، واحذف التكرار، وأعد ترتيب المستند.",
+    {wordChatId:"word-chat-tools-4"}
+  );
+  assert.equal(correctedRoute.documentRevision.planMode,"combined");
+  assert.equal(editorCalls[2].kind,"combined");
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("prepare_combined_revision"));
+
   // A normal question can finish without capturing or editing Word.
   answers = ["<FINAL>هذا سؤال لا يحتاج إلى قراءة المستند.</FINAL>"];
   const normal = await tools.assist("ما المقصود بالاستصحاب؟",{
