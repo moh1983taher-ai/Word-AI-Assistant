@@ -12,7 +12,8 @@
   }
 
   function requestsWholeDocument(instruction) {
-    const text = String(instruction || "").trim();
+    const text = String(instruction || "").normalize("NFKC")
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "").trim();
     const documentTarget = "(?:المستند|الوثيقة|الملف)";
     const explicitScope = new RegExp(
       documentTarget + "\\s*(?:الحالي|المفتوح|كامل(?:ا|ًا)?|بالكامل|كله|بأكمله)|" +
