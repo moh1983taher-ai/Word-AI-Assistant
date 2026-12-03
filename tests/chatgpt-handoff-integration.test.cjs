@@ -135,14 +135,14 @@ has(contentScript, 'return label && label !== href ? "[" + label + "](<" + href 
 has(contentScript, "function hasReasoningUiMarker(node)");
 has(contentScript, "generationObserved = true");
 has(contentScript, "stableSince = 0");
-has(contentScript, "Never publish or accept a stable thought/progress fragment");
+has(contentScript, "Do not publish or accept a stable thought/progress fragment");
 has(contentScript, "hasReasoningUiMarker(node)) continue");
 has(contentScript, "[data-testid*='reasoning' i]");
 has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
-has(bridge, "wordChatId });
+has(bridge, "wordChatId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
 has(worker, "chatgpt_handoff_sessions");
