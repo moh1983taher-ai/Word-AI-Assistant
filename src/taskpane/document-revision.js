@@ -2619,8 +2619,11 @@
                 if (!anchor || !anchor.paragraph) {
                     throw new Error("تعذر تثبيت مرساة موضع الفقرات قبل إدراجها.");
                 }
-                for (let index = gap.items.length - 1; index >= 0; index--) {
-                    const item = gap.items[index];
+                const insertionItems = gap.location === "Before"
+                    ? gap.items
+                    : gap.items.slice().reverse();
+                for (let index = 0; index < insertionItems.length; index++) {
+                    const item = insertionItems[index];
                     let inserted;
                     if (item.isNew) {
                         inserted = anchor.paragraph.insertParagraph(item.text, gap.location);
