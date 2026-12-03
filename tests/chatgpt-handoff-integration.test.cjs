@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.3");
+assert.equal(manifest.version, "0.4.4");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -46,9 +46,9 @@ has(background, "CHATGPT_HANDOFF_DIAGNOSTIC");
 has(background, 'relay("/v1/status"');
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
-has(contentScript, "رصدت الإضافة رد ChatGPT");
-has(contentScript, "requiredQuietMs = generationActive ? 15000 : 3500");
-has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
+has(contentScript, "انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية");
+has(contentScript, "requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 
 has(manifest.background.service_worker, "background.js");
 has(manifest.optional_host_permissions[0], "https://");
@@ -91,8 +91,8 @@ has(contentScript, "sendButton.click()");
 has(contentScript, "waitForAssistantResponse(before, composer, reportProgress, prompt)");
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
-has(contentScript, "const requiredQuietMs = generationActive ? 15000 : 3500");
-has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
+has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
 has(contentScript, "CHATGPT_HANDOFF_RESULT");
@@ -108,8 +108,8 @@ has(worker, "chatgpt_handoff_results");
 has(worker, "state='completed'");
 has(worker, "partialAnswer: answer");
 
-has(readme, "ينقل أجزاء الإجابة إلى Word أثناء توليدها");
-has(readme, "يستقبل Word الأجزاء المتتابعة ويحدّث رسالة الانتظار");
+has(readme, "ولا يرسل أي مقطع مرحلي من التفكير بوصفه إجابة");
+has(readme, "تُنشأ محادثة ChatGPT جديدة لأول سؤال في كل محادثة Word");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 
@@ -130,5 +130,36 @@ has(contentScript, 'return value ? "~~" + value + "~~" : ""');
 has(contentScript, 'return heading ? "\\n\\n" + "#".repeat(level) + " " + heading + "\\n\\n" : ""');
 has(contentScript, 'Array(width).fill("---").join(" | ")');
 has(contentScript, 'return label && label !== href ? "[" + label + "](<" + href + ">)" : href');
+
+// Thinking-mode safety: no text is emitted while the turn is still generating.
+has(contentScript, "function hasReasoningUiMarker(node)");
+has(contentScript, "generationObserved = true");
+has(contentScript, "stableSince = 0");
+has(contentScript, "Do not publish or accept a stable thought/progress fragment");
+has(contentScript, "hasReasoningUiMarker(node)) continue");
+has(contentScript, "[data-testid*='reasoning' i]");
+has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+
+// Each Word chat is paired with one persistent ChatGPT conversation.
+has(bridge, "settings.wordChatId");
+has(bridge, "wordChatId })");
+has(routing, "wordChatId: chatId");
+has(worker, "chatgpt_handoff_job_context");
+has(worker, "chatgpt_handoff_sessions");
+has(worker, "conversation_url");
+has(worker, "wordChatId, conversationUrl");
+has(worker, "normalizeConversationUrl(body.conversationUrl)");
+has(contentScript, "function ensureWordChatConversation(job, composer)");
+has(contentScript, "function currentConversationUrl()");
+has(contentScript, "conversationUrl: currentConversationUrl()");
+has(contentScript, "The first prompt in a Word chat must begin in a clean ChatGPT thread");
+has(contentScript, "window.location.assign(savedUrl)");
+has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
+has(contentScript, "CHATGPT_HANDOFF_CLAIM");
+has(background, "CHATGPT_HANDOFF_REQUEUE");
+has(background, "CHATGPT_HANDOFF_CLAIM");
+has(background, '"/" + action');
+has(worker, "/requeue");
+has(worker, "/claim");
 
 console.log("ChatGPT automatic send-and-reply integration tests passed.");

@@ -125,9 +125,11 @@
       "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب متى كانت ذات صلة بطلب الباحث، ونفّذ البحث من خلالها ثم أعد الإجابة النهائية.\n\n" +
       text;
     if (routedPrompt.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
+    const wordChatId = String(settings.wordChatId || "").trim();
+    if (wordChatId.length > 128) throw new Error("معرّف محادثة Word أطول من الحد المسموح.");
     const accepted = await request("/v1/jobs", {
       method: "POST",
-      body: JSON.stringify({ prompt: routedPrompt })
+      body: JSON.stringify({ prompt: routedPrompt, wordChatId })
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     const started = Date.now();

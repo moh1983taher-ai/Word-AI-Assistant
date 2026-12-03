@@ -40,6 +40,7 @@ function authorized(request, env) {
 let presenceTableReady = false;
 let resultsTableReady = false;
 let progressTableReady = false;
+let sessionTablesReady = false;
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -72,6 +73,34 @@ async function ensurePresenceTable(db) {
     "composer_ready INTEGER NOT NULL DEFAULT 0)"
   ).run();
   presenceTableReady = true;
+}
+
+async function ensureSessionTables(db) {
+  if (sessionTablesReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_job_context (" +
+    "job_id TEXT PRIMARY KEY, " +
+    "word_chat_id TEXT NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_sessions (" +
+    "word_chat_id TEXT PRIMARY KEY, " +
+    "conversation_url TEXT NOT NULL, " +
+    "updated_at INTEGER NOT NULL)"
+  ).run();
+  sessionTablesReady = true;
+}
+
+function normalizeConversationUrl(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
+    const match = parsed.pathname.match(/^\/(?:[a-zA-Z0-9_-]+\/)*c\/[a-zA-Z0-9-]+\/?$/);
+    return match ? parsed.origin + match[0].replace(/\/$/, "") : "";
+  } catch (_) {
+    return "";
+  }
 }
 
 async function recordPresence(db, now, composerReady) {
@@ -139,7 +168,22 @@ export default {
       await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued'"
       ).bind(now, job.id).run();
-      return json({ job: { id: job.id, prompt: job.prompt } }, 200, origin);
+
+      await ensureSessionTables(env.DB);
+      const context = await env.DB.prepare(
+        "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
+      ).bind(job.id).first();
+      const wordChatId = String(context && context.word_chat_id || "");
+      let conversationUrl = "";
+      if (wordChatId) {
+        const session = await env.DB.prepare(
+          "SELECT conversation_url FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
+        ).bind(wordChatId).first();
+        conversationUrl = String(session && session.conversation_url || "");
+      }
+      return json({
+        job: { id: job.id, prompt: job.prompt, wordChatId, conversationUrl }
+      }, 200, origin);
     }
 
     if (request.method === "POST" && path === "/v1/jobs") {
@@ -147,10 +191,18 @@ export default {
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
       if (prompt.length > 20000) return json({ error: "Prompt is too long" }, 413, origin);
+      const wordChatId = String(body.wordChatId || "").trim();
+      if (wordChatId.length > 128) return json({ error: "Word chat ID is too long" }, 400, origin);
       const id = crypto.randomUUID();
       await env.DB.prepare(
         "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
       ).bind(id, prompt, now, now).run();
+      if (wordChatId) {
+        await ensureSessionTables(env.DB);
+        await env.DB.prepare(
+          "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+        ).bind(id, wordChatId).run();
+      }
       return json({ jobId: id, state: "queued" }, 202, origin);
     }
 
@@ -160,6 +212,22 @@ export default {
         "UPDATE chatgpt_handoff_jobs SET state='prompt_ready',updated_at=? WHERE id=? AND state='delivered'"
       ).bind(now, readyMatch[1]).run();
       return json({ ready: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+    }
+
+    const requeueMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/requeue$/i);
+    if (request.method === "POST" && requeueMatch) {
+      const result = await env.DB.prepare(
+        "UPDATE chatgpt_handoff_jobs SET state='queued',updated_at=? WHERE id=? AND state='delivered'"
+      ).bind(now, requeueMatch[1]).run();
+      return json({ requeued: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+    }
+
+    const claimMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/claim$/i);
+    if (request.method === "POST" && claimMatch) {
+      const result = await env.DB.prepare(
+        "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued'"
+      ).bind(now, claimMatch[1]).run();
+      return json({ claimed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
     }
 
     const failMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/fail$/i);
@@ -213,6 +281,18 @@ export default {
         "INSERT INTO chatgpt_handoff_results (id,answer,created_at) VALUES (?,?,?) " +
         "ON CONFLICT(id) DO UPDATE SET answer=excluded.answer,created_at=excluded.created_at"
       ).bind(resultMatch[1], answer, now).run();
+      await ensureSessionTables(env.DB);
+      const context = await env.DB.prepare(
+        "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
+      ).bind(resultMatch[1]).first();
+      const wordChatId = String(context && context.word_chat_id || "");
+      const conversationUrl = normalizeConversationUrl(body.conversationUrl);
+      if (wordChatId && conversationUrl) {
+        await env.DB.prepare(
+          "INSERT INTO chatgpt_handoff_sessions (word_chat_id,conversation_url,updated_at) VALUES (?,?,?) " +
+          "ON CONFLICT(word_chat_id) DO UPDATE SET conversation_url=excluded.conversation_url,updated_at=excluded.updated_at"
+        ).bind(wordChatId, conversationUrl, now).run();
+      }
       await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='completed',error=NULL,updated_at=? WHERE id=?"
       ).bind(now, resultMatch[1]).run();

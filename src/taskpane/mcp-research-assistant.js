@@ -74,7 +74,7 @@
       label: "ChatGPT",
       mentionLabel: "ChatGPT",
       transport: "local",
-      description: "يرسل السؤال تلقائيًا إلى جلسة ChatGPT المفتوحة، ويستلم الإجابة المكتملة ويعرضها في محادثة أدوات الباحث.",
+      description: "يربط كل محادثة في Word بمحادثة ChatGPT مستقلة، ويواصل الأسئلة اللاحقة داخل الجلسة نفسها.",
       tools: Object.freeze([])
     }),
     Object.freeze({
@@ -2353,7 +2353,10 @@
           })
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
-        ? window.ChatGPTWordBridge.preparePrompt(question, { onProgress: onChatGPTProgress })
+        ? window.ChatGPTWordBridge.preparePrompt(question, {
+            onProgress: onChatGPTProgress,
+            wordChatId: chatId
+          })
         : Promise.resolve(null);
       const outcomes = await Promise.all([
         Promise.resolve(cloudPromise).then(value => ({ value }), error => ({ error })),

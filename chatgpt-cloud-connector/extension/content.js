@@ -37,6 +37,7 @@
   let busy = false;
   let heartbeatBusy = false;
   let lastReportedError = "";
+  let navigationPending = false;
 
   function isVisible(element) {
     if (!element) return false;
@@ -133,14 +134,32 @@
     });
   }
 
+  function hasReasoningUiMarker(node) {
+    let current = node;
+    let depth = 0;
+    while (current && current.nodeType === Node.ELEMENT_NODE && depth < 7) {
+      const marker = [
+        current.getAttribute("data-testid"),
+        current.getAttribute("data-state"),
+        current.getAttribute("data-status"),
+        current.getAttribute("aria-label"),
+        typeof current.className === "string" ? current.className : ""
+      ].filter(Boolean).join(" ");
+      if (/(?:reasoning|analysis|thought(?:s)?|thinking)(?:[-_\s]|$)|(?:التفكير|الاستدلال)/i.test(marker)) {
+        return true;
+      }
+      current = current.parentElement;
+      depth += 1;
+    }
+    return false;
+  }
+
   function assistantNodes() {
-    const roleNodes = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR));
+    const roleNodes = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR))
+      .filter(node => !hasReasoningUiMarker(node));
     const roleSet = new Set(roleNodes);
     const fallbackNodes = [];
 
-    // Current ChatGPT pages may render message turns without the older
-    // data-message-author-role attribute. Prefer turn containers that do not
-    // explicitly identify themselves as user messages.
     const turns = Array.from(document.querySelectorAll(TURN_SELECTOR));
     for (const turn of turns) {
       const ownRole = turn.getAttribute("data-message-author-role");
@@ -149,15 +168,15 @@
         node.getAttribute("data-message-author-role") === "user")) continue;
       if (ownRole === "assistant" || nestedRoles.some(node =>
         node.getAttribute("data-message-author-role") === "assistant")) continue;
-      fallbackNodes.push(turn);
+      if (!hasReasoningUiMarker(turn)) fallbackNodes.push(turn);
     }
 
-    // Last-resort structural selectors for layouts that expose article or
-    // markdown containers rather than named conversation turns.
     if (!roleNodes.length && !fallbackNodes.length) {
       for (const selector of FALLBACK_MESSAGE_SELECTORS) {
         for (const node of document.querySelectorAll(selector)) {
-          if (node !== document.querySelector("main") && !fallbackNodes.includes(node)) {
+          if (node !== document.querySelector("main") &&
+              !fallbackNodes.includes(node) &&
+              !hasReasoningUiMarker(node)) {
             fallbackNodes.push(node);
           }
         }
@@ -166,9 +185,9 @@
     }
 
     const combined = roleNodes.concat(fallbackNodes.filter(node => !roleSet.has(node)));
-    return Array.from(new Set(combined)).sort((a, b) => {
-      if (a === b) return 0;
-      const position = a.compareDocumentPosition(b);
+    return Array.from(new Set(combined)).sort((left, right) => {
+      if (left === right) return 0;
+      const position = left.compareDocumentPosition(right);
       return position & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
     });
   }
@@ -322,7 +341,7 @@
     if (!node) return "";
     const clone = node.cloneNode(true);
     clone.querySelectorAll(
-      "button,svg,[role='toolbar'],[data-testid*='actions'],script,style,noscript,input,textarea,[hidden],[aria-hidden='true']"
+      "button,svg,[role='toolbar'],[data-testid*='actions'],[data-testid*='reasoning' i],[data-testid*='analysis' i],[data-testid*='thought' i],[data-state='thinking'],[data-state='reasoning'],script,style,noscript,input,textarea,[hidden],[aria-hidden='true']"
     ).forEach(el => el.remove());
 
     const structured = normalizeCapturedText(extractStructuredText(clone));
@@ -374,7 +393,7 @@
       const userIndex = allMessages.indexOf(latestSubmittedUser);
       for (let i = allMessages.length - 1; i > userIndex; i -= 1) {
         const node = allMessages[i];
-        if (node.getAttribute("data-message-author-role") !== "assistant") continue;
+        if (node.getAttribute("data-message-author-role") !== "assistant" || hasReasoningUiMarker(node)) continue;
         const text = readAssistantText(node);
         if (text) return { node, text };
       }
@@ -403,14 +422,21 @@
     const activeForm = composer && composer.closest("form");
     const activeComposer = composer && composer.closest('[data-testid="composer"]');
     const currentComposer = document.querySelector('[data-testid="composer"]');
-    [activeForm, activeComposer, currentComposer, document].forEach(scope => {
+    const main = document.querySelector("main");
+    [activeForm, activeComposer, currentComposer, main, document].forEach(scope => {
       if (scope && !scopes.includes(scope)) scopes.push(scope);
     });
+
     const selectors = [
       'button[data-testid="stop-button"]',
-      '[data-testid="stop-button"]',
-      'button[aria-label*="Stop"]',
-      'button[aria-label*="إيقاف"]'
+      '[data-testid*="stop-button" i]',
+      'button[aria-label*="Stop" i]',
+      'button[aria-label*="إيقاف"]',
+      'button[title*="Stop" i]',
+      '[data-is-streaming="true"]',
+      '[data-message-status="in_progress"]',
+      '[data-state="streaming"]',
+      '[aria-busy="true"]'
     ];
     return scopes.some(scope => selectors.some(selector =>
       Array.from(scope.querySelectorAll(selector)).some(isVisible)
@@ -424,6 +450,7 @@
       let stableSince = 0;
       let settled = false;
       let captureNoticeShown = false;
+      let generationObserved = false;
       const started = Date.now();
 
       const cleanup = () => {
@@ -439,33 +466,43 @@
         else resolve(answer);
       };
       const check = () => {
+        const generationActive = isGenerating(composer);
+        if (generationActive) {
+          generationObserved = true;
+          // Do not publish or accept a stable thought/progress fragment while
+          // ChatGPT is still generating the turn.
+          stableSince = 0;
+          return;
+        }
+
         const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
-        if (!latest) return;
+        if (!latest || hasReasoningUiMarker(latest.node)) return;
+
         if (!captureNoticeShown) {
           captureNoticeShown = true;
-          showNotice("رصدت الإضافة رد ChatGPT، وتتحقق الآن من اكتماله…", false);
+          showNotice("انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية…", false);
         }
+
         if (latest.node !== lastNode || latest.text !== lastText) {
           lastNode = latest.node;
           lastText = latest.text;
           stableSince = Date.now();
-          if (typeof onProgress === "function") onProgress(latest.text);
           return;
         }
 
-        const generationActive = isGenerating(composer);
-        const stableFor = stableSince ? Date.now() - stableSince : 0;
-        // Normal completion needs a short quiet period. If ChatGPT leaves a
-        // stale stop indicator in its page, a longer quiet period is a safe
-        // fallback so the handoff cannot hang until the global timeout.
-        const requiredQuietMs = generationActive ? 15000 : 3500;
+        if (!stableSince) stableSince = Date.now();
+        const stableFor = Date.now() - stableSince;
+        // A visible stop/streaming signal must disappear before the answer
+        // can be accepted. Fast responses use a longer fallback quiet window.
+        const requiredQuietMs = generationObserved ? 2200 : 9000;
         if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
           if (answer) {
-            console.info("Research Tools ChatGPT response captured", {
+            if (typeof onProgress === "function") onProgress(answer);
+            console.info("Research Tools ChatGPT final response captured", {
               characters: answer.length,
               stableFor,
-              generationActive,
+              generationObserved,
               elapsed: Date.now() - started
             });
             finish(null, answer);
@@ -473,14 +510,14 @@
         }
       };
       const observer = new MutationObserver(check);
-      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
-      const fallbackTimer = setInterval(check, 750);
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      const fallbackTimer = setInterval(check, 500);
       const timeoutTimer = setTimeout(() => {
         const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         const detail = latest
-          ? "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر بما يكفي لإرساله."
+          ? "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد؛ لم تُرسل المقاطع المرحلية بوصفها إجابة."
           : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
-        finish(new Error("انتهت مهلة انتظار إجابة ChatGPT. " + detail));
+        finish(new Error("انتهت مهلة انتظار الإجابة النهائية من ChatGPT. " + detail));
       }, RESPONSE_TIMEOUT_MS);
       check();
     });
@@ -719,6 +756,154 @@
     }
   }
 
+  function conversationPath(value) {
+    try {
+      const parsed = new URL(value || window.location.href);
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
+      const match = parsed.pathname.match(/^\/(?:[a-zA-Z0-9_-]+\/)*c\/[a-zA-Z0-9-]+\/?$/);
+      return match ? match[0].replace(/\/$/, "") : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function currentConversationUrl() {
+    const path = conversationPath(window.location.href);
+    return path ? window.location.origin + path : "";
+  }
+
+  function findNewChatControl() {
+    const selectors = [
+      '[data-testid="create-new-chat-button"]',
+      'button[aria-label*="New chat" i]',
+      'a[aria-label*="New chat" i]',
+      'button[title*="New chat" i]',
+      'a[title*="New chat" i]',
+      'button[aria-label*="محادثة جديدة"]',
+      'a[aria-label*="محادثة جديدة"]',
+      'button[title*="محادثة جديدة"]',
+      'a[title*="محادثة جديدة"]',
+      'a[href="/"]'
+    ];
+    for (const selector of selectors) {
+      const control = Array.from(document.querySelectorAll(selector)).find(isVisible);
+      if (control) return control;
+    }
+    return null;
+  }
+
+  function findConversationLink(targetPath) {
+    return Array.from(document.querySelectorAll("a[href]")).find(anchor => {
+      if (!isVisible(anchor)) return false;
+      try {
+        const path = new URL(anchor.href, window.location.origin).pathname.replace(/\/$/, "");
+        return path === targetPath.replace(/\/$/, "");
+      } catch (_) {
+        return false;
+      }
+    }) || null;
+  }
+
+  function waitForCondition(predicate, timeoutMs) {
+    return new Promise(resolve => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        let ready = false;
+        try { ready = Boolean(predicate()); } catch (_) {}
+        if (ready) {
+          clearInterval(timer);
+          resolve(true);
+        } else if (Date.now() - started >= timeoutMs) {
+          clearInterval(timer);
+          resolve(false);
+        }
+      }, 250);
+    });
+  }
+
+  async function requeueJobForNavigation(jobId) {
+    const response = await sendRuntimeMessage({
+      type: "CHATGPT_HANDOFF_REQUEUE",
+      jobId
+    });
+    if (!response.requeued) {
+      throw new Error("تعذر إعادة الطلب إلى قائمة الانتظار قبل تبديل محادثة ChatGPT.");
+    }
+  }
+
+  async function claimRequeuedJob(jobId) {
+    const response = await sendRuntimeMessage({
+      type: "CHATGPT_HANDOFF_CLAIM",
+      jobId
+    });
+    if (!response.claimed) {
+      throw new Error("تعذر استئناف الطلب بعد تبديل محادثة ChatGPT.");
+    }
+  }
+
+  async function ensureWordChatConversation(job, composer) {
+    const jobId = String(job && job.id || "");
+    const wordChatId = String(job && job.wordChatId || "").trim();
+    if (!wordChatId) return composer; // Compatibility with older Word builds.
+
+    const savedUrl = String(job && job.conversationUrl || "").trim();
+    const targetPath = savedUrl ? conversationPath(savedUrl) : "";
+    if (savedUrl && !targetPath) {
+      throw new Error("رابط محادثة ChatGPT المحفوظ غير صالح؛ لم يُرسل السؤال إلى محادثة أخرى.");
+    }
+
+    if (targetPath) {
+      if (conversationPath(window.location.href) === targetPath) return composer;
+
+      await requeueJobForNavigation(jobId);
+      const conversationLink = findConversationLink(targetPath);
+      if (conversationLink) {
+        conversationLink.click();
+      } else {
+        navigationPending = true;
+        window.location.assign(savedUrl);
+        return null;
+      }
+
+      const switched = await waitForCondition(() =>
+        conversationPath(window.location.href) === targetPath && Boolean(findComposer()), 15000
+      );
+      if (!switched) {
+        await claimRequeuedJob(jobId).catch(() => {});
+        throw new Error("تعذر فتح محادثة ChatGPT المرتبطة بهذه المحادثة في Word. لم أرسل السؤال في أي محادثة أخرى.");
+      }
+      await claimRequeuedJob(jobId);
+      return findComposer() || composer;
+    }
+
+    // The first prompt in a Word chat must begin in a clean ChatGPT thread.
+    const currentPath = conversationPath(window.location.href);
+    if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
+
+    const currentUrl = window.location.href;
+    await requeueJobForNavigation(jobId);
+    const newChatControl = findNewChatControl();
+    if (!newChatControl) {
+      await claimRequeuedJob(jobId).catch(() => {});
+      throw new Error("لم أجد زر «محادثة جديدة» في ChatGPT؛ لم أرسل السؤال داخل المحادثة المفتوحة.");
+    }
+
+    newChatControl.click();
+    const startedNewChat = await waitForCondition(() => {
+      const path = conversationPath(window.location.href);
+      return window.location.href !== currentUrl &&
+        (!path || path !== currentPath) &&
+        Boolean(findComposer());
+    }, 15000);
+    if (!startedNewChat) {
+      await claimRequeuedJob(jobId).catch(() => {});
+      throw new Error("تعذر إنشاء محادثة ChatGPT جديدة. لم أرسل السؤال في المحادثة السابقة.");
+    }
+    await claimRequeuedJob(jobId);
+    return findComposer() || composer;
+  }
+
   async function processJob(job, composer) {
     const jobId = String(job && job.id || "");
     if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
@@ -727,6 +912,8 @@
       const prompt = String(job.prompt || "").trim();
       if (!prompt) throw new Error("وصل سؤال فارغ من أدوات الباحث.");
 
+      composer = await ensureWordChatConversation(job, composer);
+      if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       const before = snapshotAssistantMessages();
       fillComposer(composer, prompt);
 
@@ -744,7 +931,8 @@
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
-        answer
+        answer,
+        conversationUrl: currentConversationUrl()
       });
       if (!stored.completed) throw new Error("وصل رد ChatGPT، لكن تعذر إعادته إلى أدوات الباحث.");
       shouldFail = false;
@@ -765,7 +953,7 @@
   }
 
   async function poll() {
-    if (busy) return;
+    if (busy || navigationPending) return;
     const composer = findComposer();
     if (!composer) return;
 
