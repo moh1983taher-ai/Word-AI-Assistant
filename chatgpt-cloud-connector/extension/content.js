@@ -774,26 +774,6 @@
     return path ? window.location.origin + path : "";
   }
 
-  function findNewChatControl() {
-    const selectors = [
-      '[data-testid="create-new-chat-button"]',
-      'button[aria-label*="New chat" i]',
-      'a[aria-label*="New chat" i]',
-      'button[title*="New chat" i]',
-      'a[title*="New chat" i]',
-      'button[aria-label*="محادثة جديدة"]',
-      'a[aria-label*="محادثة جديدة"]',
-      'button[title*="محادثة جديدة"]',
-      'a[title*="محادثة جديدة"]',
-      'a[href="/"]'
-    ];
-    for (const selector of selectors) {
-      const control = Array.from(document.querySelectorAll(selector)).find(isVisible);
-      if (control) return control;
-    }
-    return null;
-  }
-
   function findConversationLink(targetPath) {
     return Array.from(document.querySelectorAll("a[href]")).find(anchor => {
       if (!isVisible(anchor)) return false;
@@ -871,29 +851,12 @@
       return null;
     }
 
-    // A Word chat with no saved ChatGPT session must start from a clean thread.
+    // A Word chat without a saved session always starts at ChatGPT's clean
+    // home route. Requeue only for this full-page navigation; after reload,
+    // this same request is claimed again on the blank composer.
     const currentPath = conversationPath(window.location.href);
     if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
 
-    const currentUrl = window.location.href;
-    const newChatControl = findNewChatControl();
-    if (!newChatControl) {
-      throw new Error("لم أجد زر «محادثة جديدة» في ChatGPT؛ لم أرسل السؤال داخل المحادثة المفتوحة.");
-    }
-
-    // The new-chat control normally changes the SPA route without unloading
-    // this content script, so keep the current job claimed during the switch.
-    newChatControl.click();
-    const startedNewChat = await waitForCondition(() => {
-      const path = conversationPath(window.location.href);
-      return window.location.href !== currentUrl &&
-        (!path || path !== currentPath) &&
-        Boolean(findComposer());
-    }, 15000);
-    if (startedNewChat) return findComposer() || composer;
-
-    // If ChatGPT did not perform an in-page transition, fall back to a clean
-    // home navigation while preserving the queued job for the reloaded page.
     await requeueJobForNavigation(jobId);
     navigationPending = true;
     window.location.assign(window.location.origin + "/");
