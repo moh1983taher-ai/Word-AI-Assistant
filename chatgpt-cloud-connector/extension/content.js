@@ -881,6 +881,7 @@
     const currentPath = conversationPath(window.location.href);
     if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
 
+    const currentUrl = window.location.href;
     await requeueJobForNavigation(jobId);
     const newChatControl = findNewChatControl();
     if (!newChatControl) {
@@ -891,7 +892,9 @@
     newChatControl.click();
     const startedNewChat = await waitForCondition(() => {
       const path = conversationPath(window.location.href);
-      return path !== currentPath && Boolean(findComposer());
+      return window.location.href !== currentUrl &&
+        (!path || path !== currentPath) &&
+        Boolean(findComposer());
     }, 15000);
     if (!startedNewChat) {
       await claimRequeuedJob(jobId).catch(() => {});
