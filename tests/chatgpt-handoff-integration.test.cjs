@@ -18,6 +18,7 @@ const readme = read("chatgpt-cloud-connector/README-AR.md");
 const taskpane = read("src/taskpane/taskpane.js");
 const revision = read("src/taskpane/document-revision.js");
 const wordEditor = read("src/taskpane/chatgpt-word-editor.js");
+const wordTools = read("src/taskpane/chatgpt-word-tools.js");
 
 
 const has = (source, fragment) => assert.ok(
@@ -60,11 +61,15 @@ has(manifest.background.service_worker, "background.js");
 has(manifest.optional_host_permissions[0], "https://");
 
 has(routing, 'id: "chatgpt_handoff"');
-has(routing, "window.ChatGPTWordBridge.preparePrompt");
-has(routing, "wordContextBridge.capture(question)");
-has(routing, "wordContextBridge.buildPrompt(question, wordContext)");
-has(routing, "window.ChatGPTWordEditor");
-has(routing, "wordEditor.review(question, capture");
+has(routing, "window.ChatGPTWordTools");
+has(routing, "wordTools.assist(question");
+has(wordTools, "function buildInitialPrompt(instruction)");
+has(wordTools, "prepare_combined_revision");
+has(wordTools, "function parseAgentResponse(value)");
+has(wordTools, "MAX_TOOL_STEPS");
+has(wordTools, "documentRevision: null");
+lacks(routing, "revisionEngine.isStructuralRequest(question)");
+lacks(routing, "revisionEngine.isRequest(question)");
 has(routing, "documentRevision: chatgptOutcome.value && chatgptOutcome.value.documentRevision");
 has(taskpane, "documentRevision: details.documentRevision");
 has(webpack, "chatgpt-word-editor.js");
@@ -74,8 +79,12 @@ has(bridge, 'body: JSON.stringify({ prompt: text, wordChatId, attachment })');
 has(revision, "أضف|اضف|إضافة|أدرج|احذف|حذف|استبدل|استبدال");
 has(revision, "function isStructuralRequest(value)");
 has(revision, "function applyStructure(revision)");
-has(routing, "structural: isStructuralRequest");
+lacks(routing, "structural: isStructuralRequest");
 has(wordEditor, "async function reviewStructure");
+has(wordEditor, "reviewCombined: function");
+has(wordTools, "prepare_text_revision");
+has(wordTools, "prepare_structure_revision");
+has(wordTools, "لا توجد أداة لتطبيق التعديلات");
 has(taskpane, "معاينة ترتيب الفقرات");
 has(revision, 'fileName: "word-document-paragraphs.txt"');
 has(revision, "usesTextAttachment: useAttachment");

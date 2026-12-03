@@ -202,7 +202,7 @@
   }
 
 
-  async function reviewStructure(instruction, capture, options, services) {
+  async function reviewStructure(instruction, capture, options, services, allowRewrite) {
     const revision = services.revision;
     const chatgpt = services.chatgpt;
     if (!capture || !capture.id || capture.targetType !== "document" ||
@@ -215,7 +215,7 @@
     }
 
     report(options, "يراجع ChatGPT بنية المستند ويحدد الفقرات المراد إضافتها أو حذفها أو نقلها…");
-    const request = revision.buildStructureRequest(capture, instruction);
+    const request = revision.buildStructureRequest(capture, instruction, { allowRewrite: Boolean(allowRewrite) });
     const prompt = [
       request.systemPrompt,
       "",
@@ -237,7 +237,7 @@
     const answer = String(outcome && outcome.answer || "").trim();
     if (!answer) throw new Error("لم يرجع ChatGPT خطة تنظيم قابلة للتحقق.");
     report(options, "يتحقق من هوية كل فقرة، ومن مواضع الإضافة والحذف وإعادة الترتيب…");
-    const parsed = revision.parseStructureResponse(answer, capture);
+    const parsed = revision.parseStructureResponse(answer, capture, { allowRewrite: Boolean(allowRewrite) });
 
     if (parsed.status === "clarify") {
       await revision.release();
@@ -260,6 +260,7 @@
       paragraphs: parsed.paragraphs.map(function (item) {
         return Object.assign({}, item);
       }),
+      planMode: allowRewrite ? "combined" : "structure",
       deletedParagraphs: capture.paragraphs.filter(function (item) {
         return parsed.deletedParagraphIds.includes(String(item.id || ""));
       }).map(function (item) {
@@ -278,10 +279,13 @@
       "الفقرات الجديدة: " + parsed.insertedParagraphCount + ".",
       "الفقرات المحذوفة: " + parsed.deletedParagraphCount + ".",
       "الفقرات المنقولة إلى مواضع أخرى: " + parsed.movedParagraphCount + ".",
+      allowRewrite ? "الفقرات التي أُعيدت صياغتها: " + Number(parsed.textChangedParagraphCount || 0) + "." : "",
       lockedCount
         ? "بقيت " + lockedCount + " فقرة محمية في موضعها، ولم تُنقل أو تُحذف."
         : "لم تُرصد فقرات محمية في هذا المستند.",
-      "لم يُغيّر النظام نص الفقرات الموجودة أو تنسيقها؛ عُدّلت البنية فقط. راجع الترتيب المقترح قبل التطبيق."
+      allowRewrite
+        ? "أُدرجت إعادة صياغة الفقرات المطلوبة مع الإضافات والحذف وإعادة الترتيب في معاينة موحدة؛ راجع جميع التغييرات قبل التطبيق."
+        : "لم يُغيّر النظام نص الفقرات الموجودة أو تنسيقها؛ عُدّلت البنية فقط. راجع الترتيب المقترح قبل التطبيق."
     ].join("\n");
     return {
       ready: true,
@@ -294,13 +298,14 @@
     const settings = options || {};
     const services = requireBridges();
     const revision = services.revision;
-    if (typeof revision.isStructuralRequest === "function" &&
-        revision.isStructuralRequest(instruction)) {
+    if (settings.operation === "structure" || settings.operation === "combined") {
       if (!String(settings.wordChatId || "").trim()) {
         throw new Error("تعذر تحديد محادثة Word المرتبطة بطلب تنظيم المستند.");
       }
       try {
-        return await reviewStructure(instruction, capture, settings, services);
+        return await reviewStructure(
+          instruction, capture, settings, services, settings.operation === "combined"
+        );
       } catch (error) {
         try { await revision.release(); } catch (_) {}
         if (error && Object.prototype.hasOwnProperty.call(error, "partialAnswer")) error.partialAnswer = "";
@@ -393,7 +398,16 @@
     isRequest: function (instruction) {
       return Boolean(root.DocumentRevision && root.DocumentRevision.isRequest(instruction));
     },
-    review: review
+    review: review,
+    reviewText: function (instruction, capture, options) {
+      return review(instruction, capture, Object.assign({}, options || {}, { operation: "text" }));
+    },
+    reviewStructure: function (instruction, capture, options) {
+      return review(instruction, capture, Object.assign({}, options || {}, { operation: "structure" }));
+    },
+    reviewCombined: function (instruction, capture, options) {
+      return review(instruction, capture, Object.assign({}, options || {}, { operation: "combined" }));
+    }
   });
   if (typeof module !== "undefined" && module.exports) module.exports = root.ChatGPTWordEditor;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -19,18 +19,18 @@ function capture(paragraphs) {
   };
 }
 
-function response(paragraphs, deletedParagraphIds) {
+function response(paragraphs, deletedParagraphIds, mode) {
   return JSON.stringify({
     status: "ready",
-    mode: "structure",
+    mode: mode || "structure",
     paragraphs,
     deletedParagraphIds: deletedParagraphIds || []
   });
 }
 
-function expectRejected(payload, source, pattern) {
+function expectRejected(payload, source, pattern, requestOptions) {
   assert.throws(
-    () => revision.parseStructureResponse(payload, source),
+    () => revision.parseStructureResponse(payload, source, requestOptions),
     pattern
   );
 }
@@ -41,11 +41,6 @@ function main() {
   assert.equal(revision.isStructuralRequest("صحح المستند لغويًا"), false);
   assert.equal(revision.isStructuralRequest("احذف النص المكرر من الفقرة"), false);
   assert.equal(revision.isStructuralRequest("أعد تنظيم المستند الحالي"), true);
-  assert.equal(
-    revision.isStructuralRequest("أكمل النص الذي في المستند واضف فقرات إليه وعدل فقرات المستند بالترتيب الحالي"),
-    true,
-    "the mixed add-and-edit instruction must use the structural paragraph-ID workflow, not one-to-one rewrite segments"
-  );
   assert.equal(revision.isRequest("أعد ترتيب فقرات الفصل الثاني"), true);
 
   const source = capture([
@@ -125,22 +120,41 @@ function main() {
   assert.equal(manyParsed.paragraphs.length, 350, "the structural planner must not reintroduce a paragraph-count ceiling");
   assert.deepEqual(manyParsed.movedParagraphIds, ["p0001"]);
 
+  const combinedRequest = revision.buildStructureRequest(
+    source,
+    "أعد صياغة فقرة المشكلة، واحذف الفقرة الزائدة، وأضف فقرة للأهداف، وأعد ترتيب المقدمة.",
+    { allowRewrite: true }
+  );
+  assert.equal(combinedRequest.revision.allowRewrite, true);
+  assert.match(combinedRequest.systemPrompt, /يجوز إعادة صياغة نص الفقرة الأصلية غير المقفلة/);
   const parsed = revision.parseStructureResponse(response([
-    { paragraphId: "p0003" },
+    { paragraphId: "p0003", text: "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع." },
     { newParagraphId: "new-intro", text: "تهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها." },
     { paragraphId: "p0001" },
     { paragraphId: "p0004" }
-  ], ["p0002"]), source);
+  ], ["p0002"], "combined"), source, { allowRewrite: true });
 
   assert.equal(parsed.mode, "structure");
   assert.equal(parsed.structureChanged, true);
+  assert.equal(parsed.contentChanged, true);
+  assert.equal(parsed.textChangedParagraphCount, 1);
+  assert.deepEqual(parsed.textChangedParagraphIds, ["p0003"]);
+  assert.equal(parsed.paragraphs[0].text, "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.");
   assert.equal(parsed.insertedParagraphCount, 1);
   assert.equal(parsed.deletedParagraphCount, 1);
-  assert.equal(parsed.movedParagraphCount, 1);
+  assert.equal(parsed.movedParagraphCount, 0);
   assert.deepEqual(parsed.deletedParagraphIds, ["p0002"]);
-  assert.deepEqual(parsed.movedParagraphIds, ["p0001"]);
+  assert.deepEqual(parsed.movedParagraphIds, [],
+    "rewriting p0003 before p0001 does not require moving p0001 itself");
   assert.equal(parsed.text,
-    "مشكلة البحث وأهميتها.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
+    "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
+
+  expectRejected(response([
+    { paragraphId: "p0001" },
+    { paragraphId: "p0002" },
+    { paragraphId: "p0003" },
+    { paragraphId: "p0004", text: "محاولة تعديل فقرة محمية" }
+  ], [], "combined"), source, /الفقرة المحمية p0004/, { allowRewrite: true });
 
   const clarified = revision.parseStructureResponse(JSON.stringify({
     status: "clarify",

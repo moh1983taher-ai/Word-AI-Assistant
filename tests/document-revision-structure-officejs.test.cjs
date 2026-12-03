@@ -68,6 +68,13 @@ function makeParagraph(data, context) {
                     const inserted = {text:value,xml};
                     insertRelative(data,inserted,location);
                     return makeRangeForInserted(inserted,context);
+                },
+                insertText(value, mode) {
+                    assert.equal(mode, "Replace");
+                    const style = (data.xml.match(/<w:pStyle w:val="([^"]+)"/) || [])[1] || "Normal";
+                    data.text = String(value || "");
+                    data.xml = makeXml(data.text, style);
+                    return this;
                 }
             };
         }
@@ -79,6 +86,13 @@ function makeRangeForInserted(data, context) {
         context,
         load() {},
         get text() { return data.text; },
+        insertText(value, mode) {
+            assert.equal(mode, "Replace");
+            const style = (data.xml.match(/<w:pStyle w:val="([^"]+)"/) || [])[1] || "Normal";
+            data.text = String(value || "");
+            data.xml = makeXml(data.text, style);
+            return this;
+        },
         delete() {
             const at=paragraphData.indexOf(data);
             if(at>=0) paragraphData.splice(at,1);
@@ -205,6 +219,80 @@ async function main() {
         "moved paragraphs must retain their captured Word OOXML formatting");
     assert.equal(paragraphData[1].xml,originalParagraphData[0].xml,
         "the second moved paragraph must retain its captured Word OOXML formatting");
+
+    // A single combined plan may rewrite existing paragraphs while inserting,
+    // deleting and moving other paragraphs; rewritten OOXML keeps its style.
+    paragraphData = [
+        {text:"مقدمة قديمة.",xml:makeXml("مقدمة قديمة.","Heading1")},
+        {text:"فقرة غير لازمة.",xml:makeXml("فقرة غير لازمة.","Normal")},
+        {text:"تحليل قديم.",xml:makeXml("تحليل قديم.","Heading2")}
+    ];
+    const combinedCapture = await revision.capture({scope:"document",structural:true});
+    const combinedPlan = revision.parseStructureResponse(JSON.stringify({
+        status:"ready",
+        mode:"combined",
+        paragraphs:[
+            {paragraphId:"p0001",text:"مقدمة محررة."},
+            {paragraphId:"p0003",text:"تحليل محرر."},
+            {newParagraphId:"new-purpose",text:"فقرة جديدة عن أهداف البحث."}
+        ],
+        deletedParagraphIds:["p0002"]
+    }),combinedCapture,{allowRewrite:true});
+    const combinedWorkspace = Object.assign({},combinedPlan,{
+        id:combinedCapture.id,
+        targetType:"document",
+        originalText:combinedCapture.originalText,
+        notes:[]
+    });
+    assert.equal(currentText(),combinedCapture.originalText,
+        "a combined preview must not mutate Word before approval");
+    const combinedApplied = await revision.applyWorkspace(combinedWorkspace);
+    assert.equal(combinedApplied.applied,true);
+    assert.equal(combinedApplied.rewrittenParagraphs,2);
+    assert.equal(combinedApplied.insertedParagraphs,1);
+    assert.equal(combinedApplied.deletedParagraphs,1);
+    assert.deepEqual(paragraphData.map(item=>item.text),[
+        "مقدمة محررة.",
+        "تحليل محرر.",
+        "فقرة جديدة عن أهداف البحث."
+    ]);
+    assert.equal(paragraphData[0].xml,makeXml("مقدمة محررة.","Heading1"));
+    assert.equal(paragraphData[1].xml,makeXml("تحليل محرر.","Heading2"));
+
+    // Text-only combined revisions must pass through applyWorkspace even when
+    // the paragraph order, insertion count and deletion count are unchanged.
+    paragraphData = [
+        {text:"مقدمة ثابتة.",xml:makeXml("مقدمة ثابتة.","Heading1")},
+        {text:"صياغة قديمة.",xml:makeXml("صياغة قديمة.","Normal")},
+        {text:"خاتمة ثابتة.",xml:makeXml("خاتمة ثابتة.","Heading2")}
+    ];
+    const textOnlyCapture = await revision.capture({scope:"document",structural:true});
+    const textOnlyPlan = revision.parseStructureResponse(JSON.stringify({
+        status:"ready",
+        mode:"combined",
+        paragraphs:[
+            {paragraphId:"p0001"},
+            {paragraphId:"p0002",text:"صياغة محررة دون تغيير ترتيب المستند."},
+            {paragraphId:"p0003"}
+        ],
+        deletedParagraphIds:[]
+    }),textOnlyCapture,{allowRewrite:true});
+    assert.equal(textOnlyPlan.structureChanged,false);
+    assert.equal(textOnlyPlan.contentChanged,true);
+    const textOnlyWorkspace = Object.assign({},textOnlyPlan,{
+        id:textOnlyCapture.id,
+        targetType:"document",
+        originalText:textOnlyCapture.originalText,
+        notes:[]
+    });
+    const textOnlyApplied = await revision.applyWorkspace(textOnlyWorkspace);
+    assert.equal(textOnlyApplied.applied,true);
+    assert.equal(textOnlyApplied.rewrittenParagraphs,1);
+    assert.deepEqual(paragraphData.map(item=>item.text),[
+        "مقدمة ثابتة.",
+        "صياغة محررة دون تغيير ترتيب المستند.",
+        "خاتمة ثابتة."
+    ]);
 
     const staleCapture=await revision.capture({scope:"document",structural:true});
     const stalePlan=revision.parseStructureResponse(JSON.stringify({
