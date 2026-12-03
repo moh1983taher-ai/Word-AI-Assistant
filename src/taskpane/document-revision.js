@@ -10,7 +10,34 @@
         const text = String(value || "").trim();
         if (!text) return false;
 
-        return /(?:صحح|تصحيح|دقق|تدقيق|نقح|تنقيح|أعد\s*صياغ|إعادة\s*صياغ|صياغة|حرر\s+(?:النص|الفقرة)|راجع\s+(?:لغوي|النص|الفقرة|المستند)|حسّن\s+(?:الأسلوب|الصياغة|العبارة|ترابط)|حسن\s+(?:الأسلوب|الصياغة|العبارة|ترابط)|تحسين\s+(?:الصياغة|الأسلوب|الترابط)|(?:النص\s+)?المحدد\s+لغوي(?:ا|ًا)|(?:صحح|راجع|دقق|نقح)\s+(?:هذا\s+)?النص|اجعل\s+(?:النص|العبارة|الفقرة)\s+(?:أوضح|أكثر\s+(?:وضوحا|وضوحًا|رصانة|سلاسة|أكاديمية))|أضف|اضف|إضافة|احذف|حذف|استبدل|استبدال|اختصر|اختصار|وسّع|وسع|ادمج|دمج)/i.test(text);
+        return /(?:صحح|تصحيح|دقق|تدقيق|نقح|تنقيح|أعد\s*صياغ|إعادة\s*صياغ|صياغة|حرر\s+(?:النص|الفقرة)|راجع\s+(?:لغوي|النص|الفقرة|المستند)|حسّن\s+(?:الأسلوب|الصياغة|العبارة|ترابط)|حسن\s+(?:الأسلوب|الصياغة|العبارة|ترابط)|تحسين\s+(?:الصياغة|الأسلوب|الترابط)|(?:النص\s+)?المحدد\s+لغوي(?:ا|ًا)|(?:صحح|راجع|دقق|نقح)\s+(?:هذا\s+)?النص|اجعل\s+(?:النص|العبارة|الفقرة)\s+(?:أوضح|أكثر\s+(?:وضوحا|وضوحًا|رصانة|سلاسة|أكاديمية))|أضف|اضف|إضافة|أدرج|احذف|حذف|استبدل|استبدال|اختصر|اختصار|وسّع|وسع|ادمج|دمج|انقل|نقل|حرّك|حرك|رتب|رتّب|نظّم|نظم|بدّل|بدل|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|قدّم|قدم|أخّر|اخر)/i.test(text);
+    }
+
+    function isStructuralRequest(value) {
+        const instruction = String(value || "").trim();
+        if (!instruction) return false;
+
+        const action = /(?:أضف|اضف|إضافة|أدرج|احذف|حذف|انقل|نقل|حرّك|حرك|رتب|رتّب|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|قدّم|قدم|أخّر|اخر|بدّل|بدل|ادمج|دمج)/i;
+        const unit = "(?:ال)?(?:فقرة|فقرات|عنوان|عناوين|قسم|أقسام|مبحث|مباحث|مطلب|مطالب|فصل|فصول|مقدمة|مقدمات|خاتمة|خواتيم|ملحق|ملاحق)";
+        const directUnitAction = new RegExp(
+            "(?:أضف|اضف|إضافة|أدرج|احذف|حذف|انقل|نقل|حرّك|حرك|رتب|رتّب|أعد\\s*ترتيب|إعادة\\s*ترتيب|أعد\\s*تنظيم|إعادة\\s*تنظيم|قدّم|قدم|أخّر|اخر|ادمج|دمج)\\s+(?:هذه\\s+|تلك\\s+)?"+unit,
+            "i"
+        );
+        const prefixedUnitAction = new RegExp(
+            "(?:أضف|اضف|أدرج)\\s+(?:إلى\\s+(?:المستند|الوثيقة|الملف|الفصل|القسم)\\s+|في\\s+(?:بداية|نهاية|مقدمة|آخر|أول)\\s+(?:المستند|الوثيقة|الفصل|القسم)\\s+)(?:هذه\\s+|تلك\\s+)?"+unit,
+            "i"
+        );
+        const reorderAfterNoun = new RegExp(
+            "(?:بدّل|بدل)\\s+(?:ترتيب|مواضع)\\s+(?:هذه\\s+|تلك\\s+)?"+unit,
+            "i"
+        );
+        const wholeDocumentOrganization = /(?:رتب|رتّب|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|نظّم|نظم)\s+(?:هذا\s+)?(?:المستند|الوثيقة|الملف)(?=$|[\s،,.!?])/i;
+
+        return action.test(instruction) &&
+            (directUnitAction.test(instruction) ||
+                prefixedUnitAction.test(instruction) ||
+                reorderAfterNoun.test(instruction) ||
+                wholeDocumentOrganization.test(instruction));
     }
 
     function isCorrectionOnlyRequest(value) {
@@ -37,6 +64,296 @@
         const end = Math.max(0, Math.min(source.length, Number(offset) || 0));
         return (source.slice(0, end).match(/\r\n|\r|\n/g) || []).length;
     }
+
+    function stripWordParagraphTerminator(value) {
+        return String(value || "").replace(/(?:\r\n|\r|\n)+$/, "");
+    }
+
+    function buildStructuralParagraphRecords(fullText, paragraphItems, paragraphRecords, protectedRanges) {
+        const source = String(fullText || "");
+        const items = Array.isArray(paragraphItems) ? paragraphItems : [];
+        const records = Array.isArray(paragraphRecords) ? paragraphRecords : [];
+        const protectedItems = Array.isArray(protectedRanges) ? protectedRanges : [];
+        if (!items.length || items.length !== records.length) {
+            throw new Error("تعذر قراءة جميع فقرات المستند قراءة متطابقة؛ لم يُفعّل التحرير البنيوي.");
+        }
+
+        let cursor = 0;
+        return items.map(function (paragraph, index) {
+            const record = records[index] || {};
+            const text = stripWordParagraphTerminator(record.text);
+            let start = cursor;
+            let end = cursor;
+            if (text) {
+                start = source.indexOf(text, cursor);
+                if (start < 0) {
+                    throw new Error("تعذر ربط الفقرة " + (index + 1) + " بموضعها الدقيق في نص Word؛ أُوقف التحرير البنيوي.");
+                }
+                end = start + text.length;
+            }
+
+            const separatorMatch = source.slice(end).match(/^(?:\r\n|\r|\n)/);
+            const separator = separatorMatch ? separatorMatch[0] : "";
+            cursor = end + separator.length;
+
+            const ooxml = String(record.ooxml || "");
+            const paragraphXml = DocumentRevisionPreflight.extractParagraphXml(ooxml);
+            const hasTracked = Number(record.trackedChangesCount) > 0 ||
+                DocumentRevisionPreflight.hasTrackedChanges(ooxml);
+            const hasNoteReference = text.includes("\u0002") ||
+                /<w:(?:footnoteReference|endnoteReference)\b/i.test(ooxml);
+            const hasUnsupportedContent = /<w:(?:drawing|pict|object|hyperlink|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|txbxContent|altChunk|subDoc|customXml|smartTag|proofErr|footnoteReference|endnoteReference)\b|\br:(?:id|embed|link)=/i.test(ooxml);
+            const isInTable = Number(record.tableNestingLevel) > 0;
+            const overlapsProtectedRange = protectedItems.some(function (range) {
+                const rangeIndex = Number(range && range.paragraphIndex);
+                return rangeIndex === index ||
+                    (Number(range && range.start) < end && Number(range && range.end) > start);
+            });
+            const reasons = [];
+            if (hasTracked || overlapsProtectedRange) reasons.push("تغييرات متعقبة سابقة");
+            if (hasNoteReference) reasons.push("إحالة حاشية");
+            if (isInTable) reasons.push("فقرة داخل جدول");
+            if (hasUnsupportedContent) reasons.push("تنسيق أو عنصر مرتبط لا يمكن نقله بأمان");
+            if (!text.trim()) reasons.push("فقرة فارغة");
+            if (paragraphXml.length !== 1 || !ooxml) reasons.push("تعذر تثبيت بنية الفقرة بصيغة Word");
+
+            return {
+                id: "p" + String(index + 1).padStart(4, "0"),
+                index: index,
+                start: start,
+                end: end,
+                separator: separator,
+                text: text,
+                ooxml: ooxml,
+                paragraphXml: paragraphXml[0] || "",
+                paragraph: paragraph,
+                locked: reasons.length > 0,
+                lockReason: reasons.join("؛ "),
+                tableNestingLevel: Number(record.tableNestingLevel) || 0
+            };
+        });
+    }
+
+    function longestCommonSubsequence(leftValues, rightValues) {
+        const left = Array.isArray(leftValues) ? leftValues : [];
+        const right = Array.isArray(rightValues) ? rightValues : [];
+        const rows = left.length + 1;
+        const columns = right.length + 1;
+        const table = Array.from({ length: rows }, function () {
+            return new Uint16Array(columns);
+        });
+
+        for (let i = left.length - 1; i >= 0; i--) {
+            for (let j = right.length - 1; j >= 0; j--) {
+                table[i][j] = left[i] === right[j]
+                    ? table[i + 1][j + 1] + 1
+                    : Math.max(table[i + 1][j], table[i][j + 1]);
+            }
+        }
+
+        const result = [];
+        let i = 0;
+        let j = 0;
+        while (i < left.length && j < right.length) {
+            if (left[i] === right[j]) {
+                result.push(left[i]);
+                i++;
+                j++;
+            } else if (table[i + 1][j] >= table[i][j + 1]) {
+                i++;
+            } else {
+                j++;
+            }
+        }
+        return result;
+    }
+
+    function buildStructureRequest(capture, userInstruction) {
+        if (!capture || capture.targetType !== "document" || !Array.isArray(capture.paragraphs)) {
+            throw new Error("يتطلب تنظيم الفقرات التقاط المستند كاملًا، لا جزءًا من فقرة أو تحديدًا جزئيًا.");
+        }
+        if (!capture.paragraphs.length) {
+            throw new Error("لم يعثر Word على فقرات قابلة للتنظيم في المستند.");
+        }
+        const totalCharacters = capture.paragraphs.reduce(function (sum, item) {
+            return sum + String(item && item.text || "").length;
+        }, 0);
+        if (capture.paragraphs.length > 220 || totalCharacters > 42000) {
+            throw new Error("المستند أطول من الحد الآمن لمراجعة بنيته دفعة واحدة. حدّد مهمة تنظيمية أضيق أو قسّمها إلى مراحل، ولم يُجر أي تعديل.");
+        }
+
+        const modelParagraphs = capture.paragraphs.map(function (paragraph) {
+            return {
+                paragraphId: String(paragraph.id || ""),
+                locked: Boolean(paragraph.locked),
+                text: paragraph.locked
+                    ? "[فقرة محمية؛ لا تنقلها ولا تحذفها ولا تعدّلها]"
+                    : String(paragraph.text || "")
+            };
+        });
+        return {
+            systemPrompt: [
+                "أنت محرر أكاديمي يتولى تنظيم بنية مستند Word وفق تعليمات الباحث.",
+                "تعامل مع كل فقرة بوصفها وحدة مستقلة لها معرّف ثابت.",
+                "لا تعِد كتابة نص فقرة موجودة؛ أعد معرّفها فقط حتى يبقى نصها وتنسيقها كما هما.",
+                "لإضافة فقرة أنشئ عنصرًا جديدًا بمعرّف newParagraphId ونص فقرة واحدة في text.",
+                "للحذف اذكر المعرّف في deletedParagraphIds ولا تضعه في paragraphs.",
+                "لإعادة الترتيب أخرج الفقرات الموجودة بترتيبها النهائي في paragraphs.",
+                "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في paragraphs أو في deletedParagraphIds.",
+                "لا تحذف فقرة مقفلة، ولا تنقلها، ولا تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
+                "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
+                "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
+                "أعد JSON صالحًا فقط وفق الهيئة: {\"status\":\"ready\",\"mode\":\"structure\",\"paragraphs\":[{\"paragraphId\":\"p0001\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0002\"]}.",
+                "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
+            ].join("\n"),
+            userPrompt: [
+                "تعليمات الباحث:",
+                String(userInstruction || "").trim(),
+                "",
+                "فقرات المستند بالترتيب الحالي:",
+                "<<<BEGIN_PARAGRAPHS>>>",
+                JSON.stringify(modelParagraphs),
+                "<<<END_PARAGRAPHS>>>",
+                "",
+                "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً."
+            ].join("\n"),
+            revision: {
+                structural: true,
+                paragraphCount: modelParagraphs.length,
+                sourceCharacterCount: totalCharacters
+            }
+        };
+    }
+
+    function parseStructureResponse(value, capture) {
+        const parsed = parseStructuredRevisionJSON(String(value || ""));
+        if (parsed && String(parsed.status || "").trim().toLowerCase() === "clarify" &&
+            String(parsed.question || "").trim()) {
+            return { status: "clarify", question: String(parsed.question).trim() };
+        }
+        if (!parsed || String(parsed.status || "").trim().toLowerCase() !== "ready" ||
+            String(parsed.mode || "").trim().toLowerCase() !== "structure" ||
+            !Array.isArray(parsed.paragraphs)) {
+            throw new Error("لم يُرجع ChatGPT خطة تنظيم فقرات مكتملة بالصيغة المطلوبة؛ لم يُمس المستند.");
+        }
+        const sourceParagraphs = Array.isArray(capture && capture.paragraphs) ? capture.paragraphs : [];
+        if (!sourceParagraphs.length) throw new Error("بيانات فقرات المستند غير متاحة للتحقق من خطة التنظيم.");
+
+        const sourceById = new Map(sourceParagraphs.map(function (paragraph) {
+            return [String(paragraph.id || ""), paragraph];
+        }));
+        const deletedInput = parsed.deletedParagraphIds === undefined ? [] : parsed.deletedParagraphIds;
+        if (!Array.isArray(deletedInput)) throw new Error("قائمة الفقرات المطلوب حذفها غير صالحة.");
+        const deleted = deletedInput.map(function (id) { return String(id || ""); });
+        if (new Set(deleted).size !== deleted.length) throw new Error("تكرر معرّف فقرة في قائمة الحذف؛ أُلغي إعداد المعاينة.");
+        deleted.forEach(function (id) {
+            const source = sourceById.get(id);
+            if (!source) throw new Error("تتضمن قائمة الحذف معرّف فقرة غير موجود في المستند.");
+            if (source.locked) throw new Error("رفض النظام حذف الفقرة المحمية " + id + " (" + String(source.lockReason || "حماية Word") + ").");
+        });
+
+        const finalParagraphs = [];
+        const seenSource = new Set();
+        const seenNew = new Set();
+        parsed.paragraphs.forEach(function (item) {
+            if (!item || typeof item !== "object") throw new Error("تتضمن خطة التنظيم عنصر فقرة غير صالح.");
+            const sourceId = String(item.paragraphId || "");
+            const newId = String(item.newParagraphId || "");
+            if (sourceId && !newId) {
+                const source = sourceById.get(sourceId);
+                if (!source) throw new Error("تتضمن خطة التنظيم معرّف فقرة غير موجود: " + sourceId);
+                if (seenSource.has(sourceId)) throw new Error("تكرر معرّف الفقرة " + sourceId + " في الترتيب النهائي.");
+                if (deleted.includes(sourceId)) throw new Error("أُدرجت الفقرة نفسها في قائمة الحذف والترتيب النهائي.");
+                seenSource.add(sourceId);
+                finalParagraphs.push({
+                    paragraphId: sourceId,
+                    text: String(source.text || ""),
+                    isNew: false
+                });
+                return;
+            }
+            if (!newId || sourceId || typeof item.text !== "string") {
+                throw new Error("يجب أن يحتوي كل عنصر جديد على newParagraphId وtext، أو على paragraphId أصلي فقط.");
+            }
+            if (seenNew.has(newId) || sourceById.has(newId) || !/^new[\w-]{1,32}$/i.test(newId)) {
+                throw new Error("معرّف فقرة جديدة مكرر أو غير صالح: " + newId);
+            }
+            const newText = String(item.text || "");
+            if (!newText.trim() || newText.length > 6000 || /[\r\n\u0002]/.test(newText) ||
+                /\[\[WB_KEEP_/i.test(newText)) {
+                throw new Error("يتضمن نص إحدى الفقرات الجديدة محتوى فارغًا أو فواصل أو علامات محمية؛ أُلغي إعداد المعاينة.");
+            }
+            seenNew.add(newId);
+            finalParagraphs.push({
+                newParagraphId: newId,
+                text: newText,
+                isNew: true
+            });
+        });
+
+        if (finalParagraphs.length < 1 || finalParagraphs.length > 280) {
+            throw new Error("عدد الفقرات في البنية النهائية خارج الحد الآمن.");
+        }
+        sourceParagraphs.forEach(function (source) {
+            const id = String(source.id || "");
+            const present = seenSource.has(id);
+            const isDeleted = deleted.includes(id);
+            if (present === isDeleted) {
+                throw new Error("لم يحدد ChatGPT مصير الفقرة " + id + " تحديدًا وحيدًا؛ أُلغي إعداد المعاينة.");
+            }
+        });
+
+        // Protected paragraphs form fixed boundaries: content cannot cross
+        // from one side of a protected paragraph to the other.
+        sourceParagraphs.forEach(function (locked, index) {
+            if (!locked.locked) return;
+            const finalIndex = finalParagraphs.findIndex(function (item) {
+                return item.paragraphId === locked.id;
+            });
+            if (finalIndex < 0) throw new Error("تعذر إبقاء الفقرة المحمية " + locked.id + " في المستند.");
+            const originalBefore = sourceParagraphs.slice(0, index)
+                .filter(function (item) { return !deleted.includes(item.id); })
+                .map(function (item) { return item.id; })
+                .sort();
+            const finalBefore = finalParagraphs.slice(0, finalIndex)
+                .filter(function (item) { return !item.isNew; })
+                .map(function (item) { return item.paragraphId; })
+                .sort();
+            if (JSON.stringify(originalBefore) !== JSON.stringify(finalBefore)) {
+                throw new Error("لا يمكن نقل فقرة عبر حدّ الفقرة المحمية " + locked.id + "؛ أُوقف إعداد المعاينة حمايةً للحواشي والتغييرات المتعقبة.");
+            }
+        });
+
+        const originalRetainedIds = sourceParagraphs
+            .filter(function (item) { return !deleted.includes(item.id); })
+            .map(function (item) { return item.id; });
+        const finalSourceIds = finalParagraphs
+            .filter(function (item) { return !item.isNew; })
+            .map(function (item) { return item.paragraphId; });
+        const stableIds = longestCommonSubsequence(originalRetainedIds, finalSourceIds);
+        const movedParagraphIds = finalSourceIds.filter(function (id) {
+            return stableIds.indexOf(id) < 0;
+        });
+        const insertedCount = finalParagraphs.filter(function (item) { return item.isNew; }).length;
+        const structureChanged = insertedCount > 0 || deleted.length > 0 ||
+            originalRetainedIds.join("|") !== finalSourceIds.join("|");
+        const text = finalParagraphs.map(function (item) { return item.text; }).join("\r\n");
+
+        return {
+            status: "ready",
+            mode: "structure",
+            text: text,
+            paragraphs: finalParagraphs,
+            deletedParagraphIds: deleted,
+            movedParagraphIds: movedParagraphIds,
+            insertedParagraphCount: insertedCount,
+            deletedParagraphCount: deleted.length,
+            movedParagraphCount: movedParagraphIds.length,
+            structureChanged: structureChanged,
+            applied: false
+        };
+    }
+
 
     // Word exposes automatic footnote/endnote references in Range.text as
     // the reserved U+0002 placeholder. Mask each placeholder before it reaches
@@ -1441,6 +1758,9 @@
         try {
             await Word.run(previous.range, async function (context) {
                 previous.range.untrack();
+                (previous.paragraphs || []).forEach(function (item) {
+                    if (item.paragraph && typeof item.paragraph.untrack === "function") item.paragraph.untrack();
+                });
                 (previous.notes || []).forEach(function (note) {
                     if (note.range && typeof note.range.untrack === "function") note.range.untrack();
                     if (note.item && typeof note.item.untrack === "function") note.item.untrack();
@@ -1469,11 +1789,15 @@
 
             const selectedText = String(selection.text || "");
             const requestedScope = String(options && options.scope || "auto");
+            const structuralMode = Boolean(options && options.structural === true);
             const targetType = requestedScope === "document"
                 ? "document"
                 : requestedScope === "selection"
                     ? "selection"
                     : (selectedText.trim() ? "selection" : "document");
+            if (structuralMode && targetType !== "document") {
+                throw new Error("عمليات إضافة الفقرات وحذفها ونقلها تتطلب معالجة المستند كاملًا. أزل تحديد النص أو اطلب صراحةً تنظيم المستند كله؛ لم يُرسل النص ولم يُعدّل المستند.");
+            }
             if (targetType === "selection" && !selectedText.trim()) {
                 throw new Error("طلبت معالجة النص المحدد، لكن لا يوجد تحديد نصي نشط في Word.");
             }
@@ -1491,6 +1815,9 @@
             }
 
             let protectedRanges = [];
+            let structuralParagraphRecords = [];
+            let paragraphItemsForStructure = [];
+            let paragraphRecordsForStructure = [];
             const supportsNativeTrackedChanges = typeof Office !== "undefined" &&
                 Office.context &&
                 Office.context.requirements &&
@@ -1519,10 +1846,14 @@
             } else {
                 const paragraphs = context.document.body.paragraphs;
                 const paragraphItems = await loadOfficeCollectionItems(
-                    context, paragraphs, "text", "فقرات المستند"
+                    context, paragraphs,
+                    structuralMode ? "text,tableNestingLevel" : "text",
+                    "فقرات المستند"
                 );
+                paragraphItemsForStructure = paragraphItems;
 
                 const paragraphRecords = [];
+                paragraphRecordsForStructure = paragraphRecords;
                 const canUseNativeParagraphTracking = supportsNativeTrackedChanges &&
                     paragraphItems.every(function (paragraph) {
                         return typeof paragraph.getTrackedChanges === "function";
@@ -1545,22 +1876,39 @@
                     });
                     await context.sync();
 
+                    let structuralOoxmlResults = [];
+                    if (structuralMode) {
+                        if (!paragraphItems.every(function (paragraph) {
+                            return typeof paragraph.getRange === "function" &&
+                                typeof paragraph.getRange().getOoxml === "function";
+                        })) {
+                            throw new Error("يتعذر التقاط بنية OOXML لجميع فقرات المستند؛ لم يُفعّل التحرير البنيوي.");
+                        }
+                        structuralOoxmlResults = paragraphItems.map(function (paragraph) {
+                            return paragraph.getRange().getOoxml();
+                        });
+                        await context.sync();
+                    }
+
                     paragraphItems.forEach(function (paragraph, index) {
                         paragraphRecords.push({
                             index: index,
                             text: paragraph.text,
-                            trackedChangesCount: trackedItemsByParagraph[index].length
+                            trackedChangesCount: trackedItemsByParagraph[index].length,
+                            tableNestingLevel: structuralMode ? Number(paragraph.tableNestingLevel) || 0 : 0,
+                            ooxml: structuralMode ? String(structuralOoxmlResults[index].value || "") : ""
                         });
                     });
                 } else {
                     if (!paragraphItems.every(function (paragraph) {
-                        return typeof paragraph.getOoxml === "function";
+                        return typeof paragraph.getRange === "function" &&
+                            typeof paragraph.getRange().getOoxml === "function";
                     })) {
                         throw new Error("يتعذر فحص التغييرات المتعقبة في فقرات المستند بهذا الإصدار من Word؛ أُوقف التدقيق حمايةً للمراجعات السابقة.");
                     }
 
                     const paragraphResults = paragraphItems.map(function (paragraph) {
-                        return paragraph.getOoxml();
+                        return paragraph.getRange().getOoxml();
                     });
                     await context.sync();
 
@@ -1568,6 +1916,7 @@
                         paragraphRecords.push({
                             index: index,
                             text: paragraph.text,
+                            tableNestingLevel: structuralMode ? Number(paragraph.tableNestingLevel) || 0 : 0,
                             ooxml: paragraphResults[index].value
                         });
                     });
@@ -1580,6 +1929,19 @@
             }
 
             protectedRanges = buildNoteReferenceRanges(originalText, protectedRanges);
+            if (structuralMode) {
+                structuralParagraphRecords = buildStructuralParagraphRecords(
+                    originalText,
+                    paragraphItemsForStructure,
+                    paragraphRecordsForStructure,
+                    protectedRanges
+                );
+                structuralParagraphRecords.forEach(function (item) {
+                    if (item.paragraph && typeof item.paragraph.track === "function") {
+                        item.paragraph.track();
+                    }
+                });
+            }
 
             // Notes are independent Word stories. Capture their bodies and tracked
             // ranges separately so the body diff can never address note text.
@@ -1702,7 +2064,16 @@
                         protected: note.protected,
                         protectionReason: note.protectionReason || ""
                     };
-                })
+                }),
+                paragraphs: structuralMode ? structuralParagraphRecords.map(function (item) {
+                    return {
+                        id: item.id,
+                        index: item.index,
+                        text: item.text,
+                        locked: item.locked,
+                        lockReason: item.lockReason
+                    };
+                }) : []
             };
             pendingTarget = {
                 id: result.id,
@@ -1712,6 +2083,8 @@
                 protectedRanges: protectedRanges,
                 notes: notes,
                 noteCollections: noteCollections,
+                structural: structuralMode,
+                paragraphs: structuralParagraphRecords,
                 requestCursor: 0,
                 lastMaskedChunk: null,
                 lastRevisionMetadata: null
@@ -1805,7 +2178,306 @@
         return exactMatches[0];
     }
 
+    async function applyStructure(revision) {
+        if (!revision || !revision.id || revision.targetType !== "document" ||
+            !Array.isArray(revision.paragraphs) || !Array.isArray(revision.deletedParagraphIds)) {
+            throw new Error("خطة تنظيم المستند غير مكتملة؛ لم يُجر أي تعديل.");
+        }
+        if (typeof Word === "undefined" || !Word.run ||
+            !Office.context.requirements.isSetSupported("WordApi", "1.3")) {
+            throw new Error("يتطلب تنظيم الفقرات WordApi 1.3 على الأقل؛ لم يُعدّل المستند.");
+        }
+        if (!pendingTarget || pendingTarget.id !== revision.id ||
+            pendingTarget.structural !== true || !Array.isArray(pendingTarget.paragraphs)) {
+            throw new Error("انتهت صلاحية معاينة تنظيم المستند. أعد إرسال التعليمات على المستند الحالي.");
+        }
+
+        const sourceParagraphs = pendingTarget.paragraphs;
+        const sourceById = new Map(sourceParagraphs.map(function (item) {
+            return [item.id, item];
+        }));
+        const deletedIds = revision.deletedParagraphIds.map(function (id) { return String(id || ""); });
+        if (new Set(deletedIds).size !== deletedIds.length) {
+            throw new Error("تكررت فقرة في قائمة الحذف؛ أُوقف التطبيق.");
+        }
+        deletedIds.forEach(function (id) {
+            const source = sourceById.get(id);
+            if (!source) throw new Error("تتضمن خطة التطبيق فقرة غير موجودة: " + id);
+            if (source.locked) throw new Error("لا يمكن حذف الفقرة المحمية " + id + ".");
+        });
+
+        const finalParagraphs = revision.paragraphs.map(function (item) {
+            if (item && item.paragraphId) {
+                const source = sourceById.get(String(item.paragraphId));
+                if (!source || deletedIds.includes(source.id)) {
+                    throw new Error("تغيرت هوية إحدى الفقرات في خطة التطبيق؛ أُوقف التنفيذ.");
+                }
+                return { paragraphId: source.id, text: source.text, isNew: false };
+            }
+            if (!item || !item.newParagraphId || typeof item.text !== "string" ||
+                !String(item.text).trim() || /[\r\n\u0002]/.test(item.text) ||
+                /\[\[WB_KEEP_/i.test(item.text)) {
+                throw new Error("تتضمن خطة التطبيق فقرة جديدة غير صالحة.");
+            }
+            return {
+                newParagraphId: String(item.newParagraphId),
+                text: String(item.text),
+                isNew: true
+            };
+        });
+        if (!finalParagraphs.length) {
+            throw new Error("لا يمكن أن يصبح المستند خاليًا من الفقرات.");
+        }
+
+        const sourceIds = sourceParagraphs.map(function (item) { return item.id; });
+        const finalIds = finalParagraphs.filter(function (item) {
+            return !item.isNew;
+        }).map(function (item) { return item.paragraphId; });
+        if (new Set(finalIds).size !== finalIds.length ||
+            new Set(finalParagraphs.filter(function (item) { return item.isNew; })
+                .map(function (item) { return item.newParagraphId; })).size !==
+                finalParagraphs.filter(function (item) { return item.isNew; }).length) {
+            throw new Error("تكررت هوية فقرة في الترتيب النهائي؛ أُوقف التطبيق.");
+        }
+        sourceIds.forEach(function (id) {
+            const exists = finalIds.includes(id);
+            const deleted = deletedIds.includes(id);
+            if (exists === deleted) {
+                throw new Error("لم تحدد الخطة مصير الفقرة " + id + " على نحو وحيد.");
+            }
+        });
+
+        sourceParagraphs.forEach(function (locked, index) {
+            if (!locked.locked) return;
+            const finalIndex = finalParagraphs.findIndex(function (item) {
+                return item.paragraphId === locked.id;
+            });
+            if (finalIndex < 0) throw new Error("لا يمكن حذف الفقرة المحمية " + locked.id + ".");
+            const originalBefore = sourceParagraphs.slice(0, index)
+                .filter(function (item) { return !deletedIds.includes(item.id); })
+                .map(function (item) { return item.id; }).sort();
+            const finalBefore = finalParagraphs.slice(0, finalIndex)
+                .filter(function (item) { return !item.isNew; })
+                .map(function (item) { return item.paragraphId; }).sort();
+            if (JSON.stringify(originalBefore) !== JSON.stringify(finalBefore)) {
+                throw new Error("تحاول الخطة نقل محتوى عبر الفقرة المحمية " + locked.id + "؛ أُوقف التطبيق.");
+            }
+        });
+
+        const retainedSourceIds = sourceIds.filter(function (id) { return !deletedIds.includes(id); });
+        const stableIds = longestCommonSubsequence(retainedSourceIds, finalIds);
+        const stableSet = new Set(stableIds);
+        const movedIds = finalIds.filter(function (id) { return !stableSet.has(id); });
+        const insertedCount = finalParagraphs.filter(function (item) { return item.isNew; }).length;
+        const changed = deletedIds.length > 0 || movedIds.length > 0 || insertedCount > 0;
+        if (!changed) {
+            return { applied: false, unchanged: true, changedParts: 0 };
+        }
+
+        const gapPlan = [];
+        let plannedGap = [];
+        finalParagraphs.forEach(function (item) {
+            if (!item.isNew && stableSet.has(item.paragraphId)) {
+                if (plannedGap.length) {
+                    gapPlan.push({
+                        items: plannedGap,
+                        anchorId: item.paragraphId,
+                        location: "Before"
+                    });
+                    plannedGap = [];
+                }
+            } else {
+                plannedGap.push(item);
+            }
+        });
+        if (plannedGap.length) {
+            gapPlan.push({
+                items: plannedGap,
+                anchorId: stableIds.length
+                    ? stableIds[stableIds.length - 1]
+                    : sourceParagraphs[0].id,
+                location: stableIds.length ? "After" : "Before"
+            });
+        }
+
+        const trackedTarget = pendingTarget.range;
+        let mutationStarted = false;
+        let appliedCount = 0;
+
+        const applyBatch = async function (context) {
+            const range = await resolveTarget(context, revision);
+            range.load("text");
+            await context.sync();
+            if (String(range.text || "") !== String(revision.originalText || "")) {
+                throw new Error("تغير نص المستند بعد إعداد المعاينة؛ أُوقف التطبيق. أعد التقاط المستند ومراجعته.");
+            }
+
+            const liveItems = await loadOfficeCollectionItems(
+                context,
+                range.paragraphs,
+                "text,tableNestingLevel",
+                "فقرات المستند قبل التنظيم"
+            );
+            if (liveItems.length !== sourceParagraphs.length) {
+                throw new Error("تغير عدد فقرات المستند بعد إعداد المعاينة؛ أُوقف التطبيق.");
+            }
+            if (!liveItems.every(function (paragraph) {
+                return typeof paragraph.getRange === "function" &&
+                    typeof paragraph.getRange().getOoxml === "function";
+            })) {
+                throw new Error("تعذر فحص تنسيق جميع فقرات المستند قبل التنظيم؛ لم يُعدّل المستند.");
+            }
+            const liveOoxml = liveItems.map(function (paragraph) {
+                return paragraph.getRange().getOoxml();
+            });
+            await context.sync();
+
+            liveItems.forEach(function (paragraph, index) {
+                const captured = sourceParagraphs[index];
+                const liveText = stripWordParagraphTerminator(paragraph.text);
+                const liveXml = DocumentRevisionPreflight.extractParagraphXml(liveOoxml[index].value);
+                if (liveText !== captured.text ||
+                    (Number(paragraph.tableNestingLevel) || 0) !== captured.tableNestingLevel ||
+                    liveXml.length !== 1 || liveXml[0] !== captured.paragraphXml) {
+                    throw new Error("تغير محتوى الفقرة أو تنسيقها منذ التقاط المستند؛ أُوقف التطبيق حمايةً للتنسيق والمراجع.");
+                }
+            });
+
+            if (revision.preflightOnly) {
+                if (deletedIds.concat(movedIds).some(function (id) {
+                    const item = sourceById.get(id);
+                    return !item || typeof item.paragraph.delete !== "function";
+                })) {
+                    throw new Error("لا يدعم Word حذف إحدى الفقرات المستهدفة بأمان.");
+                }
+                for (const gap of gapPlan) {
+                    const anchor = sourceById.get(gap.anchorId);
+                    if (!anchor || !anchor.paragraph) {
+                        throw new Error("تعذر تثبيت إحدى مراسي مواضع الفقرات قبل التطبيق.");
+                    }
+                    for (const item of gap.items) {
+                        if (item.isNew) {
+                            if (typeof anchor.paragraph.insertParagraph !== "function") {
+                                throw new Error("لا يدعم Word إدراج إحدى الفقرات الجديدة في موضعها المطلوب.");
+                            }
+                        } else {
+                            if (!sourceById.get(item.paragraphId) ||
+                                !sourceById.get(item.paragraphId).ooxml ||
+                                typeof anchor.paragraph.getRange !== "function" ||
+                                typeof anchor.paragraph.getRange().insertOoxml !== "function") {
+                                throw new Error("لا يدعم Word نقل إحدى الفقرات مع الحفاظ على تنسيقها.");
+                            }
+                        }
+                    }
+                }
+                return {
+                    preflight: true,
+                    unchanged: false,
+                    changedParts: deletedIds.length + movedIds.length * 2 + insertedCount
+                };
+            }
+
+            const insertedObjects = [];
+            gapPlan.forEach(function (gap) {
+                const anchor = sourceById.get(gap.anchorId);
+                if (!anchor || !anchor.paragraph) {
+                    throw new Error("تعذر تثبيت مرساة موضع الفقرات قبل إدراجها.");
+                }
+                for (let index = gap.items.length - 1; index >= 0; index--) {
+                    const item = gap.items[index];
+                    let inserted;
+                    if (item.isNew) {
+                        inserted = anchor.paragraph.insertParagraph(item.text, gap.location);
+                    } else {
+                        const source = sourceById.get(item.paragraphId);
+                        if (!source || !source.ooxml || !source.paragraphXml) {
+                            throw new Error("تعذر استعادة تنسيق الفقرة المنقولة؛ أُوقف التطبيق.");
+                        }
+                        inserted = anchor.paragraph.getRange().insertOoxml(source.ooxml, gap.location);
+                    }
+                    inserted.load("text");
+                    insertedObjects.push({ object: inserted, expectedText: item.text });
+                }
+            });
+
+            try {
+                // Once Office commands have been queued, a failed sync may still
+                // leave a partial result. Mark the operation conservatively until
+                // inserted paragraphs are verified or explicitly rolled back.
+                mutationStarted = insertedObjects.length > 0;
+                await context.sync();
+                const invalidInsertion = insertedObjects.find(function (item) {
+                    return stripWordParagraphTerminator(item.object.text) !== item.expectedText;
+                });
+                if (invalidInsertion) {
+                    insertedObjects.forEach(function (item) {
+                        if (item.object && typeof item.object.delete === "function") item.object.delete();
+                    });
+                    await context.sync();
+                    mutationStarted = false;
+                    throw new Error("لم يطابق أحد العناصر المدرجة نص المعاينة؛ أزيلت الإضافات وأُبقيت الفقرات الأصلية دون حذف.");
+                }
+            } catch (error) {
+                if (mutationStarted) {
+                    error.partialApply = true;
+                    error.changedParts = insertedObjects.length;
+                }
+                throw error;
+            }
+
+            try {
+                deletedIds.concat(movedIds).forEach(function (id) {
+                    sourceById.get(id).paragraph.delete();
+                });
+                if (deletedIds.length || movedIds.length) {
+                    mutationStarted = true;
+                    await context.sync();
+                }
+
+                const updatedItems = await loadOfficeCollectionItems(
+                    context,
+                    context.document.body.paragraphs,
+                    "text",
+                    "فقرات المستند بعد التنظيم"
+                );
+                const expectedTexts = finalParagraphs.map(function (item) { return item.text; });
+                const actualTexts = updatedItems.map(function (paragraph) {
+                    return stripWordParagraphTerminator(paragraph.text);
+                });
+                if (actualTexts.length !== expectedTexts.length ||
+                    actualTexts.some(function (text, index) { return text !== expectedTexts[index]; })) {
+                    throw new Error("لم تتطابق بنية Word بعد التطبيق مع المعاينة؛ أوقف النظام أي متابعة تلقائية.");
+                }
+                appliedCount = deletedIds.length + movedIds.length * 2 + insertedCount;
+            } catch (error) {
+                if (mutationStarted) {
+                    error.partialApply = true;
+                    error.changedParts = appliedCount || deletedIds.length + movedIds.length * 2 + insertedCount;
+                }
+                throw error;
+            }
+        };
+
+        try {
+            await Word.run(trackedTarget, applyBatch);
+            return {
+                applied: true,
+                unchanged: false,
+                changedParts: appliedCount,
+                insertedParagraphs: insertedCount,
+                deletedParagraphs: deletedIds.length,
+                movedParagraphs: movedIds.length
+            };
+        } catch (error) {
+            if (error && error.partialApply === true) throw error;
+            throw error;
+        }
+    }
+
     async function apply(revision) {
+        if (revision && revision.mode === "structure") {
+            return applyStructure(revision);
+        }
         if (!revision || !revision.originalText || !revision.text) {
             throw new Error("بيانات التعديل غير مكتملة.");
         }
@@ -2517,8 +3189,10 @@
                     diffText(note.originalText, note.text).length > 0;
             })
             : [];
-        const bodyHasChanges = revision.originalText && revision.text &&
-            diffText(revision.originalText, revision.text).length > 0;
+        const bodyHasChanges = revision.mode === "structure"
+            ? revision.structureChanged === true
+            : (revision.originalText && revision.text &&
+                diffText(revision.originalText, revision.text).length > 0);
         const parts = noteRevisions.map(function (note) {
             return Object.assign({}, revision, note, {
                 id: revision.id,
@@ -2542,6 +3216,11 @@
         let restoreTrackingMode = false;
         let changedParts = 0;
         let appliedNotes = 0;
+        let structuralCounts = {
+            insertedParagraphs: 0,
+            deletedParagraphs: 0,
+            movedParagraphs: 0
+        };
         try {
             // Resolve every body/note operation before the first mutation. This
             // prevents a stale or ambiguous note target from leaving a partly
@@ -2597,13 +3276,21 @@
                     retainCapture: true
                 }));
                 changedParts += Number(result && result.changedParts) || 0;
+                if (part.mode === "structure") {
+                    structuralCounts.insertedParagraphs = Number(result && result.insertedParagraphs) || 0;
+                    structuralCounts.deletedParagraphs = Number(result && result.deletedParagraphs) || 0;
+                    structuralCounts.movedParagraphs = Number(result && result.movedParagraphs) || 0;
+                }
             }
             return {
                 applied: changedParts > 0,
                 unchanged: changedParts === 0,
                 changedParts: changedParts,
                 appliedNotes: appliedNotes,
-                noteCount: noteRevisions.length
+                noteCount: noteRevisions.length,
+                insertedParagraphs: structuralCounts.insertedParagraphs,
+                deletedParagraphs: structuralCounts.deletedParagraphs,
+                movedParagraphs: structuralCounts.movedParagraphs
             };
         } catch (error) {
             if (changedParts > 0) {
@@ -2634,7 +3321,10 @@
 
     const api = {
         isRequest: isRequest,
+        isStructuralRequest: isStructuralRequest,
         buildRequest: buildRequest,
+        buildStructureRequest: buildStructureRequest,
+        parseStructureResponse: parseStructureResponse,
         parseResponse: parseResponse,
         buildNotesBatchRequest: buildNotesBatchRequest,
         parseNotesBatchResponse: parseNotesBatchResponse,

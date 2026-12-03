@@ -2356,6 +2356,11 @@
         ? (async function () {
             const revisionEngine = window.DocumentRevision;
             const wordEditor = window.ChatGPTWordEditor;
+            const isStructuralRequest = Boolean(
+              revisionEngine &&
+              typeof revisionEngine.isStructuralRequest === "function" &&
+              revisionEngine.isStructuralRequest(question)
+            );
             const isRevisionRequest = Boolean(
               revisionEngine && wordEditor &&
               typeof revisionEngine.isRequest === "function" &&
@@ -2364,10 +2369,19 @@
             );
             if (isRevisionRequest) {
               if (pending && typeof bridge.updatePendingMessage === "function") {
-                bridge.updatePendingMessage(pending, "يلتقط Word النص ويحمي مواضع التعديل قبل إعداد المعاينة…");
+                bridge.updatePendingMessage(
+                  pending,
+                  isStructuralRequest
+                    ? "يلتقط Word فقرات المستند ويتحقق من العناصر المحمية قبل إعداد خطة التنظيم…"
+                    : "يلتقط Word النص ويحمي مواضع التعديل قبل إعداد المعاينة…"
+                );
               }
+              const requestedScope = revisionEngine.getRequestedScope(question);
               const capture = await revisionEngine.capture({
-                scope: revisionEngine.getRequestedScope(question)
+                scope: isStructuralRequest
+                  ? (requestedScope === "selection" ? "selection" : "document")
+                  : requestedScope,
+                structural: isStructuralRequest
               });
               return wordEditor.review(question, capture, {
                 wordChatId: chatId,

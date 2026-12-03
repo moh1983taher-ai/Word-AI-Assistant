@@ -21972,6 +21972,95 @@ function renderChat() {
                     div.appendChild(revisionNotice);
                 }
 
+                if (msg.documentRevision.mode === "structure") {
+                    const structuralPanel = document.createElement("div");
+                    structuralPanel.className = "document-revision-structure-panel";
+                    structuralPanel.style.marginTop = "12px";
+                    structuralPanel.style.padding = "10px";
+                    structuralPanel.style.border = "1px solid #D9E2E8";
+                    structuralPanel.style.borderRadius = "10px";
+                    structuralPanel.style.background = "rgba(11, 85, 83, 0.035)";
+
+                    const structuralHeading = document.createElement("div");
+                    structuralHeading.textContent = "معاينة ترتيب الفقرات";
+                    structuralHeading.style.fontWeight = "600";
+                    structuralHeading.style.marginBottom = "7px";
+                    structuralPanel.appendChild(structuralHeading);
+
+                    const structuralCounts = document.createElement("div");
+                    structuralCounts.textContent =
+                        "إضافة: " + (Number(msg.documentRevision.insertedParagraphCount) || 0) +
+                        " · حذف: " + (Number(msg.documentRevision.deletedParagraphCount) || 0) +
+                        " · نقل: " + (Number(msg.documentRevision.movedParagraphCount) || 0);
+                    structuralCounts.style.fontSize = "12px";
+                    structuralCounts.style.color = "#475467";
+                    structuralCounts.style.marginBottom = "9px";
+                    structuralPanel.appendChild(structuralCounts);
+
+                    const finalList = document.createElement("ol");
+                    finalList.className = "document-revision-structure-list";
+                    finalList.style.margin = "0";
+                    finalList.style.paddingInlineStart = "22px";
+                    finalList.style.maxHeight = "320px";
+                    finalList.style.overflowY = "auto";
+                    const movedIds = new Set(Array.isArray(msg.documentRevision.movedParagraphIds)
+                        ? msg.documentRevision.movedParagraphIds.map(String)
+                        : []);
+                    (Array.isArray(msg.documentRevision.paragraphs)
+                        ? msg.documentRevision.paragraphs
+                        : []).forEach(function (item) {
+                        const listItem = document.createElement("li");
+                        listItem.style.marginTop = "7px";
+                        listItem.style.padding = "6px 7px";
+                        listItem.style.borderRadius = "6px";
+                        listItem.style.background = "#FFFFFF";
+
+                        const status = document.createElement("div");
+                        status.style.fontSize = "11px";
+                        status.style.fontWeight = "600";
+                        status.style.color = item.isNew ? "#067647" :
+                            (movedIds.has(String(item.paragraphId || "")) ? "#175CD3" : "#667085");
+                        status.textContent = item.isNew ? "فقرة جديدة" :
+                            (movedIds.has(String(item.paragraphId || "")) ? "فقرة منقولة" : "فقرة باقية في موضعها");
+                        listItem.appendChild(status);
+
+                        const paragraphText = document.createElement("div");
+                        paragraphText.textContent = String(item.text || "");
+                        paragraphText.style.whiteSpace = "pre-wrap";
+                        paragraphText.style.marginTop = "4px";
+                        paragraphText.style.fontSize = "12px";
+                        paragraphText.style.lineHeight = "1.65";
+                        listItem.appendChild(paragraphText);
+                        finalList.appendChild(listItem);
+                    });
+                    structuralPanel.appendChild(finalList);
+
+                    const deletedParagraphs = Array.isArray(msg.documentRevision.deletedParagraphs)
+                        ? msg.documentRevision.deletedParagraphs
+                        : [];
+                    if (deletedParagraphs.length) {
+                        const deletedHeading = document.createElement("div");
+                        deletedHeading.textContent = "الفقرات المقترح حذفها";
+                        deletedHeading.style.marginTop = "10px";
+                        deletedHeading.style.fontWeight = "600";
+                        deletedHeading.style.fontSize = "12px";
+                        structuralPanel.appendChild(deletedHeading);
+                        deletedParagraphs.forEach(function (item, index) {
+                            const deletedItem = document.createElement("div");
+                            deletedItem.style.marginTop = "6px";
+                            deletedItem.style.padding = "7px";
+                            deletedItem.style.border = "1px solid #FECACA";
+                            deletedItem.style.borderRadius = "6px";
+                            deletedItem.style.background = "rgba(180, 35, 24, 0.035)";
+                            deletedItem.style.whiteSpace = "pre-wrap";
+                            deletedItem.style.fontSize = "12px";
+                            deletedItem.textContent = (index + 1) + ". " + String(item.text || "");
+                            structuralPanel.appendChild(deletedItem);
+                        });
+                    }
+                    div.appendChild(structuralPanel);
+                }
+
                 if (Array.isArray(msg.documentRevision.notes) && msg.documentRevision.notes.length) {
                     const notesPanel = document.createElement("div");
                     notesPanel.className = "document-revision-notes-panel";
@@ -22164,8 +22253,10 @@ function renderChat() {
                         return note && !note.protected &&
                             String(note.originalText || "") !== String(note.text || "");
                     });
-                const bodyHasChanges = String(msg.documentRevision.originalText || "") !==
-                    String(msg.documentRevision.text || "");
+                const bodyHasChanges = msg.documentRevision.mode === "structure"
+                    ? msg.documentRevision.structureChanged === true
+                    : String(msg.documentRevision.originalText || "") !==
+                        String(msg.documentRevision.text || "");
                 if (msg.documentRevision.partialApplied) {
                     applyButton.disabled = true;
                     applyButton.textContent = "توقف التطبيق بعد تنفيذ جزء من التعديلات";
@@ -22198,8 +22289,13 @@ function renderChat() {
                         msg.documentRevision.appliedNotes = Number(result.appliedNotes) || 0;
                         saveChat(currentChat);
                         applyButton.textContent = "تم تطبيق التعديلات";
-                        applyButton.title = "أكد Word تطبيق " + result.changedParts +
-                            " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها.";
+                        applyButton.title = msg.documentRevision.mode === "structure"
+                            ? "أكد Word تطبيق تنظيم الفقرات: إضافة " +
+                                (Number(result.insertedParagraphs) || 0) + "، حذف " +
+                                (Number(result.deletedParagraphs) || 0) + "، نقل " +
+                                (Number(result.movedParagraphs) || 0) + "."
+                            : "أكد Word تطبيق " + result.changedParts +
+                                " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها.";
                     } catch (error) {
                         if (error && error.partialApply === true) {
                             msg.documentRevision.partialApplied = true;
