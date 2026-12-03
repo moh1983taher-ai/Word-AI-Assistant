@@ -2157,6 +2157,283 @@
         return exactMatches[0];
     }
 
+    async function applyStructure(revision) {
+        if (!revision || !revision.id || revision.targetType !== "document" ||
+            !Array.isArray(revision.paragraphs) || !Array.isArray(revision.deletedParagraphIds)) {
+            throw new Error("خطة تنظيم المستند غير مكتملة؛ لم يُجر أي تعديل.");
+        }
+        if (typeof Word === "undefined" || !Word.run ||
+            !Office.context.requirements.isSetSupported("WordApi", "1.3")) {
+            throw new Error("يتطلب تنظيم الفقرات WordApi 1.3 على الأقل؛ لم يُعدّل المستند.");
+        }
+        if (!pendingTarget || pendingTarget.id !== revision.id ||
+            pendingTarget.structural !== true || !Array.isArray(pendingTarget.paragraphs)) {
+            throw new Error("انتهت صلاحية معاينة تنظيم المستند. أعد إرسال التعليمات على المستند الحالي.");
+        }
+
+        const sourceParagraphs = pendingTarget.paragraphs;
+        const sourceById = new Map(sourceParagraphs.map(function (item) {
+            return [item.id, item];
+        }));
+        const deletedIds = revision.deletedParagraphIds.map(function (id) { return String(id || ""); });
+        if (new Set(deletedIds).size !== deletedIds.length) {
+            throw new Error("تكررت فقرة في قائمة الحذف؛ أُوقف التطبيق.");
+        }
+        deletedIds.forEach(function (id) {
+            const source = sourceById.get(id);
+            if (!source) throw new Error("تتضمن خطة التطبيق فقرة غير موجودة: " + id);
+            if (source.locked) throw new Error("لا يمكن حذف الفقرة المحمية " + id + ".");
+        });
+
+        const finalParagraphs = revision.paragraphs.map(function (item) {
+            if (item && item.paragraphId) {
+                const source = sourceById.get(String(item.paragraphId));
+                if (!source || deletedIds.includes(source.id)) {
+                    throw new Error("تغيرت هوية إحدى الفقرات في خطة التطبيق؛ أُوقف التنفيذ.");
+                }
+                return { paragraphId: source.id, text: source.text, isNew: false };
+            }
+            if (!item || !item.newParagraphId || typeof item.text !== "string" ||
+                !String(item.text).trim() || /[\r\n\u0002]/.test(item.text) ||
+                /\[\[WB_KEEP_/i.test(item.text)) {
+                throw new Error("تتضمن خطة التطبيق فقرة جديدة غير صالحة.");
+            }
+            return {
+                newParagraphId: String(item.newParagraphId),
+                text: String(item.text),
+                isNew: true
+            };
+        });
+        if (!finalParagraphs.length) {
+            throw new Error("لا يمكن أن يصبح المستند خاليًا من الفقرات.");
+        }
+
+        const sourceIds = sourceParagraphs.map(function (item) { return item.id; });
+        const finalIds = finalParagraphs.filter(function (item) {
+            return !item.isNew;
+        }).map(function (item) { return item.paragraphId; });
+        if (new Set(finalIds).size !== finalIds.length ||
+            new Set(finalParagraphs.filter(function (item) { return item.isNew; })
+                .map(function (item) { return item.newParagraphId; })).size !==
+                finalParagraphs.filter(function (item) { return item.isNew; }).length) {
+            throw new Error("تكررت هوية فقرة في الترتيب النهائي؛ أُوقف التطبيق.");
+        }
+        sourceIds.forEach(function (id) {
+            const exists = finalIds.includes(id);
+            const deleted = deletedIds.includes(id);
+            if (exists === deleted) {
+                throw new Error("لم تحدد الخطة مصير الفقرة " + id + " على نحو وحيد.");
+            }
+        });
+
+        sourceParagraphs.forEach(function (locked, index) {
+            if (!locked.locked) return;
+            const finalIndex = finalParagraphs.findIndex(function (item) {
+                return item.paragraphId === locked.id;
+            });
+            if (finalIndex < 0) throw new Error("لا يمكن حذف الفقرة المحمية " + locked.id + ".");
+            const originalBefore = sourceParagraphs.slice(0, index)
+                .filter(function (item) { return !deletedIds.includes(item.id); })
+                .map(function (item) { return item.id; }).sort();
+            const finalBefore = finalParagraphs.slice(0, finalIndex)
+                .filter(function (item) { return !item.isNew; })
+                .map(function (item) { return item.paragraphId; }).sort();
+            if (JSON.stringify(originalBefore) !== JSON.stringify(finalBefore)) {
+                throw new Error("تحاول الخطة نقل محتوى عبر الفقرة المحمية " + locked.id + "؛ أُوقف التطبيق.");
+            }
+        });
+
+        const retainedSourceIds = sourceIds.filter(function (id) { return !deletedIds.includes(id); });
+        const stableIds = longestCommonSubsequence(retainedSourceIds, finalIds);
+        const stableSet = new Set(stableIds);
+        const movedIds = finalIds.filter(function (id) { return !stableSet.has(id); });
+        const insertedCount = finalParagraphs.filter(function (item) { return item.isNew; }).length;
+        const changed = deletedIds.length > 0 || movedIds.length > 0 || insertedCount > 0;
+        if (!changed) {
+            return { applied: false, unchanged: true, changedParts: 0 };
+        }
+
+        const trackedTarget = pendingTarget.range;
+        let mutationStarted = false;
+        let appliedCount = 0;
+
+        const applyBatch = async function (context) {
+            const range = await resolveTarget(context, revision);
+            range.load("text");
+            await context.sync();
+            if (String(range.text || "") !== String(revision.originalText || "")) {
+                throw new Error("تغير نص المستند بعد إعداد المعاينة؛ أُوقف التطبيق. أعد التقاط المستند ومراجعته.");
+            }
+
+            const liveItems = await loadOfficeCollectionItems(
+                context,
+                range.paragraphs,
+                "text,tableNestingLevel",
+                "فقرات المستند قبل التنظيم"
+            );
+            if (liveItems.length !== sourceParagraphs.length) {
+                throw new Error("تغير عدد فقرات المستند بعد إعداد المعاينة؛ أُوقف التطبيق.");
+            }
+            if (!liveItems.every(function (paragraph) {
+                return typeof paragraph.getOoxml === "function";
+            })) {
+                throw new Error("تعذر فحص تنسيق جميع فقرات المستند قبل التنظيم؛ لم يُعدّل المستند.");
+            }
+            const liveOoxml = liveItems.map(function (paragraph) {
+                return paragraph.getOoxml();
+            });
+            await context.sync();
+
+            liveItems.forEach(function (paragraph, index) {
+                const captured = sourceParagraphs[index];
+                const liveText = stripWordParagraphTerminator(paragraph.text);
+                const liveXml = DocumentRevisionPreflight.extractParagraphXml(liveOoxml[index].value);
+                if (liveText !== captured.text ||
+                    (Number(paragraph.tableNestingLevel) || 0) !== captured.tableNestingLevel ||
+                    liveXml.length !== 1 || liveXml[0] !== captured.paragraphXml) {
+                    throw new Error("تغير محتوى الفقرة أو تنسيقها منذ التقاط المستند؛ أُوقف التطبيق حمايةً للتنسيق والمراجع.");
+                }
+            });
+
+            const insertionAnchorId = stableIds.length ? stableIds[0] : sourceParagraphs[0].id;
+            const canInsertBefore = sourceById.get(insertionAnchorId);
+            const canInsertAfter = stableIds.length ? sourceById.get(stableIds[stableIds.length - 1]) : null;
+            if (revision.preflightOnly) {
+                if (insertedCount && !canInsertBefore) throw new Error("تعذر تثبيت موضع الفقرة الجديدة قبل التطبيق.");
+                if (movedIds.some(function (id) {
+                    const item = sourceById.get(id);
+                    return !item || !item.ooxml || typeof item.paragraph.getRange !== "function";
+                })) {
+                    throw new Error("تعذر نقل إحدى الفقرات مع الحفاظ على تنسيق Word؛ لم يُعدّل المستند.");
+                }
+                if (deletedIds.concat(movedIds).some(function (id) {
+                    const item = sourceById.get(id);
+                    return !item || typeof item.paragraph.delete !== "function";
+                })) {
+                    throw new Error("لا يدعم Word حذف إحدى الفقرات المستهدفة بأمان.");
+                }
+                if (insertedCount && typeof canInsertBefore.paragraph.insertParagraph !== "function") {
+                    throw new Error("لا يدعم Word إدراج فقرة جديدة في موضعها المطلوب.");
+                }
+                return {
+                    preflight: true,
+                    unchanged: false,
+                    changedParts: deletedIds.length + movedIds.length * 2 + insertedCount
+                };
+            }
+
+            const insertedObjects = [];
+            let gap = [];
+            function insertGap(anchorId, location) {
+                if (!gap.length) return;
+                const anchor = sourceById.get(anchorId);
+                if (!anchor || !anchor.paragraph) {
+                    throw new Error("تعذر تثبيت مرساة موضع الفقرات قبل إدراجها.");
+                }
+                for (let index = gap.length - 1; index >= 0; index--) {
+                    const item = gap[index];
+                    let inserted;
+                    if (item.isNew) {
+                        inserted = anchor.paragraph.insertParagraph(item.text, location);
+                    } else {
+                        const source = sourceById.get(item.paragraphId);
+                        if (!source || !source.ooxml || !source.paragraphXml) {
+                            throw new Error("تعذر استعادة تنسيق الفقرة المنقولة؛ أُوقف التطبيق.");
+                        }
+                        inserted = anchor.paragraph.getRange().insertOoxml(source.ooxml, location);
+                    }
+                    inserted.load("text");
+                    insertedObjects.push({ object: inserted, expectedText: item.text });
+                }
+                gap = [];
+            }
+
+            for (const item of finalParagraphs) {
+                if (!item.isNew && stableSet.has(item.paragraphId)) {
+                    insertGap(item.paragraphId, "Before");
+                } else {
+                    gap.push(item);
+                }
+            }
+            if (gap.length) {
+                if (stableIds.length) {
+                    insertGap(stableIds[stableIds.length - 1], "After");
+                } else {
+                    insertGap(sourceParagraphs[0].id, "Before");
+                }
+            }
+
+            try {
+                await context.sync();
+                mutationStarted = insertedObjects.length > 0;
+                const invalidInsertion = insertedObjects.find(function (item) {
+                    return stripWordParagraphTerminator(item.object.text) !== item.expectedText;
+                });
+                if (invalidInsertion) {
+                    insertedObjects.forEach(function (item) {
+                        if (item.object && typeof item.object.delete === "function") item.object.delete();
+                    });
+                    await context.sync();
+                    mutationStarted = false;
+                    throw new Error("لم يطابق أحد العناصر المدرجة نص المعاينة؛ أزيلت الإضافات وأُبقيت الفقرات الأصلية دون حذف.");
+                }
+            } catch (error) {
+                if (mutationStarted) {
+                    error.partialApply = true;
+                    error.changedParts = insertedObjects.length;
+                }
+                throw error;
+            }
+
+            try {
+                deletedIds.concat(movedIds).forEach(function (id) {
+                    sourceById.get(id).paragraph.delete();
+                });
+                if (deletedIds.length || movedIds.length) {
+                    await context.sync();
+                    mutationStarted = true;
+                }
+
+                const updatedItems = await loadOfficeCollectionItems(
+                    context,
+                    context.document.body.paragraphs,
+                    "text",
+                    "فقرات المستند بعد التنظيم"
+                );
+                const expectedTexts = finalParagraphs.map(function (item) { return item.text; });
+                const actualTexts = updatedItems.map(function (paragraph) {
+                    return stripWordParagraphTerminator(paragraph.text);
+                });
+                if (actualTexts.length !== expectedTexts.length ||
+                    actualTexts.some(function (text, index) { return text !== expectedTexts[index]; })) {
+                    throw new Error("لم تتطابق بنية Word بعد التطبيق مع المعاينة؛ أوقف النظام أي متابعة تلقائية.");
+                }
+                appliedCount = deletedIds.length + movedIds.length * 2 + insertedCount;
+            } catch (error) {
+                if (mutationStarted) {
+                    error.partialApply = true;
+                    error.changedParts = appliedCount || deletedIds.length + movedIds.length * 2 + insertedCount;
+                }
+                throw error;
+            }
+        };
+
+        try {
+            await Word.run(trackedTarget, applyBatch);
+            return {
+                applied: true,
+                unchanged: false,
+                changedParts: appliedCount,
+                insertedParagraphs: insertedCount,
+                deletedParagraphs: deletedIds.length,
+                movedParagraphs: movedIds.length
+            };
+        } catch (error) {
+            if (error && error.partialApply === true) throw error;
+            throw error;
+        }
+    }
+
     async function apply(revision) {
         if (revision && revision.mode === "structure") {
             return applyStructure(revision);
