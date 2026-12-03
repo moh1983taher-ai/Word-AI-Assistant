@@ -64,7 +64,7 @@ has(routing, 'id: "chatgpt_handoff"');
 has(routing, "window.ChatGPTWordTools");
 has(routing, "wordTools.assist(question");
 has(wordTools, "function buildInitialPrompt(instruction)");
-has(wordTools, "function buildStructureChoiceValidationPrompt(instruction)");
+has(wordTools, "function buildRevisionChoiceValidationPrompt(instruction, selectedTool)");
 has(wordTools, "يتحقق ChatGPT من أن أداة التنظيم وحدها تغطي طلب الباحث كاملًا");
 has(wordTools, "prepare_combined_revision");
 has(wordTools, "function parseAgentResponse(value)");
