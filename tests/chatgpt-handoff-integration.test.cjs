@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.8");
+assert.equal(manifest.version, "0.4.9");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -87,7 +87,7 @@ has(wordEditor, "async function reviewStructure");
 has(wordEditor, "reviewCombined: function");
 has(wordTools, "prepare_text_revision");
 has(wordTools, "prepare_structure_revision");
-has(wordTools, "لا توجد أداة لتطبيق التعديلات");
+lacks(wordTools, 'name: "apply_revision"');
 has(taskpane, "معاينة ترتيب الفقرات");
 lacks(revision, 'fileName: "word-document-paragraphs.txt"');
 has(revision, "usesInlineStructureData: true");
@@ -172,7 +172,8 @@ has(worker, "state='completed'");
 has(worker, "partialAnswer: answer");
 
 has(readme, "ولا يرسل أي مقطع مرحلي من التفكير بوصفه إجابة");
-has(readme, "تُنشأ محادثة ChatGPT جديدة لأول سؤال في كل محادثة Word");
+has(readme, "داخل مشروع ChatGPT المخصص لمساعد Word");
+has(readme, "لا يعيد الموصل إرسال سجل الأدوات مع كل طلب");
 lacks(readme, "لا يقرأ إجابات ChatGPT أو يستخرجها آليًا");
 lacks(readme, "انسخ الإجابة والصقها");
 
@@ -232,20 +233,24 @@ assert.ok(
   "SPA conversation switching must keep the job claimed; requeue is reserved for full navigation."
 );
 const newSessionBlock = sessionRoutingBlock.slice(
-  sessionRoutingBlock.indexOf("A Word chat without a saved session")
+  sessionRoutingBlock.indexOf("A new Word chat starts inside the dedicated project")
 );
 assert.ok(
   newSessionBlock.indexOf("await requeueJobForNavigation(jobId)") <
-    newSessionBlock.indexOf('window.location.assign(window.location.origin + "/")'),
-  "A new Word chat must requeue before opening ChatGPT's clean home route."
+    newSessionBlock.indexOf("window.location.assign(WORD_ASSISTANT_PROJECT_URL)"),
+  "A new Word chat must requeue before opening the dedicated ChatGPT project."
 );
+has(contentScript, 'const WORD_ASSISTANT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project"');
+has(contentScript, "function projectPath(value)");
+has(contentScript, 'projectPath(window.location.href) === targetProjectPath');
+lacks(newSessionBlock, 'window.location.origin + "/"');
 has(worker, "conversation_url");
 has(worker, "wordChatId, conversationUrl");
 has(worker, "normalizeConversationUrl(body.conversationUrl)");
 has(contentScript, "function ensureWordChatConversation(job, composer)");
 has(contentScript, "function currentConversationUrl()");
 has(contentScript, "const conversationUrl = currentConversationUrl();");
-has(contentScript, "A Word chat without a saved session always starts at ChatGPT's clean");
+has(contentScript, "A new Word chat starts inside the dedicated project");
 has(contentScript, "window.location.assign(savedUrl)");
 has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
 lacks(contentScript, "CHATGPT_HANDOFF_CLAIM");
