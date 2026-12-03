@@ -28,9 +28,9 @@ function response(paragraphs, deletedParagraphIds, mode) {
   });
 }
 
-function expectRejected(payload, source, pattern) {
+function expectRejected(payload, source, pattern, requestOptions) {
   assert.throws(
-    () => revision.parseStructureResponse(payload, source),
+    () => revision.parseStructureResponse(payload, source, requestOptions),
     pattern
   );
 }
@@ -154,7 +154,7 @@ function main() {
     { paragraphId: "p0002", text: "محاولة تعديل فقرة محمية" },
     { paragraphId: "p0003" },
     { paragraphId: "p0004" }
-  ], [], "combined"), source, { allowRewrite: true }), /الفقرة المحمية p0002/);
+  ], [], "combined"), source, /الفقرة المحمية p0002/, { allowRewrite: true });
 
   const clarified = revision.parseStructureResponse(JSON.stringify({
     status: "clarify",
