@@ -161,10 +161,30 @@ export default {
         "INSERT INTO chatgpt_handoff_extension (id,last_seen) VALUES (1,?) " +
         "ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen"
       ).bind(now).run();
+
+      await ensureSessionTables(env.DB);
       const job = await env.DB.prepare(
         "SELECT id,prompt FROM chatgpt_handoff_jobs WHERE state='queued' ORDER BY created_at LIMIT 1"
       ).first();
       if (!job) return json({ job: null }, 200, origin);
+
+      // Old builds could leave queued jobs without a Word chat context. Retire
+      // those orphan jobs instead of handing them to the extension as usable work.
+      const context = await env.DB.prepare(
+        "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
+      ).bind(job.id).first();
+      const wordChatId = String(context && context.word_chat_id || "").trim();
+      if (!wordChatId) {
+        await env.DB.prepare(
+          "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='queued'"
+        ).bind(
+          "الطلب قديم أو وصل بلا معرّف محادثة Word. أعد إرسال السؤال من أدوات الباحث بعد تحديثها.",
+          now,
+          job.id
+        ).run();
+        return json({ job: null }, 200, origin);
+      }
+
       // Multiple ChatGPT tabs may poll at nearly the same time. Only the poller
       // that actually changes the row from queued to delivered owns this job.
       const claim = await env.DB.prepare(
@@ -174,18 +194,11 @@ export default {
         return json({ job: null }, 200, origin);
       }
 
-      await ensureSessionTables(env.DB);
-      const context = await env.DB.prepare(
-        "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
-      ).bind(job.id).first();
-      const wordChatId = String(context && context.word_chat_id || "");
       let conversationUrl = "";
-      if (wordChatId) {
-        const session = await env.DB.prepare(
-          "SELECT conversation_url FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
-        ).bind(wordChatId).first();
-        conversationUrl = String(session && session.conversation_url || "");
-      }
+      const session = await env.DB.prepare(
+        "SELECT conversation_url FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
+      ).bind(wordChatId).first();
+      conversationUrl = String(session && session.conversation_url || "");
       return json({
         job: { id: job.id, prompt: job.prompt, wordChatId, conversationUrl }
       }, 200, origin);
@@ -197,18 +210,24 @@ export default {
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
       if (prompt.length > 20000) return json({ error: "Prompt is too long" }, 413, origin);
       const wordChatId = String(body.wordChatId || "").trim();
-      if (wordChatId.length > 128) return json({ error: "Word chat ID is too long" }, 400, origin);
-      const id = crypto.randomUUID();
-      await env.DB.prepare(
-        "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
-      ).bind(id, prompt, now, now).run();
-      if (wordChatId) {
-        await ensureSessionTables(env.DB);
-        await env.DB.prepare(
-          "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
-        ).bind(id, wordChatId).run();
+      if (!wordChatId) {
+        return json({ error: "Word chat ID is required; the request was not queued." }, 400, origin);
       }
-      return json({ jobId: id, state: "queued" }, 202, origin);
+      if (wordChatId.length > 128) return json({ error: "Word chat ID is too long" }, 400, origin);
+
+      const id = crypto.randomUUID();
+      await ensureSessionTables(env.DB);
+      // D1 batch is atomic: the job cannot become visible to pollers unless its
+      // Word chat context is committed in the same transaction.
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+        ).bind(id, prompt, now, now),
+        env.DB.prepare(
+          "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+        ).bind(id, wordChatId)
+      ]);
+      return json({ jobId: id, state: "queued", wordChatId }, 202, origin);
     }
 
     const readyMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/ready$/i);
