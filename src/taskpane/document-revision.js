@@ -3442,7 +3442,8 @@
             })
             : [];
         const bodyHasChanges = revision.mode === "structure"
-            ? revision.structureChanged === true
+            ? (revision.structureChanged === true || revision.contentChanged === true ||
+                Number(revision.textChangedParagraphCount) > 0)
             : (revision.originalText && revision.text &&
                 diffText(revision.originalText, revision.text).length > 0);
         const parts = noteRevisions.map(function (note) {
@@ -3471,7 +3472,8 @@
         let structuralCounts = {
             insertedParagraphs: 0,
             deletedParagraphs: 0,
-            movedParagraphs: 0
+            movedParagraphs: 0,
+            rewrittenParagraphs: 0
         };
         try {
             // Resolve every body/note operation before the first mutation. This
@@ -3532,6 +3534,7 @@
                     structuralCounts.insertedParagraphs = Number(result && result.insertedParagraphs) || 0;
                     structuralCounts.deletedParagraphs = Number(result && result.deletedParagraphs) || 0;
                     structuralCounts.movedParagraphs = Number(result && result.movedParagraphs) || 0;
+                    structuralCounts.rewrittenParagraphs = Number(result && result.rewrittenParagraphs) || 0;
                 }
             }
             return {
@@ -3542,7 +3545,8 @@
                 noteCount: noteRevisions.length,
                 insertedParagraphs: structuralCounts.insertedParagraphs,
                 deletedParagraphs: structuralCounts.deletedParagraphs,
-                movedParagraphs: structuralCounts.movedParagraphs
+                movedParagraphs: structuralCounts.movedParagraphs,
+                rewrittenParagraphs: structuralCounts.rewrittenParagraphs
             };
         } catch (error) {
             if (changedParts > 0) {
