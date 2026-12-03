@@ -337,8 +337,8 @@ export default {
         } catch (error) {
           console.error("Unable to queue complete ChatGPT handoff prompt:", error);
           return json({
-            error: "تعذر تمرير الرسالة كاملة إلى وسيط ChatGPT؛ لم يُقسَّم المستند ولم يُقتطع."
-          }, 413, origin);
+            error: "تعذر حفظ الرسالة كاملة في وسيط ChatGPT؛ لم يُقسَّم المستند ولم يُقتطع. أعد المحاولة بعد التحقق من اتصال الوسيط."
+          }, 503, origin);
         }
       }
       return json({
