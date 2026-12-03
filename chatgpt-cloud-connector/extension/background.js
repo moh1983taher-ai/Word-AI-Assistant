@@ -68,6 +68,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "CHATGPT_HANDOFF_ATTACHMENT_CHUNK") {
+    const jobId = String(message.jobId || "");
+    const chunkIndex = Number(message.chunkIndex);
+    if (!jobId || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+      sendResponse({ ok: false, error: "معرّف الطلب أو رقم جزء الملف غير صالح." });
+      return false;
+    }
+    respondWith(
+      relay("/v1/jobs/" + encodeURIComponent(jobId) + "/attachment/" + chunkIndex, {
+        method: "GET"
+      }).then(data => ({
+        fileName: String(data.fileName || ""),
+        mimeType: String(data.mimeType || "text/plain"),
+        chunkIndex: Number(data.chunkIndex),
+        chunkCount: Number(data.chunkCount),
+        content: String(data.content || "")
+      })),
+      sendResponse
+    );
+    return true;
+  }
+
   if (message.type === "CHATGPT_HANDOFF_READY") {
     const jobId = String(message.jobId || "");
     if (!jobId) {
