@@ -92,9 +92,9 @@ function main() {
   ], ["p0004", "p0002"]), source, /الفقرة المحمية p0004/);
 
   expectRejected(response([
-    { paragraphId: "p0003" },
     { paragraphId: "p0001" },
-    { paragraphId: "p0004" }
+    { paragraphId: "p0004" },
+    { paragraphId: "p0003" }
   ], ["p0002"]), source, /عبر حدّ الفقرة المحمية/);
 
   expectRejected(response([
