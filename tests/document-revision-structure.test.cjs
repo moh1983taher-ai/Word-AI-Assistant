@@ -142,9 +142,10 @@ function main() {
   assert.equal(parsed.paragraphs[0].text, "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.");
   assert.equal(parsed.insertedParagraphCount, 1);
   assert.equal(parsed.deletedParagraphCount, 1);
-  assert.equal(parsed.movedParagraphCount, 1);
+  assert.equal(parsed.movedParagraphCount, 0);
   assert.deepEqual(parsed.deletedParagraphIds, ["p0002"]);
-  assert.deepEqual(parsed.movedParagraphIds, ["p0001"]);
+  assert.deepEqual(parsed.movedParagraphIds, [],
+    "rewriting p0003 before p0001 does not require moving p0001 itself");
   assert.equal(parsed.text,
     "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
 
