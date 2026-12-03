@@ -259,6 +259,41 @@ async function main() {
     assert.equal(paragraphData[0].xml,makeXml("مقدمة محررة.","Heading1"));
     assert.equal(paragraphData[1].xml,makeXml("تحليل محرر.","Heading2"));
 
+    // Text-only combined revisions must pass through applyWorkspace even when
+    // the paragraph order, insertion count and deletion count are unchanged.
+    paragraphData = [
+        {text:"مقدمة ثابتة.",xml:makeXml("مقدمة ثابتة.","Heading1")},
+        {text:"صياغة قديمة.",xml:makeXml("صياغة قديمة.","Normal")},
+        {text:"خاتمة ثابتة.",xml:makeXml("خاتمة ثابتة.","Heading2")}
+    ];
+    const textOnlyCapture = await revision.capture({scope:"document",structural:true});
+    const textOnlyPlan = revision.parseStructureResponse(JSON.stringify({
+        status:"ready",
+        mode:"combined",
+        paragraphs:[
+            {paragraphId:"p0001"},
+            {paragraphId:"p0002",text:"صياغة محررة دون تغيير ترتيب المستند."},
+            {paragraphId:"p0003"}
+        ],
+        deletedParagraphIds:[]
+    }),textOnlyCapture,{allowRewrite:true});
+    assert.equal(textOnlyPlan.structureChanged,false);
+    assert.equal(textOnlyPlan.contentChanged,true);
+    const textOnlyWorkspace = Object.assign({},textOnlyPlan,{
+        id:textOnlyCapture.id,
+        targetType:"document",
+        originalText:textOnlyCapture.originalText,
+        notes:[]
+    });
+    const textOnlyApplied = await revision.applyWorkspace(textOnlyWorkspace);
+    assert.equal(textOnlyApplied.applied,true);
+    assert.equal(textOnlyApplied.rewrittenParagraphs,1);
+    assert.deepEqual(paragraphData.map(item=>item.text),[
+        "مقدمة ثابتة.",
+        "صياغة محررة دون تغيير ترتيب المستند.",
+        "خاتمة ثابتة."
+    ]);
+
     const staleCapture=await revision.capture({scope:"document",structural:true});
     const stalePlan=revision.parseStructureResponse(JSON.stringify({
         status:"ready",
