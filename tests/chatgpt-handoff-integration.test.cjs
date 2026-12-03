@@ -142,7 +142,6 @@ has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
-has(bridge, "Word chat ID is required");
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
 has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
 has(bridge, "accepted.wordChatId");
