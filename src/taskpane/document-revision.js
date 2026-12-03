@@ -3216,6 +3216,11 @@
         let restoreTrackingMode = false;
         let changedParts = 0;
         let appliedNotes = 0;
+        let structuralCounts = {
+            insertedParagraphs: 0,
+            deletedParagraphs: 0,
+            movedParagraphs: 0
+        };
         try {
             // Resolve every body/note operation before the first mutation. This
             // prevents a stale or ambiguous note target from leaving a partly
@@ -3271,13 +3276,21 @@
                     retainCapture: true
                 }));
                 changedParts += Number(result && result.changedParts) || 0;
+                if (part.mode === "structure") {
+                    structuralCounts.insertedParagraphs = Number(result && result.insertedParagraphs) || 0;
+                    structuralCounts.deletedParagraphs = Number(result && result.deletedParagraphs) || 0;
+                    structuralCounts.movedParagraphs = Number(result && result.movedParagraphs) || 0;
+                }
             }
             return {
                 applied: changedParts > 0,
                 unchanged: changedParts === 0,
                 changedParts: changedParts,
                 appliedNotes: appliedNotes,
-                noteCount: noteRevisions.length
+                noteCount: noteRevisions.length,
+                insertedParagraphs: structuralCounts.insertedParagraphs,
+                deletedParagraphs: structuralCounts.deletedParagraphs,
+                movedParagraphs: structuralCounts.movedParagraphs
             };
         } catch (error) {
             if (changedParts > 0) {
