@@ -297,25 +297,32 @@ export default {
         const chunks = splitAttachmentContent(attachment.content, 12000);
         // Store the TXT in small D1 rows. The job remains invisible to pollers
         // until every chunk and its metadata have been written successfully.
-        for (let offset = 0; offset < chunks.length; offset += 40) {
-          const statements = chunks.slice(offset, offset + 40).map((chunk, index) =>
+        try {
+          for (let offset = 0; offset < chunks.length; offset += 40) {
+            const statements = chunks.slice(offset, offset + 40).map((chunk, index) =>
+              env.DB.prepare(
+                "INSERT INTO chatgpt_handoff_attachment_chunks (job_id,chunk_index,chunk_text) VALUES (?,?,?)"
+              ).bind(id, offset + index, chunk)
+            );
+            await env.DB.batch(statements);
+          }
+          await env.DB.batch([
             env.DB.prepare(
-              "INSERT INTO chatgpt_handoff_attachment_chunks (job_id,chunk_index,chunk_text) VALUES (?,?,?)"
-            ).bind(id, offset + index, chunk)
-          );
-          await env.DB.batch(statements);
+              "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+            ).bind(id, prompt, now, now),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+            ).bind(id, wordChatId),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_attachment_meta (job_id,file_name,mime_type,chunk_count,char_count,created_at) VALUES (?,?,?,?,?,?)"
+            ).bind(id, attachment.fileName, attachment.mimeType, chunks.length, attachment.content.length, now)
+          ]);
+        } catch (error) {
+          await env.DB.prepare(
+            "DELETE FROM chatgpt_handoff_attachment_chunks WHERE job_id=?"
+          ).bind(id).run().catch(() => {});
+          throw error;
         }
-        await env.DB.batch([
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
-          ).bind(id, prompt, now, now),
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
-          ).bind(id, wordChatId),
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_attachment_meta (job_id,file_name,mime_type,chunk_count,char_count,created_at) VALUES (?,?,?,?,?,?)"
-          ).bind(id, attachment.fileName, attachment.mimeType, chunks.length, attachment.content.length, now)
-        ]);
       } else {
         // D1 batch is atomic: the job cannot become visible to pollers unless its
         // Word chat context is committed in the same transaction.
