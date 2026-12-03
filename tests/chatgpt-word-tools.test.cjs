@@ -52,6 +52,10 @@ const tools = require(path.join(__dirname,"..","src","taskpane","chatgpt-word-to
 
 async function main() {
   assert.ok(tools.tools.some(item => item.name === "prepare_combined_revision"));
+  assert.ok(tools.tools.find(item => item.name === "prepare_structure_revision")
+    .description.includes("لا تستخدمها إذا طلب تعديل نص فقرة قائمة"));
+  assert.ok(tools.tools.find(item => item.name === "prepare_combined_revision")
+    .description.includes("أداة التحرير الموحدة"));
   assert.ok(!tools.tools.some(item => item.name === "apply_revision"),
     "there must be no model-accessible direct-apply tool");
 
