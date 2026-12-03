@@ -236,9 +236,13 @@ const newSessionBlock = sessionRoutingBlock.slice(
 );
 assert.ok(
   newSessionBlock.indexOf("await requeueJobForNavigation(jobId)") <
-    newSessionBlock.indexOf('window.location.assign(window.location.origin + "/")'),
-  "A new Word chat must requeue before opening ChatGPT's clean home route."
+    newSessionBlock.indexOf("window.location.assign(WORD_ASSISTANT_PROJECT_URL)"),
+  "A new Word chat must requeue before opening the dedicated ChatGPT project."
 );
+has(contentScript, 'const WORD_ASSISTANT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project"');
+has(contentScript, "function projectPath(value)");
+has(contentScript, 'projectPath(window.location.href) === targetProjectPath');
+lacks(newSessionBlock, 'window.location.origin + "/"');
 has(worker, "conversation_url");
 has(worker, "wordChatId, conversationUrl");
 has(worker, "normalizeConversationUrl(body.conversationUrl)");
