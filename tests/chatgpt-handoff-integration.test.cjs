@@ -28,7 +28,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.4");
+assert.equal(manifest.version, "0.4.5");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -146,16 +146,38 @@ has(bridge, "wordChatId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
 has(worker, "chatgpt_handoff_sessions");
+has(worker, "Number(claim.meta && claim.meta.changes || 0) !== 1");
+has(worker, "A valid ChatGPT conversation URL is required");
+has(contentScript, 'document.visibilityState !== "visible"');
+has(contentScript, "لم يصل معرّف محادثة Word إلى الإضافة");
+has(contentScript, "const conversationReady = await waitForCondition(");
+const sessionRoutingBlock = contentScript.slice(
+  contentScript.indexOf("async function ensureWordChatConversation"),
+  contentScript.indexOf("async function processJob")
+);
+assert.ok(
+  sessionRoutingBlock.indexOf("conversationLink.click()") <
+    sessionRoutingBlock.indexOf("await requeueJobForNavigation(jobId)"),
+  "SPA conversation switching must keep the job claimed; requeue is reserved for full navigation."
+);
+const newSessionBlock = sessionRoutingBlock.slice(
+  sessionRoutingBlock.indexOf("A Word chat without a saved session")
+);
+assert.ok(
+  newSessionBlock.indexOf("await requeueJobForNavigation(jobId)") <
+    newSessionBlock.indexOf('window.location.assign(window.location.origin + "/")'),
+  "A new Word chat must requeue before opening ChatGPT's clean home route."
+);
 has(worker, "conversation_url");
 has(worker, "wordChatId, conversationUrl");
 has(worker, "normalizeConversationUrl(body.conversationUrl)");
 has(contentScript, "function ensureWordChatConversation(job, composer)");
 has(contentScript, "function currentConversationUrl()");
-has(contentScript, "conversationUrl: currentConversationUrl()");
-has(contentScript, "The first prompt in a Word chat must begin in a clean ChatGPT thread");
+has(contentScript, "const conversationUrl = currentConversationUrl();");
+has(contentScript, "A Word chat without a saved session always starts at ChatGPT's clean");
 has(contentScript, "window.location.assign(savedUrl)");
 has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
-has(contentScript, "CHATGPT_HANDOFF_CLAIM");
+lacks(contentScript, "CHATGPT_HANDOFF_CLAIM");
 has(background, "CHATGPT_HANDOFF_REQUEUE");
 has(background, "CHATGPT_HANDOFF_CLAIM");
 has(background, '"/" + action');

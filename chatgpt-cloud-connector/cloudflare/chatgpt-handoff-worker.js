@@ -165,9 +165,14 @@ export default {
         "SELECT id,prompt FROM chatgpt_handoff_jobs WHERE state='queued' ORDER BY created_at LIMIT 1"
       ).first();
       if (!job) return json({ job: null }, 200, origin);
-      await env.DB.prepare(
+      // Multiple ChatGPT tabs may poll at nearly the same time. Only the poller
+      // that actually changes the row from queued to delivered owns this job.
+      const claim = await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued'"
       ).bind(now, job.id).run();
+      if (Number(claim.meta && claim.meta.changes || 0) !== 1) {
+        return json({ job: null }, 200, origin);
+      }
 
       await ensureSessionTables(env.DB);
       const context = await env.DB.prepare(
@@ -276,23 +281,30 @@ export default {
       if (job.state !== "prompt_ready" && job.state !== "delivered") {
         return json({ error: "Job is not waiting for a ChatGPT answer" }, 409, origin);
       }
-      await ensureResultsTable(env.DB);
-      await env.DB.prepare(
-        "INSERT INTO chatgpt_handoff_results (id,answer,created_at) VALUES (?,?,?) " +
-        "ON CONFLICT(id) DO UPDATE SET answer=excluded.answer,created_at=excluded.created_at"
-      ).bind(resultMatch[1], answer, now).run();
       await ensureSessionTables(env.DB);
       const context = await env.DB.prepare(
         "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
       ).bind(resultMatch[1]).first();
       const wordChatId = String(context && context.word_chat_id || "");
       const conversationUrl = normalizeConversationUrl(body.conversationUrl);
-      if (wordChatId && conversationUrl) {
-        await env.DB.prepare(
-          "INSERT INTO chatgpt_handoff_sessions (word_chat_id,conversation_url,updated_at) VALUES (?,?,?) " +
-          "ON CONFLICT(word_chat_id) DO UPDATE SET conversation_url=excluded.conversation_url,updated_at=excluded.updated_at"
-        ).bind(wordChatId, conversationUrl, now).run();
+      // Never mark a Word request complete unless its ChatGPT thread can be
+      // persisted. Otherwise a later follow-up could silently enter another chat.
+      if (!wordChatId) {
+        return json({ error: "Word chat context is missing; refusing to complete an unbound request." }, 409, origin);
       }
+      if (!conversationUrl) {
+        return json({ error: "A valid ChatGPT conversation URL is required to save this Word chat session." }, 422, origin);
+      }
+
+      await ensureResultsTable(env.DB);
+      await env.DB.prepare(
+        "INSERT INTO chatgpt_handoff_results (id,answer,created_at) VALUES (?,?,?) " +
+        "ON CONFLICT(id) DO UPDATE SET answer=excluded.answer,created_at=excluded.created_at"
+      ).bind(resultMatch[1], answer, now).run();
+      await env.DB.prepare(
+        "INSERT INTO chatgpt_handoff_sessions (word_chat_id,conversation_url,updated_at) VALUES (?,?,?) " +
+        "ON CONFLICT(word_chat_id) DO UPDATE SET conversation_url=excluded.conversation_url,updated_at=excluded.updated_at"
+      ).bind(wordChatId, conversationUrl, now).run();
       await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='completed',error=NULL,updated_at=? WHERE id=?"
       ).bind(now, resultMatch[1]).run();
