@@ -92,7 +92,7 @@
                 end = start + text.length;
             }
 
-            const separatorMatch = source.slice(end).match(/^(?:\\r\\n|\\r|\\n)/);
+            const separatorMatch = source.slice(end).match(/^(?:\r\n|\r|\n)/);
             const separator = separatorMatch ? separatorMatch[0] : "";
             cursor = end + separator.length;
 
@@ -100,13 +100,13 @@
             const paragraphXml = DocumentRevisionPreflight.extractParagraphXml(ooxml);
             const hasTracked = Number(record.trackedChangesCount) > 0 ||
                 DocumentRevisionPreflight.hasTrackedChanges(ooxml);
-            const hasNoteReference = text.includes("\\u0002") ||
-                /<w:(?:footnoteReference|endnoteReference)\\b/i.test(ooxml);
+            const hasNoteReference = text.includes("\u0002") ||
+                /<w:(?:footnoteReference|endnoteReference)\b/i.test(ooxml);
             // Anchors and position-bound structures must remain fixed.
-            const hasPositionSensitiveContent = /<w:(?:bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|altChunk|subDoc|permStart|permEnd)\\b/i.test(ooxml);
+            const hasPositionSensitiveContent = /<w:(?:bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|altChunk|subDoc|permStart|permEnd)\b/i.test(ooxml);
             // Inline objects retain their relationships when the complete
             // paragraph OOXML is moved inside this same document part.
-            const hasPreservableInlineContent = /<w:(?:drawing|pict|object|hyperlink|customXml|smartTag|txbxContent)\\b|\\br:(?:id|embed|link)=/i.test(ooxml);
+            const hasPreservableInlineContent = /<w:(?:drawing|pict|object|hyperlink|customXml|smartTag|txbxContent)\b|\br:(?:id|embed|link)=/i.test(ooxml);
             const isInTable = Number(record.tableNestingLevel) > 0;
             const overlapsProtectedRange = protectedItems.some(function (range) {
                 const rangeIndex = Number(range && range.paragraphIndex);
@@ -229,7 +229,7 @@
                 locked: locked,
                 textLocked: textLocked,
                 deleteLocked: deleteLocked,
-                text: String(paragraph.text || "").replace(/\\u0002/g, "〔إحالة حاشية محفوظة〕")
+                text: String(paragraph.text || "").replace(/\u0002/g, "〔إحالة حاشية محفوظة〕")
             };
             if (locked) {
                 modelParagraph.lockReason = String(paragraph.lockReason || "حماية موضع الفقرة");
