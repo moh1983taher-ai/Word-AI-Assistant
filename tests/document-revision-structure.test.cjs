@@ -19,10 +19,10 @@ function capture(paragraphs) {
   };
 }
 
-function response(paragraphs, deletedParagraphIds) {
+function response(paragraphs, deletedParagraphIds, mode) {
   return JSON.stringify({
     status: "ready",
-    mode: "structure",
+    mode: mode || "structure",
     paragraphs,
     deletedParagraphIds: deletedParagraphIds || []
   });
@@ -125,15 +125,26 @@ function main() {
   assert.equal(manyParsed.paragraphs.length, 350, "the structural planner must not reintroduce a paragraph-count ceiling");
   assert.deepEqual(manyParsed.movedParagraphIds, ["p0001"]);
 
+  const combinedRequest = revision.buildStructureRequest(
+    source,
+    "أعد صياغة فقرة المشكلة، واحذف الفقرة الزائدة، وأضف فقرة للأهداف، وأعد ترتيب المقدمة.",
+    { allowRewrite: true }
+  );
+  assert.equal(combinedRequest.revision.allowRewrite, true);
+  assert.match(combinedRequest.systemPrompt, /يجوز إعادة صياغة نص الفقرة الأصلية غير المقفلة/);
   const parsed = revision.parseStructureResponse(response([
-    { paragraphId: "p0003" },
+    { paragraphId: "p0003", text: "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع." },
     { newParagraphId: "new-intro", text: "تهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها." },
     { paragraphId: "p0001" },
     { paragraphId: "p0004" }
-  ], ["p0002"]), source);
+  ], ["p0002"], "combined"), source, { allowRewrite: true });
 
   assert.equal(parsed.mode, "structure");
   assert.equal(parsed.structureChanged, true);
+  assert.equal(parsed.contentChanged, true);
+  assert.equal(parsed.textChangedParagraphCount, 1);
+  assert.deepEqual(parsed.textChangedParagraphIds, ["p0003"]);
+  assert.equal(parsed.paragraphs[0].text, "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.");
   assert.equal(parsed.insertedParagraphCount, 1);
   assert.equal(parsed.deletedParagraphCount, 1);
   assert.equal(parsed.movedParagraphCount, 1);
@@ -141,6 +152,13 @@ function main() {
   assert.deepEqual(parsed.movedParagraphIds, ["p0001"]);
   assert.equal(parsed.text,
     "مشكلة البحث وأهميتها.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
+
+  expectRejected(response([
+    { paragraphId: "p0001" },
+    { paragraphId: "p0002", text: "محاولة تعديل فقرة محمية" },
+    { paragraphId: "p0003" },
+    { paragraphId: "p0004" }
+  ], [], "combined"), source, { allowRewrite: true }), /الفقرة المحمية p0002/);
 
   const clarified = revision.parseStructureResponse(JSON.stringify({
     status: "clarify",
