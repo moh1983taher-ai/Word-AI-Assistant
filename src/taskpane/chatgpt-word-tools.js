@@ -74,7 +74,8 @@
       current.targetType === "document" &&
       Array.isArray(current.paragraphs) &&
       current.paragraphs.length > 0
-    )) && (requestedScope !== "document" || current.targetType === "document");
+    )) && (requestedScope !== "document" || current.targetType === "document") &&
+      (requestedScope !== "selection" || current.targetType !== "document");
 
     if (reusable) return current;
 
