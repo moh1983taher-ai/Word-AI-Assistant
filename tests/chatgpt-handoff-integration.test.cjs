@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.8");
+assert.equal(manifest.version, "0.4.9");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -249,7 +249,7 @@ has(worker, "normalizeConversationUrl(body.conversationUrl)");
 has(contentScript, "function ensureWordChatConversation(job, composer)");
 has(contentScript, "function currentConversationUrl()");
 has(contentScript, "const conversationUrl = currentConversationUrl();");
-has(contentScript, "A Word chat without a saved session always starts at ChatGPT's clean");
+has(contentScript, "A new Word chat starts inside the dedicated project");
 has(contentScript, "window.location.assign(savedUrl)");
 has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
 lacks(contentScript, "CHATGPT_HANDOFF_CLAIM");
