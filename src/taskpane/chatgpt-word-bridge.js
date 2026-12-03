@@ -7,7 +7,8 @@
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1500;
   // Keep Word's deadline slightly longer than the extension's response timeout.
-  const MAX_WAIT_MS = 420000;
+  // Large structural TXT attachments can take longer for ChatGPT to read and plan.
+  const MAX_WAIT_MS = 960000;
 
   function savedToken() {
     try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
