@@ -282,11 +282,6 @@ export default {
       const body = await request.json().catch(() => ({}));
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
-      if (prompt.length > 120000) {
-        return json({
-          error: "The prompt exceeds the 120,000-character single-message limit; it was not split or truncated."
-        }, 413, origin);
-      }
       const wordChatId = String(body.wordChatId || "").trim();
       if (!wordChatId) {
         return json({ error: "Word chat ID is required; the request was not queued." }, 400, origin);
@@ -330,14 +325,21 @@ export default {
       } else {
         // D1 batch is atomic: the job cannot become visible to pollers unless its
         // Word chat context is committed in the same transaction.
-        await env.DB.batch([
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
-          ).bind(id, prompt, now, now),
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
-          ).bind(id, wordChatId)
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+            ).bind(id, prompt, now, now),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+            ).bind(id, wordChatId)
+          ]);
+        } catch (error) {
+          console.error("Unable to queue complete ChatGPT handoff prompt:", error);
+          return json({
+            error: "تعذر تمرير الرسالة كاملة إلى وسيط ChatGPT؛ لم يُقسَّم المستند ولم يُقتطع."
+          }, 413, origin);
+        }
       }
       return json({
         jobId: id,
