@@ -70,7 +70,7 @@ function main() {
   assert.deepEqual(parsed.deletedParagraphIds, ["p0002"]);
   assert.deepEqual(parsed.movedParagraphIds, ["p0001"]);
   assert.equal(parsed.text,
-    "مشكلة البحث وأهميتها.\\r\\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\\r\\nمقدمة الدراسة.\\r\\nفقرة ثابتة ذات تغييرات متعقبة.");
+    "مشكلة البحث وأهميتها.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
 
   const clarified = revision.parseStructureResponse(JSON.stringify({
     status: "clarify",
@@ -97,7 +97,7 @@ function main() {
 
   expectRejected(response([
     { paragraphId: "p0001" },
-    { newParagraphId: "new1", text: "فقرة جديدة\\r\\nتحتوي على سطر ثان." },
+    { newParagraphId: "new1", text: "فقرة جديدة\r\nتحتوي على سطر ثان." },
     { paragraphId: "p0003" },
     { paragraphId: "p0004" }
   ], ["p0002"]), source, /فواصل أو علامات محمية/);
