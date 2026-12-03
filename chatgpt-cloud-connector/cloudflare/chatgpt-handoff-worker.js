@@ -41,6 +41,7 @@ let presenceTableReady = false;
 let resultsTableReady = false;
 let progressTableReady = false;
 let sessionTablesReady = false;
+let attachmentTablesReady = false;
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -73,6 +74,69 @@ async function ensurePresenceTable(db) {
     "composer_ready INTEGER NOT NULL DEFAULT 0)"
   ).run();
   presenceTableReady = true;
+}
+
+
+async function ensureAttachmentTables(db) {
+  if (attachmentTablesReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_attachment_meta (" +
+    "job_id TEXT PRIMARY KEY, " +
+    "file_name TEXT NOT NULL, " +
+    "mime_type TEXT NOT NULL, " +
+    "chunk_count INTEGER NOT NULL, " +
+    "char_count INTEGER NOT NULL, " +
+    "created_at INTEGER NOT NULL)"
+  ).run();
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_attachment_chunks (" +
+    "job_id TEXT NOT NULL, " +
+    "chunk_index INTEGER NOT NULL, " +
+    "chunk_text TEXT NOT NULL, " +
+    "PRIMARY KEY(job_id,chunk_index))"
+  ).run();
+  attachmentTablesReady = true;
+}
+
+function splitAttachmentContent(value, maxLength) {
+  const source = String(value || "");
+  const limit = Math.max(1000, Number(maxLength) || 12000);
+  const chunks = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    let end = Math.min(source.length, cursor + limit);
+    const last = source.charCodeAt(end - 1);
+    if (end < source.length && last >= 0xD800 && last <= 0xDBFF) end--;
+    if (end <= cursor) end = Math.min(source.length, cursor + limit + 1);
+    chunks.push(source.slice(cursor, end));
+    cursor = end;
+  }
+  return chunks.length ? chunks : [""];
+}
+
+async function deleteJobAttachment(db, jobId) {
+  await ensureAttachmentTables(db);
+  await db.batch([
+    db.prepare(
+      "DELETE FROM chatgpt_handoff_attachment_chunks WHERE job_id=?"
+    ).bind(jobId),
+    db.prepare(
+      "DELETE FROM chatgpt_handoff_attachment_meta WHERE job_id=?"
+    ).bind(jobId)
+  ]);
+}
+
+function normalizeAttachment(value) {
+  if (!value || typeof value !== "object") return null;
+  const content = String(value.content || "");
+  if (!content) throw new Error("Text attachment content is required");
+  const fileName = String(value.fileName || "word-document.txt").trim();
+  if (!/^[\w .()\-ء-ي]+\.txt$/i.test(fileName)) {
+    throw new Error("Only safe .txt attachment names are supported");
+  }
+  const mimeType = String(value.mimeType || "text/plain").trim().toLowerCase();
+  if (mimeType !== "text/plain") throw new Error("Only text/plain attachments are supported");
+  return { fileName, mimeType, content };
 }
 
 async function ensureSessionTables(db) {
@@ -199,8 +263,18 @@ export default {
         "SELECT conversation_url FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
       ).bind(wordChatId).first();
       conversationUrl = String(session && session.conversation_url || "");
+      await ensureAttachmentTables(env.DB);
+      const attachmentMeta = await env.DB.prepare(
+        "SELECT file_name,mime_type,chunk_count,char_count FROM chatgpt_handoff_attachment_meta WHERE job_id=?"
+      ).bind(job.id).first();
+      const attachment = attachmentMeta ? {
+        fileName: String(attachmentMeta.file_name || "word-document.txt"),
+        mimeType: String(attachmentMeta.mime_type || "text/plain"),
+        chunkCount: Number(attachmentMeta.chunk_count || 0),
+        charCount: Number(attachmentMeta.char_count || 0)
+      } : null;
       return json({
-        job: { id: job.id, prompt: job.prompt, wordChatId, conversationUrl }
+        job: { id: job.id, prompt: job.prompt, wordChatId, conversationUrl, attachment }
       }, 200, origin);
     }
 
@@ -217,17 +291,60 @@ export default {
 
       const id = crypto.randomUUID();
       await ensureSessionTables(env.DB);
-      // D1 batch is atomic: the job cannot become visible to pollers unless its
-      // Word chat context is committed in the same transaction.
-      await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
-        ).bind(id, prompt, now, now),
-        env.DB.prepare(
-          "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
-        ).bind(id, wordChatId)
-      ]);
-      return json({ jobId: id, state: "queued", wordChatId }, 202, origin);
+      const attachment = normalizeAttachment(body.attachment);
+      if (attachment) {
+        await ensureAttachmentTables(env.DB);
+        const chunks = splitAttachmentContent(attachment.content, 12000);
+        // Store the TXT in small D1 rows. The job remains invisible to pollers
+        // until every chunk and its metadata have been written successfully.
+        try {
+          for (let offset = 0; offset < chunks.length; offset += 40) {
+            const statements = chunks.slice(offset, offset + 40).map((chunk, index) =>
+              env.DB.prepare(
+                "INSERT INTO chatgpt_handoff_attachment_chunks (job_id,chunk_index,chunk_text) VALUES (?,?,?)"
+              ).bind(id, offset + index, chunk)
+            );
+            await env.DB.batch(statements);
+          }
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+            ).bind(id, prompt, now, now),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+            ).bind(id, wordChatId),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_attachment_meta (job_id,file_name,mime_type,chunk_count,char_count,created_at) VALUES (?,?,?,?,?,?)"
+            ).bind(id, attachment.fileName, attachment.mimeType, chunks.length, attachment.content.length, now)
+          ]);
+        } catch (error) {
+          await env.DB.prepare(
+            "DELETE FROM chatgpt_handoff_attachment_chunks WHERE job_id=?"
+          ).bind(id).run().catch(() => {});
+          throw error;
+        }
+      } else {
+        // D1 batch is atomic: the job cannot become visible to pollers unless its
+        // Word chat context is committed in the same transaction.
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+          ).bind(id, prompt, now, now),
+          env.DB.prepare(
+            "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+          ).bind(id, wordChatId)
+        ]);
+      }
+      return json({
+        jobId: id,
+        state: "queued",
+        wordChatId,
+        attachment: attachment ? {
+          fileName: attachment.fileName,
+          chunkCount: splitAttachmentContent(attachment.content, 12000).length,
+          charCount: attachment.content.length
+        } : null
+      }, 202, origin);
     }
 
     const readyMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/ready$/i);
@@ -261,7 +378,9 @@ export default {
       const result = await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state IN ('delivered','prompt_ready')"
       ).bind(error, now, failMatch[1]).run();
-      return json({ failed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
+      const failed = Number(result.meta && result.meta.changes || 0) > 0;
+      if (failed) await deleteJobAttachment(env.DB, failMatch[1]);
+      return json({ failed }, 200, origin);
     }
 
     const progressMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/progress$/i);
@@ -327,7 +446,42 @@ export default {
       await env.DB.prepare(
         "UPDATE chatgpt_handoff_jobs SET state='completed',error=NULL,updated_at=? WHERE id=?"
       ).bind(now, resultMatch[1]).run();
+      // The TXT has already been uploaded to the active ChatGPT conversation.
+      // Remove the relay's temporary copy as soon as the answer is safely stored.
+      await deleteJobAttachment(env.DB, resultMatch[1]);
       return json({ completed: true }, 200, origin);
+    }
+
+    const attachmentChunkMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/attachment\/(\d+)$/i);
+    if (request.method === "GET" && attachmentChunkMatch) {
+      await ensureAttachmentTables(env.DB);
+      const jobId = attachmentChunkMatch[1];
+      const chunkIndex = Number(attachmentChunkMatch[2]);
+      const job = await env.DB.prepare(
+        "SELECT state FROM chatgpt_handoff_jobs WHERE id=?"
+      ).bind(jobId).first();
+      if (!job) return json({ error: "Job not found" }, 404, origin);
+      if (job.state !== "delivered" && job.state !== "prompt_ready") {
+        return json({ error: "Attachment is not available for this job state" }, 409, origin);
+      }
+      const meta = await env.DB.prepare(
+        "SELECT file_name,mime_type,chunk_count FROM chatgpt_handoff_attachment_meta WHERE job_id=?"
+      ).bind(jobId).first();
+      if (!meta) return json({ error: "Attachment not found" }, 404, origin);
+      if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= Number(meta.chunk_count)) {
+        return json({ error: "Attachment chunk index is out of range" }, 404, origin);
+      }
+      const chunk = await env.DB.prepare(
+        "SELECT chunk_text FROM chatgpt_handoff_attachment_chunks WHERE job_id=? AND chunk_index=?"
+      ).bind(jobId, chunkIndex).first();
+      if (!chunk) return json({ error: "Attachment chunk not found" }, 404, origin);
+      return json({
+        fileName: String(meta.file_name),
+        mimeType: String(meta.mime_type),
+        chunkIndex,
+        chunkCount: Number(meta.chunk_count),
+        content: String(chunk.chunk_text || "")
+      }, 200, origin);
     }
 
     const jobMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)$/i);

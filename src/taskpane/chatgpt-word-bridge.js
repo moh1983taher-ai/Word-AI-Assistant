@@ -7,7 +7,8 @@
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1500;
   // Keep Word's deadline slightly longer than the extension's response timeout.
-  const MAX_WAIT_MS = 420000;
+  // Large structural TXT attachments can take longer for ChatGPT to read and plan.
+  const MAX_WAIT_MS = 960000;
 
   function savedToken() {
     try { return String(root.localStorage.getItem(TOKEN_KEY) || "").trim(); }
@@ -133,9 +134,24 @@
       throw new Error("تعذر تحديد محادثة Word المرتبطة بهذا السؤال؛ لم يُرسل الطلب. أعد تحميل أدوات الباحث ثم أعد المحاولة.");
     }
     if (wordChatId.length > 128) throw new Error("معرّف محادثة Word أطول من الحد المسموح.");
+    let attachment = null;
+    if (settings.attachment) {
+      const supplied = settings.attachment;
+      const fileName = String(supplied.fileName || "word-document.txt").trim();
+      const content = String(supplied.content || "");
+      const mimeType = String(supplied.mimeType || "text/plain").trim().toLowerCase();
+      if (!content) throw new Error("ملف المستند النصي المرفق فارغ.");
+      if (!/^[\w .()\-\u0600-\u06FF]+\.txt$/i.test(fileName)) {
+        throw new Error("اسم مرفق المستند يجب أن ينتهي بامتداد TXT.");
+      }
+      if (mimeType !== "text/plain") {
+        throw new Error("يدعم الموصل في هذه المرحلة إرفاق الملفات النصية TXT فقط.");
+      }
+      attachment = { fileName, mimeType, content };
+    }
     const accepted = await request("/v1/jobs", {
       method: "POST",
-      body: JSON.stringify({ prompt: routedPrompt, wordChatId })
+      body: JSON.stringify({ prompt: routedPrompt, wordChatId, attachment })
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     if (String(accepted.wordChatId || "").trim() !== wordChatId) {

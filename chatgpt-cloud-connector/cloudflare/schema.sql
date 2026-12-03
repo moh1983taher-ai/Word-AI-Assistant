@@ -28,3 +28,19 @@ CREATE TABLE IF NOT EXISTS chatgpt_handoff_sessions (
   conversation_url TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_attachment_meta (
+  job_id TEXT PRIMARY KEY,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  chunk_count INTEGER NOT NULL,
+  char_count INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_attachment_chunks (
+  job_id TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  chunk_text TEXT NOT NULL,
+  PRIMARY KEY (job_id, chunk_index)
+);

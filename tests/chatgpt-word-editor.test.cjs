@@ -18,6 +18,7 @@ const revision = {
   buildStructureRequest: (capture, instruction) => ({
     systemPrompt: "STRUCTURE PLAN",
     userPrompt: "STRUCTURE_PLAN:" + instruction,
+    attachment: {fileName:"word-document-paragraphs.txt",mimeType:"text/plain",content:"sample TXT content"},
     revision: {structural:true}
   }),
   parseStructureResponse: (answer, capture) => {
@@ -156,6 +157,8 @@ async function main() {
   assert.equal(structural.documentRevision.applied,false);
   assert.ok(calls[2].options.documentRevision===true);
   assert.equal(calls[2].options.wordChatId,"word-chat-1");
+  assert.equal(calls[2].options.attachment.fileName,"word-document-paragraphs.txt");
+  assert.equal(calls[2].options.attachment.mimeType,"text/plain");
   console.log("ChatGPT Word editor orchestration tests passed.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

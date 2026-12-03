@@ -443,7 +443,7 @@
     ));
   }
 
-  function waitForAssistantResponse(snapshot, composer, onProgress, expectedPrompt) {
+  function waitForAssistantResponse(snapshot, composer, onProgress, expectedPrompt, timeoutMs) {
     return new Promise((resolve, reject) => {
       let lastNode = null;
       let lastText = "";
@@ -518,7 +518,7 @@
           ? "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد؛ لم تُرسل المقاطع المرحلية بوصفها إجابة."
           : "لم تجد الإضافة رسالة المساعد التالية للسؤال في بنية صفحة ChatGPT.";
         finish(new Error("انتهت مهلة انتظار الإجابة النهائية من ChatGPT. " + detail));
-      }, RESPONSE_TIMEOUT_MS);
+      }, Math.max(RESPONSE_TIMEOUT_MS, Number(timeoutMs) || RESPONSE_TIMEOUT_MS));
       check();
     });
   }
@@ -803,6 +803,169 @@
     });
   }
 
+  async function downloadTextAttachment(job) {
+    const attachment = job && job.attachment;
+    const jobId = String(job && job.id || "");
+    if (!attachment || !jobId) return null;
+    const fileName = String(attachment.fileName || "word-document.txt");
+    const chunkCount = Number(attachment.chunkCount || 0);
+    const expectedChars = Number(attachment.charCount || 0);
+    if (!/\.txt$/i.test(fileName) || !Number.isInteger(chunkCount) || chunkCount < 1) {
+      throw new Error("بيانات ملف المستند النصي غير مكتملة؛ أوقف الموصل الإرسال.");
+    }
+
+    const chunks = new Array(chunkCount);
+    let receivedChars = 0;
+    for (let offset = 0; offset < chunkCount; offset += 8) {
+      const indices = Array.from(
+        { length: Math.min(8, chunkCount - offset) },
+        (_, index) => offset + index
+      );
+      const results = await Promise.all(indices.map(index =>
+        sendRuntimeMessage({
+          type: "CHATGPT_HANDOFF_ATTACHMENT_CHUNK",
+          jobId,
+          chunkIndex: index
+        })
+      ));
+      results.forEach((result, resultIndex) => {
+        const index = indices[resultIndex];
+        if (Number(result.chunkIndex) !== index ||
+            Number(result.chunkCount) !== chunkCount ||
+            String(result.fileName || "") !== fileName) {
+          throw new Error("تعذر التحقق من تسلسل أجزاء ملف المستند؛ لم يُرفق الملف.");
+        }
+        const chunk = String(result.content || "");
+        if (!chunk && expectedChars > 0) {
+          throw new Error("وصل جزء فارغ من ملف المستند؛ لم يُرفق الملف.");
+        }
+        chunks[index] = chunk;
+        receivedChars += chunk.length;
+      });
+    }
+    if (expectedChars && receivedChars !== expectedChars) {
+      throw new Error("لم يكتمل نقل ملف المستند النصي؛ المتوقع " +
+        expectedChars + " حرفًا، ووصل " + receivedChars + ". أُوقف الإرسال دون اقتطاع.");
+    }
+    return {
+      fileName,
+      mimeType: String(attachment.mimeType || "text/plain"),
+      content: chunks.join("")
+    };
+  }
+
+  function findTextFileInput() {
+    const inputs = Array.from(document.querySelectorAll('input[type="file"]'))
+      .filter(input => !input.disabled);
+    return inputs.find(input => {
+      const accept = String(input.getAttribute("accept") || "").toLowerCase();
+      return accept.includes(".txt") || accept.includes("text/plain");
+    }) || inputs.find(input => !String(input.getAttribute("accept") || "").trim()) ||
+      inputs.find(input => String(input.getAttribute("accept") || "").includes("*/*")) ||
+      null;
+  }
+
+  function findAttachmentButton(composer) {
+    const form = composer && composer.closest("form");
+    const selectors = [
+      'button[data-testid*="composer-plus"]',
+      'button[data-testid*="attach"]',
+      'button[aria-label*="Attach" i]',
+      'button[aria-label*="Add files" i]',
+      'button[aria-label*="إرفاق"]',
+      'button[aria-label*="إضافة"]'
+    ];
+    for (const selector of selectors) {
+      const button = (form || document).querySelector(selector);
+      if (button && isVisible(button) && !button.disabled) return button;
+    }
+    return null;
+  }
+
+  async function ensureTextFileInput(composer) {
+    let input = findTextFileInput();
+    if (input) return input;
+
+    const attachmentButton = findAttachmentButton(composer);
+    if (!attachmentButton) {
+      throw new Error("لم أجد أداة إرفاق الملفات في ChatGPT؛ لم يُرسل طلب تنظيم المستند.");
+    }
+    attachmentButton.click();
+
+    let ready = await waitForCondition(() => Boolean(findTextFileInput()), 2500);
+    if (ready) return findTextFileInput();
+
+    const menuItem = Array.from(document.querySelectorAll('[role="menuitem"],button'))
+      .find(node => isVisible(node) &&
+        /(?:add photos|add files|upload from computer|إضافة الصور|إضافة الملفات|رفع ملف)/i
+          .test(String(node.innerText || node.getAttribute("aria-label") || "")));
+    if (menuItem) menuItem.click();
+
+    ready = await waitForCondition(() => Boolean(findTextFileInput()), 7000);
+    if (!ready) {
+      throw new Error("لم يظهر حقل اختيار الملفات في ChatGPT بعد فتح قائمة الإرفاق.");
+    }
+    return findTextFileInput();
+  }
+
+  async function attachTextFile(composer, attachment) {
+    if (!attachment || !attachment.content) {
+      throw new Error("محتوى ملف TXT المخصص للمستند غير متاح.");
+    }
+    if (String(attachment.mimeType || "text/plain").toLowerCase() !== "text/plain" ||
+        !/\.txt$/i.test(String(attachment.fileName || ""))) {
+      throw new Error("لم يقبل الموصل إلا ملف TXT نصيًا لمحتوى المستند.");
+    }
+
+    const input = await ensureTextFileInput(composer);
+    if (input.files && input.files.length) {
+      throw new Error("يوجد ملف آخر مرفق في مربع ChatGPT. أزله أولًا حتى لا يختلط بمستند Word الحالي.");
+    }
+
+    const file = new File([attachment.content], attachment.fileName, {
+      type: "text/plain;charset=utf-8",
+      lastModified: Date.now()
+    });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    try {
+      input.files = transfer.files;
+    } catch (error) {
+      throw new Error("رفض متصفح Chrome تمرير ملف TXT إلى واجهة ChatGPT: " +
+        String(error && error.message || error));
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const form = composer && composer.closest("form");
+    let readySince = 0;
+    const ready = await waitForCondition(() => {
+      const visibleText = String(form && form.innerText || "");
+      const preview = form && Array.from(form.querySelectorAll(
+        '[data-testid*="file"],[data-testid*="attachment"],[aria-label*="file" i]'
+      )).some(node => node !== input && isVisible(node));
+      const showsFile = visibleText.includes(attachment.fileName) || Boolean(preview);
+      const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(visibleText);
+      const failed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(visibleText);
+      const progress = form && Array.from(form.querySelectorAll(
+        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
+      )).some(isVisible);
+      const stable = !failed && showsFile && !uploading && !progress &&
+        Boolean(findSendButton(composer));
+      if (!stable) {
+        readySince = 0;
+        return false;
+      }
+      if (!readySince) readySince = Date.now();
+      return Date.now() - readySince >= 1000;
+    }, 120000);
+
+    if (!ready) {
+      throw new Error("لم يؤكد ChatGPT اكتمال إرفاق ملف " + attachment.fileName +
+        ". لم أرسل السؤال حتى لا يعمل النموذج على مستند ناقص.");
+    }
+  }
+
   async function requeueJobForNavigation(jobId) {
     const response = await sendRuntimeMessage({
       type: "CHATGPT_HANDOFF_REQUEUE",
@@ -875,6 +1038,11 @@
       if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       const before = snapshotAssistantMessages();
       fillComposer(composer, prompt);
+      if (job.attachment) {
+        showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
+        const attachment = await downloadTextAttachment(job);
+        await attachTextFile(composer, attachment);
+      }
 
       const ready = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_READY", jobId
@@ -886,7 +1054,13 @@
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
       const reportProgress = createProgressReporter(jobId);
-      const answer = await waitForAssistantResponse(before, composer, reportProgress, prompt);
+      const answer = await waitForAssistantResponse(
+        before,
+        composer,
+        reportProgress,
+        prompt,
+        job.attachment ? 900000 : RESPONSE_TIMEOUT_MS
+      );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
         12000

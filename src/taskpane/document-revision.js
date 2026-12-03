@@ -137,34 +137,51 @@
     function longestCommonSubsequence(leftValues, rightValues) {
         const left = Array.isArray(leftValues) ? leftValues : [];
         const right = Array.isArray(rightValues) ? rightValues : [];
-        const rows = left.length + 1;
-        const columns = right.length + 1;
-        const table = Array.from({ length: rows }, function () {
-            return new Uint16Array(columns);
+        if (!left.length || !right.length) return [];
+
+        // Paragraph IDs are unique. Their LCS is therefore the longest
+        // increasing subsequence of right-side positions in left-side order.
+        // This avoids allocating an O(n*m) matrix for long Word documents.
+        const rightPositions = new Map();
+        right.forEach(function (value, index) {
+            rightPositions.set(value, index);
         });
 
-        for (let i = left.length - 1; i >= 0; i--) {
-            for (let j = right.length - 1; j >= 0; j--) {
-                table[i][j] = left[i] === right[j]
-                    ? table[i + 1][j + 1] + 1
-                    : Math.max(table[i + 1][j], table[i][j + 1]);
+        const candidates = [];
+        left.forEach(function (value) {
+            if (rightPositions.has(value)) {
+                candidates.push({
+                    value: value,
+                    position: rightPositions.get(value)
+                });
             }
-        }
+        });
+        if (!candidates.length) return [];
+
+        const tails = [];
+        const tailCandidateIndexes = [];
+        const previousIndexes = new Array(candidates.length).fill(-1);
+
+        candidates.forEach(function (candidate, index) {
+            let low = 0;
+            let high = tails.length;
+            while (low < high) {
+                const middle = (low + high) >>> 1;
+                if (tails[middle] < candidate.position) low = middle + 1;
+                else high = middle;
+            }
+            if (low > 0) previousIndexes[index] = tailCandidateIndexes[low - 1];
+            tails[low] = candidate.position;
+            tailCandidateIndexes[low] = index;
+        });
 
         const result = [];
-        let i = 0;
-        let j = 0;
-        while (i < left.length && j < right.length) {
-            if (left[i] === right[j]) {
-                result.push(left[i]);
-                i++;
-                j++;
-            } else if (table[i + 1][j] >= table[i][j + 1]) {
-                i++;
-            } else {
-                j++;
-            }
+        let cursor = tailCandidateIndexes[tails.length - 1];
+        while (cursor >= 0) {
+            result.push(candidates[cursor].value);
+            cursor = previousIndexes[cursor];
         }
+        result.reverse();
         return result;
     }
 
@@ -175,13 +192,10 @@
         if (!capture.paragraphs.length) {
             throw new Error("لم يعثر Word على فقرات قابلة للتنظيم في المستند.");
         }
+
         const totalCharacters = capture.paragraphs.reduce(function (sum, item) {
             return sum + String(item && item.text || "").length;
         }, 0);
-        if (capture.paragraphs.length > 220 || totalCharacters > 42000) {
-            throw new Error("المستند أطول من الحد الآمن لمراجعة بنيته دفعة واحدة. حدّد مهمة تنظيمية أضيق أو قسّمها إلى مراحل، ولم يُجر أي تعديل.");
-        }
-
         const modelParagraphs = capture.paragraphs.map(function (paragraph) {
             return {
                 paragraphId: String(paragraph.id || ""),
@@ -191,6 +205,41 @@
                     : String(paragraph.text || "")
             };
         });
+        const attachmentContent = JSON.stringify({
+            format: "researchtools-word-paragraphs-v1",
+            paragraphCount: modelParagraphs.length,
+            paragraphs: modelParagraphs
+        }, null, 2);
+        const useAttachment = attachmentContent.length > 10000;
+        const promptParts = [
+            "تعليمات الباحث:",
+            String(userInstruction || "").trim(),
+            ""
+        ];
+
+        if (useAttachment) {
+            promptParts.push(
+                "أُرفق ملف نصي باسم word-document-paragraphs.txt يتضمن جميع فقرات المستند ومعرّفاتها الثابتة بالترتيب الأصلي.",
+                "اقرأ الملف المرفق كاملًا، ولا تعتمد على عينة أو مقتطف منه.",
+                "إذا لم تتمكن من قراءة الملف كاملًا أو من معالجة جميع الفقرات في سياقك المتاح، فأعد سؤال استيضاح يشرح القيد ويقترح تقسيم العمل؛ لا تُنشئ خطة جزئية."
+            );
+        } else {
+            promptParts.push(
+                "فقرات المستند بالترتيب الحالي:",
+                "<<<BEGIN_PARAGRAPHS>>>",
+                attachmentContent,
+                "<<<END_PARAGRAPHS>>>"
+            );
+        }
+
+        promptParts.push(
+            "",
+            "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً.",
+            "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في الترتيب النهائي أو في قائمة الحذف.",
+            "لا تعِد كتابة نص فقرة موجودة؛ استخدم معرّفها حتى يبقى نصها وتنسيقها كما هما.",
+            "إذا لم تستطع معالجة المستند كله، فأعد status=clarify ولا تقدم خطة جزئية."
+        );
+
         return {
             systemPrompt: [
                 "أنت محرر أكاديمي يتولى تنظيم بنية مستند Word وفق تعليمات الباحث.",
@@ -203,24 +252,21 @@
                 "لا تحذف فقرة مقفلة، ولا تنقلها، ولا تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
                 "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
+                "اقرأ كامل ملف الفقرات المرفق عند وجوده، وتحقق من أنك عالجت جميع معرّفاته؛ لا تُخفِ العجز عن قراءة المستند كاملًا.",
                 "أعد JSON صالحًا فقط وفق الهيئة: {\"status\":\"ready\",\"mode\":\"structure\",\"paragraphs\":[{\"paragraphId\":\"p0001\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0002\"]}.",
-                "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
+                "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري أو تعذر معالجة المستند كاملًا، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
             ].join("\n"),
-            userPrompt: [
-                "تعليمات الباحث:",
-                String(userInstruction || "").trim(),
-                "",
-                "فقرات المستند بالترتيب الحالي:",
-                "<<<BEGIN_PARAGRAPHS>>>",
-                JSON.stringify(modelParagraphs),
-                "<<<END_PARAGRAPHS>>>",
-                "",
-                "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً."
-            ].join("\n"),
+            userPrompt: promptParts.join("\n"),
+            attachment: useAttachment ? {
+                fileName: "word-document-paragraphs.txt",
+                mimeType: "text/plain",
+                content: attachmentContent
+            } : null,
             revision: {
                 structural: true,
                 paragraphCount: modelParagraphs.length,
-                sourceCharacterCount: totalCharacters
+                sourceCharacterCount: totalCharacters,
+                usesTextAttachment: useAttachment
             }
         };
     }
@@ -291,8 +337,8 @@
             });
         });
 
-        if (finalParagraphs.length < 1 || finalParagraphs.length > 280) {
-            throw new Error("عدد الفقرات في البنية النهائية خارج الحد الآمن.");
+        if (finalParagraphs.length < 1) {
+            throw new Error("لا يمكن أن يخلو الترتيب النهائي من جميع الفقرات.");
         }
         sourceParagraphs.forEach(function (source) {
             const id = String(source.id || "");
