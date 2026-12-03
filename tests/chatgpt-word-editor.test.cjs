@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const revision = {
-  isRequest: text => /صحح|أعد صياغ|أضف|احذف/.test(text),
+  isRequest: text => /صحح|أعد صياغ|أضف|احذف|أعد ترتيب/.test(text),
+  isStructuralRequest: text => /أضف|أضِف|احذف|انقل|أعد ترتيب/.test(text),
   isCorrectionOnlyRequest: text => /صحح/.test(text) && !/صياغ/.test(text),
   getRecommendedChunkSize: () => 2600,
   splitText: (text, max) => {
@@ -14,6 +15,24 @@ const revision = {
     return chunks.length ? chunks : [value];
   },
   countParagraphsBefore: (text, offset) => (String(text).slice(0,offset).match(/\n/g)||[]).length,
+  buildStructureRequest: (capture, instruction) => ({
+    systemPrompt: "STRUCTURE PLAN",
+    userPrompt: "STRUCTURE_PLAN:" + instruction,
+    revision: {structural:true}
+  }),
+  parseStructureResponse: (answer, capture) => {
+    const payload = JSON.parse(answer);
+    if (payload.status === "clarify") return payload;
+    return {
+      ...payload,
+      text: payload.paragraphs.map(item => item.text || capture.paragraphs.find(p => p.id === item.paragraphId).text).join("\r\n"),
+      insertedParagraphCount: payload.paragraphs.filter(item => item.newParagraphId).length,
+      deletedParagraphCount: payload.deletedParagraphIds.length,
+      movedParagraphCount: 1,
+      movedParagraphIds: ["p0001"],
+      structureChanged: true
+    };
+  },
   buildRequest: (instruction, text, options) => ({
     systemPrompt: "Return a structured JSON result.",
     userPrompt: "TARGET:" + (options.targetPartId || "body") + "\n" + text,
@@ -55,6 +74,18 @@ const calls = [];
 global.ChatGPTWordBridge = {
   preparePrompt: async (prompt, options) => {
     calls.push({prompt,options});
+    if (prompt.includes("STRUCTURE_PLAN:")) {
+      return {answer:JSON.stringify({
+        status:"ready",
+        mode:"structure",
+        paragraphs:[
+          {paragraphId:"p0002"},
+          {newParagraphId:"new1",text:"فقرة مضافة."},
+          {paragraphId:"p0001"}
+        ],
+        deletedParagraphIds:[]
+      })};
+    }
     const target = prompt.match(/TARGET:([^\n]+)/)?.[1] || "body";
     const textMatch = prompt.match(/TARGET:[^\n]+\n([\s\S]*?)\n\nأعد الاستجابة/);
     const text = textMatch ? textMatch[1] : "";
@@ -101,6 +132,30 @@ async function main() {
   assert.ok(progress.length >= 2);
   assert.equal(result.documentRevision.applied,false);
   assert.equal(revision.applied,undefined);
+
+  const structuralCapture = {
+    id:"structure-test-2",
+    targetType:"document",
+    originalText:"فقرة أولى.\nفقرة ثانية.",
+    paragraphs:[
+      {id:"p0001",index:0,text:"فقرة أولى.",locked:false},
+      {id:"p0002",index:1,text:"فقرة ثانية.",locked:false}
+    ],
+    notes:[],
+    notesSupported:true
+  };
+  const structural = await editor.review("أعد ترتيب فقرات المستند وأضف فقرة جديدة",structuralCapture,{
+    wordChatId:"word-chat-1",
+    onProgress:update=>progress.push(update.progress)
+  });
+  assert.equal(structural.ready,true);
+  assert.equal(structural.documentRevision.mode,"structure");
+  assert.equal(structural.documentRevision.structureChanged,true);
+  assert.equal(structural.documentRevision.insertedParagraphCount,1);
+  assert.equal(structural.documentRevision.notes.length,0);
+  assert.equal(structural.documentRevision.applied,false);
+  assert.ok(calls[2].options.documentRevision===true);
+  assert.equal(calls[2].options.wordChatId,"word-chat-1");
   console.log("ChatGPT Word editor orchestration tests passed.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
