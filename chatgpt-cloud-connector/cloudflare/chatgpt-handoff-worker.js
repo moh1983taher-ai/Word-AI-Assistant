@@ -282,7 +282,11 @@ export default {
       const body = await request.json().catch(() => ({}));
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
-      if (prompt.length > 20000) return json({ error: "Prompt is too long" }, 413, origin);
+      if (prompt.length > 120000) {
+        return json({
+          error: "The prompt exceeds the 120,000-character single-message limit; it was not split or truncated."
+        }, 413, origin);
+      }
       const wordChatId = String(body.wordChatId || "").trim();
       if (!wordChatId) {
         return json({ error: "Word chat ID is required; the request was not queued." }, 400, origin);
