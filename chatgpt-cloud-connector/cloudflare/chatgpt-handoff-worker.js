@@ -42,6 +42,9 @@ let resultsTableReady = false;
 let progressTableReady = false;
 let sessionTablesReady = false;
 let attachmentTablesReady = false;
+// D1's documented maximum string/row size is 2 MB; keep a small margin
+// for the remaining job columns so the complete prompt is stored atomically.
+const MAX_JOB_PROMPT_BYTES = 1990000;
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -282,7 +285,12 @@ export default {
       const body = await request.json().catch(() => ({}));
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
-      if (prompt.length > 20000) return json({ error: "Prompt is too long" }, 413, origin);
+      const promptBytes = new TextEncoder().encode(prompt).byteLength;
+      if (promptBytes > MAX_JOB_PROMPT_BYTES) {
+        return json({
+          error: "يتجاوز نص الطلب حد التخزين الآمن لوسيط D1 (1.99 ميغابايت). لم يُقسَّم المستند ولم يُقتطع؛ خفّض حجم المستند المطلوب معالجته."
+        }, 413, origin);
+      }
       const wordChatId = String(body.wordChatId || "").trim();
       if (!wordChatId) {
         return json({ error: "Word chat ID is required; the request was not queued." }, 400, origin);
@@ -326,14 +334,21 @@ export default {
       } else {
         // D1 batch is atomic: the job cannot become visible to pollers unless its
         // Word chat context is committed in the same transaction.
-        await env.DB.batch([
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
-          ).bind(id, prompt, now, now),
-          env.DB.prepare(
-            "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
-          ).bind(id, wordChatId)
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_jobs (id,prompt,state,created_at,updated_at) VALUES (?,?, 'queued', ?, ?)"
+            ).bind(id, prompt, now, now),
+            env.DB.prepare(
+              "INSERT INTO chatgpt_handoff_job_context (job_id,word_chat_id) VALUES (?,?)"
+            ).bind(id, wordChatId)
+          ]);
+        } catch (error) {
+          console.error("Unable to queue complete ChatGPT handoff prompt:", error);
+          return json({
+            error: "تعذر حفظ الرسالة كاملة في وسيط ChatGPT؛ لم يُقسَّم المستند ولم يُقتطع. أعد المحاولة بعد التحقق من اتصال الوسيط."
+          }, 503, origin);
+        }
       }
       return json({
         jobId: id,

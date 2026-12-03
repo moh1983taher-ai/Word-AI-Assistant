@@ -68,8 +68,32 @@
     return null;
   }
 
-  function fillComposer(element, prompt) {
+  function composerTextAttachmentLabels(composer) {
+    const form = composer && composer.closest("form");
+    const scope = form || document;
+    const selectors = [
+      '[data-testid*="file" i]',
+      '[data-testid*="attachment" i]',
+      '[data-testid*="upload" i]',
+      '[aria-label*=".txt" i]',
+      '[title*=".txt" i]'
+    ];
+    const nodes = selectors.flatMap(selector =>
+      Array.from(scope.querySelectorAll(selector))
+    );
+    return Array.from(new Set(nodes.filter(isVisible).map(node => [
+      node.innerText,
+      node.textContent,
+      node.getAttribute("aria-label"),
+      node.getAttribute("title"),
+      node.getAttribute("data-testid")
+    ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim())
+      .filter(value => /\.txt(?:\b|$)|text file|ملف نصي|ملف txt/i.test(value))));
+  }
+
+  async function fillComposer(element, prompt) {
     if (!element || !prompt) throw new Error("لم يُعثر على مربع كتابة صالح في ChatGPT.");
+    const existingTextFiles = new Set(composerTextAttachmentLabels(element));
     element.focus();
 
     if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
@@ -100,8 +124,29 @@
     const visibleText = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
       ? element.value
       : (element.innerText || element.textContent);
-    if (!String(visibleText || "").includes(prompt)) {
-      throw new Error("لم يثبت نص السؤال داخل مربع كتابة ChatGPT.");
+    if (String(visibleText || "").includes(prompt)) return;
+
+    // ChatGPT may convert a very long pasted text into its own .txt attachment.
+    // Accept that native conversion only when a new text-file chip is visible
+    // and the composer has settled; never create or upload a file from this extension.
+    const nativeAttachmentReady = await waitForCondition(() => {
+      const form = element.closest("form");
+      const formText = String(form && form.innerText || "");
+      const uploadFailed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(formText);
+      const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(formText);
+      const progress = form && Array.from(form.querySelectorAll(
+        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
+      )).some(isVisible);
+      const newTextFile = composerTextAttachmentLabels(element)
+        .some(label => !existingTextFiles.has(label));
+      return newTextFile && !uploadFailed && !uploading && !progress &&
+        Boolean(findSendButton(element));
+    }, 30000);
+
+    if (!nativeAttachmentReady) {
+      throw new Error(
+        "لم يؤكد ChatGPT إدراج الرسالة كاملة أو تحويل النص تلقائيًا إلى مرفق TXT؛ لم يُرسل الطلب."
+      );
     }
   }
 
@@ -1037,7 +1082,7 @@
       composer = await ensureWordChatConversation(job, composer);
       if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       const before = snapshotAssistantMessages();
-      fillComposer(composer, prompt);
+      await fillComposer(composer, prompt);
       if (job.attachment) {
         showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
         const attachment = await downloadTextAttachment(job);
@@ -1059,7 +1104,7 @@
         composer,
         reportProgress,
         prompt,
-        job.attachment ? 900000 : RESPONSE_TIMEOUT_MS
+        prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),

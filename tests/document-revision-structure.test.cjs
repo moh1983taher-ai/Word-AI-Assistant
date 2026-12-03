@@ -100,14 +100,18 @@ function main() {
   );
   assert.equal(largeRequest.revision.paragraphCount, 230);
   assert.ok(largeRequest.revision.sourceCharacterCount > 42000);
-  assert.ok(largeRequest.attachment, "large documents must be sent as a TXT attachment");
-  assert.equal(largeRequest.attachment.fileName, "word-document-paragraphs.txt");
-  assert.equal(largeRequest.attachment.mimeType, "text/plain");
-  const largeFile = JSON.parse(largeRequest.attachment.content);
-  assert.equal(largeFile.paragraphs.length, 230);
-  assert.equal(largeFile.paragraphs[229].paragraphId, "p0230");
-  assert.ok(!largeRequest.userPrompt.includes("فقرة طويلة رقم"),
-    "large source text must not be placed inside the prompt body");
+  assert.equal(largeRequest.attachment, null,
+    "large structural documents must not rely on ChatGPT file uploads");
+  assert.equal(largeRequest.revision.usesInlineStructureData, true);
+  const largeData = JSON.parse(largeRequest.userPrompt
+    .split("<<<BEGIN_PARAGRAPHS>>>")[1]
+    .split("<<<END_PARAGRAPHS>>>")[0]);
+  assert.equal(largeData.paragraphs.length, 230);
+  assert.equal(largeData.paragraphs[229].paragraphId, "p0230");
+  assert.ok(largeRequest.userPrompt.includes("فقرة طويلة رقم 1"),
+    "the entire large document must be included in one prompt");
+  assert.ok(largeRequest.userPrompt.includes("فقرة طويلة رقم 230"),
+    "the final paragraph must not be omitted");
 
   const manyParagraphs = capture(Array.from({length: 350}, (_, index) => ({
     text: "محتوى الفقرة رقم " + (index + 1)
