@@ -92,7 +92,7 @@
                 end = start + text.length;
             }
 
-            const separatorMatch = source.slice(end).match(/^(?:\r\n|\r|\n)/);
+            const separatorMatch = source.slice(end).match(/^(?:\\r\\n|\\r|\\n)/);
             const separator = separatorMatch ? separatorMatch[0] : "";
             cursor = end + separator.length;
 
@@ -100,22 +100,38 @@
             const paragraphXml = DocumentRevisionPreflight.extractParagraphXml(ooxml);
             const hasTracked = Number(record.trackedChangesCount) > 0 ||
                 DocumentRevisionPreflight.hasTrackedChanges(ooxml);
-            const hasNoteReference = text.includes("\u0002") ||
-                /<w:(?:footnoteReference|endnoteReference)\b/i.test(ooxml);
-            const hasUnsupportedContent = /<w:(?:drawing|pict|object|hyperlink|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|txbxContent|altChunk|subDoc|customXml|smartTag|proofErr|footnoteReference|endnoteReference)\b|\br:(?:id|embed|link)=/i.test(ooxml);
+            const hasNoteReference = text.includes("\\u0002") ||
+                /<w:(?:footnoteReference|endnoteReference)\\b/i.test(ooxml);
+            // Anchors and position-bound structures must remain fixed.
+            const hasPositionSensitiveContent = /<w:(?:bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|fldChar|instrText|sdt|sectPr|altChunk|subDoc|permStart|permEnd)\\b/i.test(ooxml);
+            // Inline objects retain their relationships when the complete
+            // paragraph OOXML is moved inside this same document part.
+            const hasPreservableInlineContent = /<w:(?:drawing|pict|object|hyperlink|customXml|smartTag|txbxContent)\\b|\\br:(?:id|embed|link)=/i.test(ooxml);
             const isInTable = Number(record.tableNestingLevel) > 0;
             const overlapsProtectedRange = protectedItems.some(function (range) {
                 const rangeIndex = Number(range && range.paragraphIndex);
                 return rangeIndex === index ||
                     (Number(range && range.start) < end && Number(range && range.end) > start);
             });
-            const reasons = [];
-            if (hasTracked || overlapsProtectedRange) reasons.push("تغييرات متعقبة سابقة");
-            if (hasNoteReference) reasons.push("إحالة حاشية");
-            if (isInTable) reasons.push("فقرة داخل جدول");
-            if (hasUnsupportedContent) reasons.push("تنسيق أو عنصر مرتبط لا يمكن نقله بأمان");
-            if (!text.trim()) reasons.push("فقرة فارغة");
-            if (paragraphXml.length !== 1 || !ooxml) reasons.push("تعذر تثبيت بنية الفقرة بصيغة Word");
+
+            const fixedReasons = [];
+            const immutableReasons = [];
+            const deletionReasons = [];
+            if (hasTracked || overlapsProtectedRange) fixedReasons.push("تغييرات متعقبة سابقة");
+            if (hasNoteReference) fixedReasons.push("إحالة حاشية");
+            if (isInTable) fixedReasons.push("فقرة داخل جدول");
+            if (hasPositionSensitiveContent) fixedReasons.push("مرجع أو عنصر مرتبط بموضع الفقرة");
+            if (!text.trim()) fixedReasons.push("فقرة فارغة");
+            if (paragraphXml.length !== 1 || !ooxml) fixedReasons.push("تعذر تثبيت بنية الفقرة بصيغة Word");
+
+            if (hasPreservableInlineContent) {
+                immutableReasons.push("محتوى مضمّن يجب الحفاظ عليه");
+                deletionReasons.push("محتوى مضمّن يجب الحفاظ عليه");
+            }
+            if (fixedReasons.length) {
+                immutableReasons.push.apply(immutableReasons, fixedReasons);
+                deletionReasons.push.apply(deletionReasons, fixedReasons);
+            }
 
             return {
                 id: "p" + String(index + 1).padStart(4, "0"),
@@ -127,12 +143,19 @@
                 ooxml: ooxml,
                 paragraphXml: paragraphXml[0] || "",
                 paragraph: paragraph,
-                locked: reasons.length > 0,
-                lockReason: reasons.join("؛ "),
+                // locked is a fixed-position boundary. Inline content may be
+                // moved intact, but its text cannot be replaced or deleted.
+                locked: fixedReasons.length > 0,
+                lockReason: fixedReasons.join("؛ "),
+                textLocked: immutableReasons.length > 0,
+                textLockReason: immutableReasons.join("؛ "),
+                deleteLocked: deletionReasons.length > 0,
+                deleteLockReason: deletionReasons.join("؛ "),
                 tableNestingLevel: Number(record.tableNestingLevel) || 0
             };
         });
     }
+
 
     function longestCommonSubsequence(leftValues, rightValues) {
         const left = Array.isArray(leftValues) ? leftValues : [];
@@ -199,13 +222,27 @@
         }, 0);
         const modelParagraphs = capture.paragraphs.map(function (paragraph) {
             const locked = Boolean(paragraph.locked);
+            const textLocked = Boolean(paragraph.textLocked || locked);
+            const deleteLocked = Boolean(paragraph.deleteLocked || locked);
             const modelParagraph = {
                 paragraphId: String(paragraph.id || ""),
                 locked: locked,
-                text: String(paragraph.text || "").replace(/\u0002/g, "〔إحالة حاشية محفوظة〕")
+                textLocked: textLocked,
+                deleteLocked: deleteLocked,
+                text: String(paragraph.text || "").replace(/\\u0002/g, "〔إحالة حاشية محفوظة〕")
             };
             if (locked) {
-                modelParagraph.lockReason = String(paragraph.lockReason || "حماية بنية المستند");
+                modelParagraph.lockReason = String(paragraph.lockReason || "حماية موضع الفقرة");
+            }
+            if (textLocked) {
+                modelParagraph.textLockReason = String(
+                    paragraph.textLockReason || paragraph.lockReason || "يجب إبقاء نص الفقرة ومحتواها الأصلي"
+                );
+            }
+            if (deleteLocked) {
+                modelParagraph.deleteLockReason = String(
+                    paragraph.deleteLockReason || paragraph.lockReason || "يجب الحفاظ على الفقرة ومحتواها"
+                );
             }
             return modelParagraph;
         });
@@ -222,7 +259,11 @@
             "<<<BEGIN_PARAGRAPHS>>>",
             paragraphPayload,
             "<<<END_PARAGRAPHS>>>",
-            "هذه البيانات جزء من رسالة واحدة؛ عالجها كاملة ولا تطلب تقسيمها أو رفعها في ملف."
+            "هذه البيانات جزء من رسالة واحدة؛ عالجها كاملة ولا تطلب تقسيمها أو رفعها في ملف.",
+            "دلالة قيود الفقرات: locked=true يعني أن الفقرة ثابتة في موضعها، فلا تُعدّل ولا تُحذف ولا تُنقل ولا تعبرها الفقرات الأخرى.",
+            "textLocked=true يعني إبقاء نص الفقرة ومحتواها الداخلي كما هو تمامًا؛ يجوز نقل الفقرة كاملة فقط إذا كان locked=false، ولا يجوز إرسال text بديل لها.",
+            "deleteLocked=true يعني عدم حذف الفقرة، مع إمكان نقلها كاملة إذا كان locked=false وبقي نصها دون تغيير.",
+            "لا تعتبر textLocked أو deleteLocked وحدهما حدًا يمنع تحريك الفقرات من جانب إلى آخر؛ هذا القيد خاص بـ locked=true."
         ];
 
         const outputSchema = allowRewrite
@@ -251,9 +292,11 @@
                 "للحذف اذكر المعرّف في deletedParagraphIds ولا تضعه في paragraphs.",
                 "لإعادة الترتيب أخرج الفقرات الموجودة بترتيبها النهائي في paragraphs.",
                 "يجب أن يظهر كل معرّف فقرة أصلية مرة واحدة فقط، إما في paragraphs أو في deletedParagraphIds.",
-                "قد يظهر النص الكامل للفقرة المقفلة لفهم السياق فقط؛ هذا لا يمنح إذنًا بتعديله أو إعادة كتابته.",
-                "أعد معرّف الفقرة المقفلة وحده دون حقل text، وحافظ على موضعها وترتيبها، ولا تحذفها أو تنقلها أو تنقل فقرة من أحد جانبيها إلى الجانب الآخر.",
-                "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
+                "تعامل مع locked وtextLocked وdeleteLocked بوصفها قيودًا مستقلة محددة في بيانات كل فقرة.",
+                "للفقرة locked=true: أعد المعرّف وحده، ولا تعدّلها أو تحذفها أو تنقلها، ولا تجعل فقرة تعبر موضعها.",
+                "للفقرة textLocked=true: أعد المعرّف وحده دون text؛ يجوز نقلها كاملة فقط إن لم تكن locked، مع الحفاظ على النص والعناصر والتنسيق الأصلي.",
+                "للفقرة deleteLocked=true: لا تحذفها؛ ويجوز نقلها كاملة إن لم تكن locked ودون تغيير نصها.",
+                "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقيدة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
                 "اعتمد على جميع بيانات الفقرات المضمنة في هذه الرسالة، وتحقق من أنك عالجت جميع معرّفاتها؛ لا تُخفِ العجز عن معالجة المستند كاملًا.",
                 "أعد JSON صالحًا فقط وفق الهيئة: " + outputSchema + ".",
@@ -297,7 +340,10 @@
         deleted.forEach(function (id) {
             const source = sourceById.get(id);
             if (!source) throw new Error("تتضمن قائمة الحذف معرّف فقرة غير موجود في المستند.");
-            if (source.locked) throw new Error("رفض النظام حذف الفقرة المحمية " + id + " (" + String(source.lockReason || "حماية Word") + ").");
+            if (source.locked || source.deleteLocked) {
+                throw new Error("رفض النظام حذف الفقرة المحمية " + id + " (" +
+                    String(source.deleteLockReason || source.lockReason || "يجب الحفاظ على الفقرة") + ").");
+            }
         });
 
         const finalParagraphs = [];
@@ -314,8 +360,8 @@
                 if (hasText && !allowRewrite) {
                     throw new Error("لا يجوز إعادة كتابة نص فقرة أصلية في وضع التنظيم البنيوي؛ استخدم وضع التحرير المشترك.");
                 }
-                if (hasText && source.locked) {
-                    throw new Error("لا يجوز تعديل نص الفقرة المحمية " + sourceId + ".");
+                if (hasText && (source.locked || source.textLocked)) {
+                    throw new Error("لا يجوز تعديل نص الفقرة المحمية " + sourceId + "؛ يجب الحفاظ على نصها ومحتواها الأصلي.");
                 }
                 if (seenSource.has(sourceId)) throw new Error("تكرر معرّف الفقرة " + sourceId + " في الترتيب النهائي.");
                 if (deleted.includes(sourceId)) throw new Error("أُدرجت الفقرة نفسها في قائمة الحذف والترتيب النهائي.");
@@ -2407,7 +2453,9 @@
         deletedIds.forEach(function (id) {
             const source = sourceById.get(id);
             if (!source) throw new Error("تتضمن خطة التطبيق فقرة غير موجودة: " + id);
-            if (source.locked) throw new Error("لا يمكن حذف الفقرة المحمية " + id + ".");
+            if (source.locked || source.deleteLocked) {
+                throw new Error("لا يمكن حذف الفقرة المحمية " + id + "؛ يجب الحفاظ على الفقرة ومحتواها.");
+            }
         });
 
         const finalParagraphs = revision.paragraphs.map(function (item) {
@@ -2417,8 +2465,8 @@
                     throw new Error("تغيرت هوية إحدى الفقرات في خطة التطبيق؛ أُوقف التنفيذ.");
                 }
                 const text = typeof item.text === "string" ? item.text : source.text;
-                if (source.locked && text !== source.text) {
-                    throw new Error("لا يمكن تعديل الفقرة المحمية " + source.id + ".");
+                if ((source.locked || source.textLocked) && text !== source.text) {
+                    throw new Error("لا يمكن تعديل نص الفقرة المحمية " + source.id + "؛ يجب الحفاظ على محتواها الأصلي.");
                 }
                 if (typeof text !== "string" || /[\r\n\u0002]/.test(text) ||
                     /\[\[WB_KEEP_/i.test(text)) {
