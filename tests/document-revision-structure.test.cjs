@@ -128,7 +128,7 @@ function main() {
   expectRejected(response([
     { paragraphId: "p0002" },
     { paragraphId: "p0001", text: "فقرة الرابط بعد فقد عنصره." }
-  ], []), richContent, /لا يجوز تعديل نص الفقرة المحمية/);
+  ], []), richContent, /لا يجوز تعديل نص الفقرة المحمية/, {allowRewrite:true});
   expectRejected(response([
     { paragraphId: "p0002" }
   ], ["p0001"]), richContent, /رفض النظام حذف الفقرة المحمية/);
