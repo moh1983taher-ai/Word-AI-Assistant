@@ -54,9 +54,42 @@ function main() {
   assert.equal(request.revision.structural, true);
   assert.ok(request.userPrompt.includes("p0001"));
   assert.ok(request.userPrompt.includes("p0004"));
-  assert.ok(request.userPrompt.includes("فقرة محمية"));
-  assert.ok(!request.userPrompt.includes("فقرة ثابتة ذات تغييرات متعقبة."));
+  assert.ok(request.userPrompt.includes("فقرة ثابتة ذات تغييرات متعقبة."),
+    "locked paragraph text should be available to the model as read-only context");
+  const lockedPayload = JSON.parse(request.userPrompt.split("<<<BEGIN_PARAGRAPHS>>>")[1]
+    .split("<<<END_PARAGRAPHS>>>")[0]);
+  assert.equal(lockedPayload.paragraphs[3].locked, true);
+  assert.equal(lockedPayload.paragraphs[3].lockReason, "تغييرات متعقبة سابقة");
+  assert.equal(lockedPayload.paragraphs[3].text, "فقرة ثابتة ذات تغييرات متعقبة.");
+  assert.match(request.systemPrompt, /للفهم السياق فقط/);
   assert.equal(request.attachment, null, "short documents should remain inline");
+
+  expectRejected(response([
+    { paragraphId: "p0001" },
+    { paragraphId: "p0002" },
+    { paragraphId: "p0003" },
+    { paragraphId: "p0004", text: "نص بديل غير مسموح" }
+  ], []), source, /لا يجوز إعادة كتابة نص فقرة أصلية/);
+
+  const allLocked = capture([
+    { text: "فقرة محمية أولى ذات محتوى.", locked: true, lockReason: "إحالة حاشية" },
+    { text: "فقرة محمية ثانية ذات محتوى.", locked: true, lockReason: "فقرة داخل جدول" }
+  ]);
+  const allLockedRequest = revision.buildStructureRequest(
+    allLocked,
+    "أضف فقرة توضيحية بعد الفقرة الأولى."
+  );
+  const allLockedPayload = JSON.parse(allLockedRequest.userPrompt.split("<<<BEGIN_PARAGRAPHS>>>")[1]
+    .split("<<<END_PARAGRAPHS>>>")[0]);
+  assert.equal(allLockedPayload.paragraphs[0].text, "فقرة محمية أولى ذات محتوى.");
+  assert.equal(allLockedPayload.paragraphs[1].text, "فقرة محمية ثانية ذات محتوى.");
+  const addAroundLocked = revision.parseStructureResponse(response([
+    { paragraphId: "p0001" },
+    { newParagraphId: "new-context", text: "توضيح جديد في الموضع الآمن." },
+    { paragraphId: "p0002" }
+  ], []), allLocked);
+  assert.equal(addAroundLocked.insertedParagraphCount, 1,
+    "new paragraphs may be added without rewriting locked paragraphs");
 
   const largeSource = capture(Array.from({length: 230}, (_, index) => ({
     text: "فقرة طويلة رقم " + (index + 1) + " تتضمن شرحًا بحثيًا متكررًا لاختبار المستندات التي تتجاوز السقف السابق. ".repeat(3)
