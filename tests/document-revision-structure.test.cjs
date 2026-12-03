@@ -151,7 +151,7 @@ function main() {
   assert.deepEqual(parsed.deletedParagraphIds, ["p0002"]);
   assert.deepEqual(parsed.movedParagraphIds, ["p0001"]);
   assert.equal(parsed.text,
-    "مشكلة البحث وأهميتها.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
+    "تتناول الدراسة مشكلة البحث وأهميتها في ضوء مستجدات الموضوع.\r\nتهدف هذه الدراسة إلى بيان المسألة وتحليل أبعادها.\r\nمقدمة الدراسة.\r\nفقرة ثابتة ذات تغييرات متعقبة.");
 
   expectRejected(response([
     { paragraphId: "p0001" },
