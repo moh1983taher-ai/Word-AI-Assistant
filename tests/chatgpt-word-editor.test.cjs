@@ -17,8 +17,9 @@ const revision = {
   countParagraphsBefore: (text, offset) => (String(text).slice(0,offset).match(/\n/g)||[]).length,
   buildStructureRequest: (capture, instruction, options) => ({
     systemPrompt: "STRUCTURE PLAN",
-    userPrompt: "STRUCTURE_PLAN:" + (options && options.allowRewrite ? "COMBINED:" : "") + instruction,
-    attachment: {fileName:"word-document-paragraphs.txt",mimeType:"text/plain",content:"sample TXT content"},
+    userPrompt: "STRUCTURE_PLAN:" + (options && options.allowRewrite ? "COMBINED:" : "") +
+      instruction + "\n" + JSON.stringify(capture.paragraphs),
+    attachment: null,
     revision: {structural:true,allowRewrite:Boolean(options && options.allowRewrite)}
   }),
   parseStructureResponse: (answer, capture) => {
@@ -164,8 +165,9 @@ async function main() {
   assert.equal(structural.documentRevision.applied,false);
   assert.ok(calls[2].options.documentRevision===true);
   assert.equal(calls[2].options.wordChatId,"word-chat-1");
-  assert.equal(calls[2].options.attachment.fileName,"word-document-paragraphs.txt");
-  assert.equal(calls[2].options.attachment.mimeType,"text/plain");
+  assert.equal(calls[2].options.attachment,undefined);
+  assert.ok(calls[2].prompt.includes("فقرة أولى."));
+  assert.ok(calls[2].prompt.includes("STRUCTURE_PLAN:"));
 
   const combinedCapture = {
     ...structuralCapture,
