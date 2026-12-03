@@ -144,7 +144,11 @@ has(background, "/result");
 
 has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
-has(contentScript, "fillComposer(composer, prompt)");
+has(contentScript, "await fillComposer(composer, prompt)");
+has(contentScript, "function composerTextAttachmentLabels(composer)");
+has(contentScript, "ChatGPT may convert a very long pasted text into its own .txt attachment");
+has(worker, "const MAX_JOB_PROMPT_BYTES = 1990000");
+has(worker, "new TextEncoder().encode(prompt).byteLength");
 has(contentScript, "sendButton.click()");
 has(contentScript, "prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
 has(contentScript, "waitForAssistantResponse(");
