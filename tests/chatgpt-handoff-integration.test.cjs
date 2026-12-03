@@ -75,6 +75,7 @@ has(taskpane, "documentRevision: details.documentRevision");
 has(webpack, "chatgpt-word-editor.js");
 lacks(bridge, "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب");
 lacks(bridge, "const routedPrompt");
+has(bridge, 'body: JSON.stringify({ prompt: text, wordChatId, attachment })');
 lacks(bridge, 'MAX_PROMPT_CHARS');
 has(revision, "أضف|اضف|إضافة|أدرج|احذف|حذف|استبدل|استبدال");
 has(revision, "function isStructuralRequest(value)");
