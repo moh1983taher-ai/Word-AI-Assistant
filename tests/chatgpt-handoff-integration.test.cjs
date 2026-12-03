@@ -92,7 +92,7 @@ has(contentScript, "waitForAssistantResponse(before, composer, reportProgress, p
 has(contentScript, 'function isGenerating(composer)');
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
-has(contentScript, "تم رصد نص الإجابة، لكنه ظل يتغير ولم يستقر");
+has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
 has(contentScript, "CHATGPT_HANDOFF_RESULT");
