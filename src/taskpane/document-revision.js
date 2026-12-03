@@ -2321,7 +2321,11 @@
                         index: item.index,
                         text: item.text,
                         locked: item.locked,
-                        lockReason: item.lockReason
+                        lockReason: item.lockReason,
+                        textLocked: item.textLocked,
+                        textLockReason: item.textLockReason,
+                        deleteLocked: item.deleteLocked,
+                        deleteLockReason: item.deleteLockReason
                     };
                 }) : []
             };
