@@ -67,7 +67,12 @@ has(routing, "documentRevision: chatgptOutcome.value && chatgptOutcome.value.doc
 has(taskpane, "documentRevision: details.documentRevision");
 has(webpack, "chatgpt-word-editor.js");
 has(bridge, "settings.documentRevision === true");
-has(revision, "أضف|اضف|إضافة|احذف|حذف|استبدل|استبدال");
+has(revision, "أضف|اضف|إضافة|أدرج|احذف|حذف|استبدل|استبدال");
+has(revision, "function isStructuralRequest(value)");
+has(revision, "function applyStructure(revision)");
+has(routing, "structural: isStructuralRequest");
+has(wordEditor, "async function reviewStructure");
+has(taskpane, "معاينة ترتيب الفقرات");
 
 has(routing, "### إجابة ChatGPT");
 has(routing, "ينتظر عودة الإجابة إلى أدوات الباحث");
