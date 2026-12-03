@@ -110,8 +110,8 @@ async function main() {
   );
   assert.equal(correctedRoute.documentRevision.planMode,"combined");
   assert.equal(editorCalls[2].kind,"combined");
-  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
-  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("prepare_combined_revision"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 2].prompt.includes("أعد تقييم الاختيار"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 2].prompt.includes("prepare_combined_revision"));
 
   // A normal question can finish without capturing or editing Word.
   answers = ["<FINAL>هذا سؤال لا يحتاج إلى قراءة المستند.</FINAL>"];
