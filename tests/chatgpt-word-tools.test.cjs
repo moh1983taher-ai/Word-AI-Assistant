@@ -55,7 +55,7 @@ async function main() {
   assert.ok(tools.tools.find(item => item.name === "prepare_text_revision")
     .description.includes("تحسين وضوح الحجة والترابط"));
   assert.ok(tools.tools.find(item => item.name === "prepare_structure_revision")
-    .description.includes("لا يُعد تغييرًا بنيويًا"));
+    .description.includes("لا تستخدمها لمجرد تحسين الترابط"));
   assert.ok(tools.tools.find(item => item.name === "prepare_combined_revision")
     .description.includes("لا تستخدم إلا إذا طلب الباحث صراحة"));
   assert.ok(!tools.tools.some(item => item.name === "apply_revision"),
