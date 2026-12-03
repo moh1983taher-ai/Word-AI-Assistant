@@ -2381,8 +2381,11 @@
             });
 
             try {
-                await context.sync();
+                // Once Office commands have been queued, a failed sync may still
+                // leave a partial result. Mark the operation conservatively until
+                // inserted paragraphs are verified or explicitly rolled back.
                 mutationStarted = insertedObjects.length > 0;
+                await context.sync();
                 const invalidInsertion = insertedObjects.find(function (item) {
                     return stripWordParagraphTerminator(item.object.text) !== item.expectedText;
                 });
@@ -2407,8 +2410,8 @@
                     sourceById.get(id).paragraph.delete();
                 });
                 if (deletedIds.length || movedIds.length) {
-                    await context.sync();
                     mutationStarted = true;
+                    await context.sync();
                 }
 
                 const updatedItems = await loadOfficeCollectionItems(
