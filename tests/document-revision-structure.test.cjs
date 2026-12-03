@@ -14,7 +14,11 @@ function capture(paragraphs) {
       index,
       text: item.text,
       locked: Boolean(item.locked),
-      lockReason: item.lockReason || ""
+      lockReason: item.lockReason || "",
+      textLocked: Boolean(item.textLocked),
+      textLockReason: item.textLockReason || "",
+      deleteLocked: Boolean(item.deleteLocked),
+      deleteLockReason: item.deleteLockReason || ""
     }))
   };
 }
@@ -61,7 +65,7 @@ function main() {
   assert.equal(lockedPayload.paragraphs[3].locked, true);
   assert.equal(lockedPayload.paragraphs[3].lockReason, "تغييرات متعقبة سابقة");
   assert.equal(lockedPayload.paragraphs[3].text, "فقرة ثابتة ذات تغييرات متعقبة.");
-  assert.match(request.systemPrompt, /لفهم السياق فقط/);
+  assert.match(request.systemPrompt, /textLocked=true/);
   assert.equal(request.attachment, null, "short documents should remain inline");
 
   expectRejected(response([
@@ -90,6 +94,59 @@ function main() {
   ], []), allLocked);
   assert.equal(addAroundLocked.insertedParagraphCount, 1,
     "new paragraphs may be added without rewriting locked paragraphs");
+
+  // Inline rich content can be moved intact, but its text and object must
+  // not be rewritten or deleted. A spelling-proofing marker is not a lock.
+  const richContent = capture([
+    {
+      text: "فقرة تحتوي على رابط.",
+      textLocked: true,
+      deleteLocked: true,
+      textLockReason: "محتوى مضمّن يجب الحفاظ عليه",
+      deleteLockReason: "محتوى مضمّن يجب الحفاظ عليه"
+    },
+    { text: "فقرة عادية." }
+  ]);
+  const richRequest = revision.buildStructureRequest(
+    richContent,
+    "انقل الفقرة الثانية قبل الأولى مع المحافظة على عناصرها."
+  );
+  const richPayload = JSON.parse(richRequest.userPrompt.split("<<<BEGIN_PARAGRAPHS>>>")[1]
+    .split("<<<END_PARAGRAPHS>>>")[0]);
+  assert.equal(richPayload.paragraphs[0].locked, false);
+  assert.equal(richPayload.paragraphs[0].textLocked, true);
+  assert.equal(richPayload.paragraphs[0].deleteLocked, true);
+  assert.match(richRequest.systemPrompt, /textLocked=true/);
+  assert.match(richRequest.systemPrompt, /deleteLocked=true/);
+
+  const movedRichContent = revision.parseStructureResponse(response([
+    { paragraphId: "p0002" },
+    { paragraphId: "p0001" }
+  ], []), richContent);
+  assert.equal(movedRichContent.movedParagraphCount, 1,
+    "a rich-content paragraph may move as a complete unchanged OOXML unit");
+  expectRejected(response([
+    { paragraphId: "p0002" },
+    { paragraphId: "p0001", text: "فقرة الرابط بعد فقد عنصره." }
+  ], []), richContent, /لا يجوز تعديل نص الفقرة المحمية/, {allowRewrite:true});
+  expectRejected(response([
+    { paragraphId: "p0002" }
+  ], ["p0001"]), richContent, /رفض النظام حذف الفقرة المحمية/);
+
+  const fixedAnchor = capture([
+    {
+      text: "فقرة مرتبطة بمرجع موضعي.",
+      locked: true,
+      textLocked: true,
+      deleteLocked: true,
+      lockReason: "مرجع أو عنصر مرتبط بموضع الفقرة"
+    },
+    { text: "فقرة أخرى." }
+  ]);
+  expectRejected(response([
+    { paragraphId: "p0002" },
+    { paragraphId: "p0001" }
+  ], []), fixedAnchor, /لا يمكن نقل فقرة عبر حدّ الفقرة المحمية/);
 
   const largeSource = capture(Array.from({length: 230}, (_, index) => ({
     text: "فقرة طويلة رقم " + (index + 1) + " تتضمن شرحًا بحثيًا متكررًا لاختبار المستندات التي تتجاوز السقف السابق. ".repeat(3)
