@@ -6,7 +6,6 @@
   const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1500;
-  const MAX_PROMPT_CHARS = 120000;
   // Keep Word's deadline slightly longer than the extension's response timeout.
   // Large single-message Word prompts may require a longer model response.
   const MAX_WAIT_MS = 960000;
@@ -125,13 +124,6 @@
     if (!text) throw new Error("اكتب السؤال أولًا.");
     // Send only the request prepared by the caller. Do not append a global
     // connected-app instruction to unrelated tasks such as document editing.
-    if (text.length > MAX_PROMPT_CHARS) {
-      throw new Error(
-        "يتجاوز الطلب سعة الإرسال في رسالة واحدة (" +
-        MAX_PROMPT_CHARS.toLocaleString("en-US") +
-        " حرف). لم يُقسَّم المحتوى أو يُرسل على أجزاء."
-      );
-    }
     const wordChatId = String(settings.wordChatId || "").trim();
     if (!wordChatId) {
       throw new Error("تعذر تحديد محادثة Word المرتبطة بهذا السؤال؛ لم يُرسل الطلب. أعد تحميل أدوات الباحث ثم أعد المحاولة.");
