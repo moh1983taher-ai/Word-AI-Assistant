@@ -2427,7 +2427,15 @@
                 if (!source || deletedIds.includes(source.id)) {
                     throw new Error("تغيرت هوية إحدى الفقرات في خطة التطبيق؛ أُوقف التنفيذ.");
                 }
-                return { paragraphId: source.id, text: source.text, isNew: false };
+                const text = typeof item.text === "string" ? item.text : source.text;
+                if (source.locked && text !== source.text) {
+                    throw new Error("لا يمكن تعديل الفقرة المحمية " + source.id + ".");
+                }
+                if (typeof text !== "string" || /[\\r\\n\\u0002]/.test(text) ||
+                    /\\[\\[WB_KEEP_/i.test(text)) {
+                    throw new Error("نص الفقرة المعدلة غير صالح؛ أُوقف التطبيق.");
+                }
+                return { paragraphId: source.id, text: text, isNew: false };
             }
             if (!item || !item.newParagraphId || typeof item.text !== "string" ||
                 !String(item.text).trim() || /[\r\n\u0002]/.test(item.text) ||
@@ -2682,11 +2690,11 @@
                     actualTexts.some(function (text, index) { return text !== expectedTexts[index]; })) {
                     throw new Error("لم تتطابق بنية Word بعد التطبيق مع المعاينة؛ أوقف النظام أي متابعة تلقائية.");
                 }
-                appliedCount = deletedIds.length + movedIds.length * 2 + insertedCount;
+                appliedCount = deletedIds.length + (movedIds.length + rewrittenIds.length) * 2 + insertedCount;
             } catch (error) {
                 if (mutationStarted) {
                     error.partialApply = true;
-                    error.changedParts = appliedCount || deletedIds.length + movedIds.length * 2 + insertedCount;
+                    error.changedParts = appliedCount || deletedIds.length + (movedIds.length + rewrittenIds.length) * 2 + insertedCount;
                 }
                 throw error;
             }
