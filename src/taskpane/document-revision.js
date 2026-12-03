@@ -2435,8 +2435,8 @@
                 if (source.locked && text !== source.text) {
                     throw new Error("لا يمكن تعديل الفقرة المحمية " + source.id + ".");
                 }
-                if (typeof text !== "string" || /[\\r\\n\\u0002]/.test(text) ||
-                    /\\[\\[WB_KEEP_/i.test(text)) {
+                if (typeof text !== "string" || /[\r\n\u0002]/.test(text) ||
+                    /\[\[WB_KEEP_/i.test(text)) {
                     throw new Error("نص الفقرة المعدلة غير صالح؛ أُوقف التطبيق.");
                 }
                 return { paragraphId: source.id, text: text, isNew: false };
