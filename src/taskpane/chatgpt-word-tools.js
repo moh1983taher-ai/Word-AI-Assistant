@@ -141,14 +141,9 @@
   }
 
   function buildInitialPrompt(instruction) {
-    return [
-      "تعليمات مشروع مساعد Word وسجل أدواته مهيآن مسبقًا في هذه المحادثة؛ اعتمد عليهما ولا تطلب إعادة تعريف الأدوات.",
-      "",
-      "مهمة الباحث:",
-      String(instruction || "").trim(),
-      "",
-      "افهم المهمة كاملة، ثم استدع الأدوات اللازمة وفق بروتوكول المشروع، أو أجب مباشرة إذا لم تتطلب المهمة استخدام Word."
-    ].join("\n");
+    // Project instructions and the Word tool registry are persistent context.
+    // Send the researcher's request verbatim; do not wrap it in another prompt.
+    return String(instruction || "").trim();
   }
 
   function buildStructureChoiceValidationPrompt(instruction) {
