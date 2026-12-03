@@ -144,6 +144,8 @@ has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 has(bridge, "settings.wordChatId");
 has(bridge, "Word chat ID is required");
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
+has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
+has(bridge, "accepted.wordChatId");
 has(bridge, "wordChatId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
