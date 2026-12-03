@@ -20,19 +20,19 @@
     }),
     Object.freeze({
       name: "prepare_text_revision",
-      description: "إعداد معاينة لتصحيح النص أو تدقيقه أو إعادة صياغته مع المحافظة على عدد الفقرات والحواشي.",
+      description: "المسار الافتراضي لمراجعة النصوص القائمة: التصحيح اللغوي والإملائي، والتدقيق الأكاديمي، وإعادة الصياغة، وتحسين وضوح الحجة والترابط والانتقالات بين الفقرات دون تغيير ترتيب الفقرات أو إضافتها أو حذفها. استخدمها ما لم يطلب الباحث تغييرًا بنيويًا صريحًا.",
       arguments: {
         scope: { type: "string", enum: ["auto", "selection", "document"] }
       }
     }),
     Object.freeze({
       name: "prepare_structure_revision",
-      description: "إعداد معاينة للتغييرات البنيوية وحدها، عندما يطلب الباحث صراحةً إبقاء نص جميع الفقرات الموجودة كما هو حرفيًا. لا تستخدمها إذا طلب تعديل نص فقرة قائمة.",
+      description: "إعداد معاينة للتغييرات البنيوية وحدها عندما يطلب الباحث صراحة إضافة فقرات أو حذفها أو نقلها أو إعادة ترتيبها، مع إبقاء نص الفقرات القائمة كما هو. لا تستخدمها لمجرد تحسين الترابط أو الانتقالات أو تسلسل العرض.",
       arguments: {}
     }),
     Object.freeze({
       name: "prepare_combined_revision",
-      description: "أداة التحرير الموحدة التي تجمع إعادة صياغة الفقرات القائمة غير المحمية مع الإضافة أو الحذف أو النقل أو إعادة الترتيب؛ استخدمها عندما يتضمن الطلب أي تعديل للنص إلى جانب تغيير البنية.",
+      description: "أداة مركبة لا تستخدم إلا إذا طلب الباحث صراحة تغييرًا بنيويًا (إضافة أو حذف أو نقل أو إعادة ترتيب فقرات) إلى جانب تحرير نص الفقرات القائمة. تحسين الترابط أو الانتقالات أو البناء الحجاجي داخل النص لا يُعد تغييرًا بنيويًا؛ في هذه الحالة استخدم prepare_text_revision.",
       arguments: {}
     })
   ]);
@@ -125,7 +125,11 @@
           index: Number(item.index) || 0,
           text: String(item.text || "").replace(/\u0002/g, "[موضع إحالة حاشية محفوظة]"),
           locked: Boolean(item.locked),
-          lockReason: String(item.lockReason || "")
+          lockReason: String(item.lockReason || ""),
+          textLocked: Boolean(item.textLocked || item.locked),
+          textLockReason: String(item.textLockReason || item.lockReason || ""),
+          deleteLocked: Boolean(item.deleteLocked || item.locked),
+          deleteLockReason: String(item.deleteLockReason || item.lockReason || "")
         };
       })
     };
@@ -146,24 +150,27 @@
     return String(instruction || "").trim();
   }
 
-  function buildStructureChoiceValidationPrompt(instruction) {
+  function buildStructureChoiceValidationPrompt(instruction, selectedTool) {
     return [
       "راجع قرار اختيار أداة Word قبل تنفيذ أي تعديل.",
+      "أداة النموذج المبدئية: " + String(selectedTool || "غير محددة"),
       "طلب الباحث الأصلي كاملًا:",
       String(instruction || "").trim(),
       "",
-      "الاختيار الأول هو prepare_structure_revision. هذه الأداة تغيّر بنية الفقرات فقط، وتحافظ على نص كل فقرة موجودة حرفيًا، ولا تستطيع إعادة صياغته.",
-      "أعد تقييم الاختيار استنادًا إلى مقصد الباحث كاملًا:",
-      "إذا كان الطلب يتضمن تعديل نص فقرة موجودة إلى جانب الإضافة أو الحذف أو النقل أو إعادة الترتيب، فاختر prepare_combined_revision.",
-      "إذا كان الطلب يقتصر على التغييرات البنيوية ويشترط بقاء نص الفقرات الموجودة كما هو، فأبقِ prepare_structure_revision.",
-      "لا تعتمد على فعل منفرد أو كلمة مفتاحية؛ تحقّق من أن الاختيار يغطي جميع أجزاء الطلب.",
+      "ميّز بين تحرير النص وتغيير بنية المستند على أساس مقصد الباحث لا على أساس الكلمات العامة.",
+      "تحسين الترابط بين الفقرات، والانتقالات، وتسلسل الحجج، وبناء المقدمات والخواتيم داخل النص القائم هو تحرير نصي فقط، حتى لو وصف الباحث المهمة بأنها مراجعة أكاديمية شاملة.",
+      "اختر prepare_text_revision إذا لم يطلب الباحث صراحة إضافة فقرة أو حذفها أو نقلها أو إعادة ترتيب مواضع الفقرات. يشمل ذلك التصحيح والتدقيق وإعادة الصياغة وتحسين الترابط.",
+      "اختر prepare_structure_revision إذا اقتصر الطلب صراحة على إضافة أو حذف أو نقل أو إعادة ترتيب الفقرات، مع إبقاء نصوص الفقرات القائمة كما هي.",
+      "اختر prepare_combined_revision فقط إذا طلب الباحث تحرير نص الفقرات القائمة، وطلب معه صراحةً واحدًا أو أكثر من التغييرات البنيوية المذكورة.",
+      "لا تعتبر عبارة راجع البحث، أو حسّن البناء، أو اضبط الترابط، أو اجعل العرض متماسكًا طلبًا بنيويًا ما لم يطلب الباحث تغيير مواضع الفقرات أو عددها.",
+      "إذا كان المطلوب مراجعة البحث كاملًا فاجعل scope=document؛ ولا تستخدم scope=selection إلا إذا حدد الباحث النص أو الفقرة صراحة.",
       "",
-      "أخرج استدعاء أداة واحدًا فقط، واختر أحد المثالين التاليين:",
-      "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
-      "أو",
+      "أخرج استدعاء أداة واحدًا فقط، واختر أحد الأمثلة التالية بحسب الطلب:",
+      "<TOOL_CALL>{\"name\":\"prepare_text_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
       "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>",
+      "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
       "لا تشرح ولا تنفّذ أي تعديل هنا."
-    ].join("\n");
+    ].join("\\n");
   }
 
   function stripFence(value) {
@@ -305,14 +312,15 @@
         throw new Error("اختار ChatGPT أداة غير موجودة في سجل أدوات Word: " + decision.name);
       }
 
-      if (decision.name === "prepare_structure_revision") {
-        report(settings, "يتحقق ChatGPT من أن أداة التنظيم وحدها تغطي طلب الباحث كاملًا…");
+      if (decision.name === "prepare_structure_revision" ||
+          decision.name === "prepare_combined_revision") {
+        report(settings, "يتحقق ChatGPT من أن مسار التحرير المختار يطابق طلب الباحث، ويميز بين تحرير النص وتغيير البنية…");
         const verification = await services.bridge.preparePrompt(
-          buildStructureChoiceValidationPrompt(text),
+          buildStructureChoiceValidationPrompt(text, decision.name),
           { wordChatId: wordChatId, onProgress: settings.onProgress }
         );
         const verifiedAnswer = String(verification && verification.answer || "").trim();
-        if (!verifiedAnswer) throw new Error("لم يؤكد ChatGPT ملاءمة أداة التنظيم قبل تنفيذها.");
+        if (!verifiedAnswer) throw new Error("لم يؤكد ChatGPT ملاءمة أداة Word قبل تنفيذ التحرير.");
         const verifiedDecision = parseAgentResponse(verifiedAnswer);
         if (verifiedDecision.type === "final") {
           return {
@@ -321,8 +329,8 @@
             documentRevision: null
           };
         }
-        if (!["prepare_structure_revision", "prepare_combined_revision"].includes(verifiedDecision.name)) {
-          throw new Error("لم يؤكد ChatGPT اختيار أداة مناسبة للتنظيم البنيوي؛ أوقف التنفيذ دون تعديل المستند.");
+        if (!["prepare_text_revision", "prepare_structure_revision", "prepare_combined_revision"].includes(verifiedDecision.name)) {
+          throw new Error("لم يؤكد ChatGPT اختيار أداة Word المناسبة؛ أوقف التنفيذ دون تعديل المستند.");
         }
         decision = verifiedDecision;
         tool = TOOL_CATALOG.find(function (item) { return item.name === decision.name; });
