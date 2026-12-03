@@ -52,10 +52,12 @@ const tools = require(path.join(__dirname,"..","src","taskpane","chatgpt-word-to
 
 async function main() {
   assert.ok(tools.tools.some(item => item.name === "prepare_combined_revision"));
+  assert.ok(tools.tools.find(item => item.name === "prepare_text_revision")
+    .description.includes("تحسين وضوح الحجة والترابط"));
   assert.ok(tools.tools.find(item => item.name === "prepare_structure_revision")
-    .description.includes("لا تستخدمها إذا طلب تعديل نص فقرة قائمة"));
+    .description.includes("لا يُعد تغييرًا بنيويًا"));
   assert.ok(tools.tools.find(item => item.name === "prepare_combined_revision")
-    .description.includes("أداة التحرير الموحدة"));
+    .description.includes("لا تستخدم إلا إذا طلب الباحث صراحة"));
   assert.ok(!tools.tools.some(item => item.name === "apply_revision"),
     "there must be no model-accessible direct-apply tool");
 
@@ -92,6 +94,7 @@ async function main() {
 
   // A compound request is routed by the model to one unified preview.
   answers = [
+    "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
     "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>"
   ];
   const combined = await tools.assist(
@@ -102,6 +105,29 @@ async function main() {
   assert.equal(editorCalls[1].kind,"combined");
   assert.equal(captureCalls[1].scope,"document");
   assert.equal(captureCalls[1].structural,true);
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("تحسين الترابط"));
+
+  // Academic review and paragraph cohesion are text-only edits, not a
+  // request to move, insert or delete paragraphs, even if the model first
+  // guesses that the combined tool is appropriate.
+  const academicInstruction =
+    "راجع هذا البحث مراجعة أكاديمية شاملة، وصحح الأخطاء اللغوية والإملائية، وحسّن الصياغة، واضبط الترابط بين الفقرات، مع المحافظة على المعنى العلمي والنقول والتوثيقات.";
+  answers = [
+    "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>",
+    "<TOOL_CALL>{\"name\":\"prepare_text_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>"
+  ];
+  const academicRevision = await tools.assist(academicInstruction, {
+    wordChatId:"word-chat-academic-review"
+  });
+  assert.equal(academicRevision.ready,true);
+  assert.equal(editorCalls[2].kind,"text",
+    "academic review and cohesion improvements must use the text-only revision path");
+  assert.equal(captureCalls[2].scope,"document");
+  assert.equal(captureCalls[2].structural,false,
+    "text-only academic review must not invoke the structural paragraph lock scan");
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("تحسين الترابط بين الفقرات"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("prepare_text_revision"));
 
   // If the model initially picks structure-only for a compound request,
   // it must review that choice before the host executes it.
@@ -114,7 +140,7 @@ async function main() {
     {wordChatId:"word-chat-tools-4"}
   );
   assert.equal(correctedRoute.documentRevision.planMode,"combined");
-  assert.equal(editorCalls[2].kind,"combined");
+  assert.equal(editorCalls[3].kind,"combined");
   assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
   assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("prepare_combined_revision"));
 
