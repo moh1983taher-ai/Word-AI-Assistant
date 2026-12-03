@@ -21982,7 +21982,7 @@ function renderChat() {
                     structuralPanel.style.background = "rgba(11, 85, 83, 0.035)";
 
                     const structuralHeading = document.createElement("div");
-                    structuralHeading.textContent = "معاينة ترتيب الفقرات";
+                    structuralHeading.textContent = "معاينة ترتيب الفقرات وتحريرها";
                     structuralHeading.style.fontWeight = "600";
                     structuralHeading.style.marginBottom = "7px";
                     structuralPanel.appendChild(structuralHeading);
@@ -21991,7 +21991,8 @@ function renderChat() {
                     structuralCounts.textContent =
                         "إضافة: " + (Number(msg.documentRevision.insertedParagraphCount) || 0) +
                         " · حذف: " + (Number(msg.documentRevision.deletedParagraphCount) || 0) +
-                        " · نقل: " + (Number(msg.documentRevision.movedParagraphCount) || 0);
+                        " · نقل: " + (Number(msg.documentRevision.movedParagraphCount) || 0) +
+                        " · إعادة صياغة: " + (Number(msg.documentRevision.textChangedParagraphCount) || 0);
                     structuralCounts.style.fontSize = "12px";
                     structuralCounts.style.color = "#475467";
                     structuralCounts.style.marginBottom = "9px";
@@ -22006,6 +22007,9 @@ function renderChat() {
                     const movedIds = new Set(Array.isArray(msg.documentRevision.movedParagraphIds)
                         ? msg.documentRevision.movedParagraphIds.map(String)
                         : []);
+                    const rewrittenIds = new Set(Array.isArray(msg.documentRevision.textChangedParagraphIds)
+                        ? msg.documentRevision.textChangedParagraphIds.map(String)
+                        : []);
                     (Array.isArray(msg.documentRevision.paragraphs)
                         ? msg.documentRevision.paragraphs
                         : []).forEach(function (item) {
@@ -22018,10 +22022,15 @@ function renderChat() {
                         const status = document.createElement("div");
                         status.style.fontSize = "11px";
                         status.style.fontWeight = "600";
+                        const paragraphId = String(item.paragraphId || "");
+                        const isMoved = movedIds.has(paragraphId);
+                        const isRewritten = rewrittenIds.has(paragraphId);
                         status.style.color = item.isNew ? "#067647" :
-                            (movedIds.has(String(item.paragraphId || "")) ? "#175CD3" : "#667085");
+                            (isMoved ? "#175CD3" : (isRewritten ? "#B54708" : "#667085"));
                         status.textContent = item.isNew ? "فقرة جديدة" :
-                            (movedIds.has(String(item.paragraphId || "")) ? "فقرة منقولة" : "فقرة باقية في موضعها");
+                            (isMoved && isRewritten ? "فقرة منقولة ومحررة" :
+                                (isMoved ? "فقرة منقولة" :
+                                    (isRewritten ? "فقرة معاد صياغتها" : "فقرة باقية في موضعها")));
                         listItem.appendChild(status);
 
                         const paragraphText = document.createElement("div");
@@ -22254,7 +22263,9 @@ function renderChat() {
                             String(note.originalText || "") !== String(note.text || "");
                     });
                 const bodyHasChanges = msg.documentRevision.mode === "structure"
-                    ? msg.documentRevision.structureChanged === true
+                    ? (msg.documentRevision.structureChanged === true ||
+                        msg.documentRevision.contentChanged === true ||
+                        Number(msg.documentRevision.textChangedParagraphCount) > 0)
                     : String(msg.documentRevision.originalText || "") !==
                         String(msg.documentRevision.text || "");
                 if (msg.documentRevision.partialApplied) {
@@ -22290,10 +22301,11 @@ function renderChat() {
                         saveChat(currentChat);
                         applyButton.textContent = "تم تطبيق التعديلات";
                         applyButton.title = msg.documentRevision.mode === "structure"
-                            ? "أكد Word تطبيق تنظيم الفقرات: إضافة " +
+                            ? "أكد Word تطبيق تنظيم وتحرير الفقرات: إضافة " +
                                 (Number(result.insertedParagraphs) || 0) + "، حذف " +
                                 (Number(result.deletedParagraphs) || 0) + "، نقل " +
-                                (Number(result.movedParagraphs) || 0) + "."
+                                (Number(result.movedParagraphs) || 0) + "، إعادة صياغة " +
+                                (Number(result.rewrittenParagraphs) || 0) + "."
                             : "أكد Word تطبيق " + result.changedParts +
                                 " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها.";
                     } catch (error) {
