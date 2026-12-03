@@ -151,10 +151,10 @@ function main() {
 
   expectRejected(response([
     { paragraphId: "p0001" },
-    { paragraphId: "p0002", text: "محاولة تعديل فقرة محمية" },
+    { paragraphId: "p0002" },
     { paragraphId: "p0003" },
-    { paragraphId: "p0004" }
-  ], [], "combined"), source, /الفقرة المحمية p0002/, { allowRewrite: true });
+    { paragraphId: "p0004", text: "محاولة تعديل فقرة محمية" }
+  ], [], "combined"), source, /الفقرة المحمية p0004/, { allowRewrite: true });
 
   const clarified = revision.parseStructureResponse(JSON.stringify({
     status: "clarify",
