@@ -30,9 +30,12 @@ function makeParagraphCollection(textGetter, baseOffsetGetter, context) {
             () => Number(baseOffsetGetter ? baseOffsetGetter() : 0) + localStart
         );
         paragraph.context = context;
-        paragraph.getOoxml = () => ({
-            value: "<w:p><w:r><w:t>" + String(textGetter()).slice(localStart, localEnd) + "</w:t></w:r></w:p>"
+        paragraph.getRange = () => Object.assign(paragraph, {
+            getOoxml: () => ({
+                value: "<w:p><w:r><w:t>" + String(textGetter()).slice(localStart, localEnd) + "</w:t></w:r></w:p>"
+            })
         });
+        paragraph.getOoxml = () => paragraph.getRange().getOoxml();
         items.push(paragraph);
 
         if (end >= source.length) break;
@@ -43,7 +46,8 @@ function makeParagraphCollection(textGetter, baseOffsetGetter, context) {
     if (!items.length) {
         const empty = makeRange(() => "", () => Number(baseOffsetGetter ? baseOffsetGetter() : 0));
         empty.context = context;
-        empty.getOoxml = () => ({ value: "<w:p/>" });
+        empty.getRange = () => Object.assign(empty, { getOoxml: () => ({ value: "<w:p/>" }) });
+        empty.getOoxml = () => empty.getRange().getOoxml();
         items.push(empty);
     }
 
