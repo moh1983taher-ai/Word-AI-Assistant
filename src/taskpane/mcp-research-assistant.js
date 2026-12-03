@@ -2354,65 +2354,19 @@
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
         ? (async function () {
-            const revisionEngine = window.DocumentRevision;
-            const wordEditor = window.ChatGPTWordEditor;
-            const isStructuralRequest = Boolean(
-              revisionEngine &&
-              typeof revisionEngine.isStructuralRequest === "function" &&
-              revisionEngine.isStructuralRequest(question)
-            );
-            const isRevisionRequest = Boolean(
-              revisionEngine && wordEditor &&
-              typeof revisionEngine.isRequest === "function" &&
-              typeof wordEditor.review === "function" &&
-              revisionEngine.isRequest(question)
-            );
-            if (isRevisionRequest) {
-              if (pending && typeof bridge.updatePendingMessage === "function") {
+            const wordTools = window.ChatGPTWordTools;
+            if (!wordTools || typeof wordTools.assist !== "function") {
+              throw new Error("سجل أدوات Word غير محمّل؛ أعد تحميل أدوات الباحث.");
+            }
+            return wordTools.assist(question, {
+              wordChatId: chatId,
+              onProgress: function (update) {
+                if (!pending || typeof bridge.updatePendingMessage !== "function") return;
                 bridge.updatePendingMessage(
                   pending,
-                  isStructuralRequest
-                    ? "يلتقط Word فقرات المستند ويتحقق من العناصر المحمية قبل إعداد خطة التنظيم…"
-                    : "يلتقط Word النص ويحمي مواضع التعديل قبل إعداد المعاينة…"
+                  String(update && update.progress || "يفهم ChatGPT الطلب وينفذ أدوات Word اللازمة…")
                 );
               }
-              const requestedScope = revisionEngine.getRequestedScope(question);
-              const capture = await revisionEngine.capture({
-                scope: isStructuralRequest
-                  ? (requestedScope === "selection" ? "selection" : "document")
-                  : requestedScope,
-                structural: isStructuralRequest
-              });
-              return wordEditor.review(question, capture, {
-                wordChatId: chatId,
-                onProgress: function (update) {
-                  if (!pending || typeof bridge.updatePendingMessage !== "function") return;
-                  bridge.updatePendingMessage(
-                    pending,
-                    String(update && update.progress || "جارٍ إعداد معاينة التعديلات…")
-                  );
-                }
-              });
-            }
-
-            const wordContextBridge = window.ChatGPTWordContext;
-            if (!wordContextBridge || typeof wordContextBridge.capture !== "function" ||
-                typeof wordContextBridge.buildPrompt !== "function") {
-              throw new Error("طبقة سياق مستند Word غير محمّلة؛ أعد تحميل أدوات الباحث.");
-            }
-            const wordContext = await wordContextBridge.capture(question);
-            const chatgptPrompt = wordContextBridge.buildPrompt(question, wordContext);
-            if (wordContext.type !== "none" && pending &&
-                typeof bridge.updatePendingMessage === "function") {
-              bridge.updatePendingMessage(
-                pending,
-                "يرسل السؤال إلى ChatGPT مع " + wordContext.label + " (" +
-                  Number(wordContext.characters || 0).toLocaleString("ar") + " حرف)…"
-              );
-            }
-            return window.ChatGPTWordBridge.preparePrompt(chatgptPrompt, {
-              onProgress: onChatGPTProgress,
-              wordChatId: chatId
             });
           })()
         : Promise.resolve(null);
