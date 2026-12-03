@@ -42,6 +42,9 @@ let resultsTableReady = false;
 let progressTableReady = false;
 let sessionTablesReady = false;
 let attachmentTablesReady = false;
+// D1's documented maximum string/row size is 2 MB; keep a small margin
+// for the remaining job columns so the complete prompt is stored atomically.
+const MAX_JOB_PROMPT_BYTES = 1990000;
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -282,6 +285,12 @@ export default {
       const body = await request.json().catch(() => ({}));
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return json({ error: "Prompt is required" }, 400, origin);
+      const promptBytes = new TextEncoder().encode(prompt).byteLength;
+      if (promptBytes > MAX_JOB_PROMPT_BYTES) {
+        return json({
+          error: "يتجاوز نص الطلب حد التخزين الآمن لوسيط D1 (1.99 ميغابايت). لم يُقسَّم المستند ولم يُقتطع؛ خفّض حجم المستند المطلوب معالجته."
+        }, 413, origin);
+      }
       const wordChatId = String(body.wordChatId || "").trim();
       if (!wordChatId) {
         return json({ error: "Word chat ID is required; the request was not queued." }, 400, origin);
