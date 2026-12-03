@@ -56,6 +56,25 @@ function main() {
   assert.ok(request.userPrompt.includes("p0004"));
   assert.ok(request.userPrompt.includes("فقرة محمية"));
   assert.ok(!request.userPrompt.includes("فقرة ثابتة ذات تغييرات متعقبة."));
+  assert.equal(request.attachment, null, "short documents should remain inline");
+
+  const largeSource = capture(Array.from({length: 230}, (_, index) => ({
+    text: "فقرة طويلة رقم " + (index + 1) + " تتضمن شرحًا بحثيًا متكررًا لاختبار المستندات التي تتجاوز السقف السابق. ".repeat(3)
+  })));
+  const largeRequest = revision.buildStructureRequest(
+    largeSource,
+    "أعد ترتيب فقرات المستند مع المحافظة على تماسك الموضوع."
+  );
+  assert.equal(largeRequest.revision.paragraphCount, 230);
+  assert.ok(largeRequest.revision.sourceCharacterCount > 42000);
+  assert.ok(largeRequest.attachment, "large documents must be sent as a TXT attachment");
+  assert.equal(largeRequest.attachment.fileName, "word-document-paragraphs.txt");
+  assert.equal(largeRequest.attachment.mimeType, "text/plain");
+  const largeFile = JSON.parse(largeRequest.attachment.content);
+  assert.equal(largeFile.paragraphs.length, 230);
+  assert.equal(largeFile.paragraphs[229].paragraphId, "p0230");
+  assert.ok(!largeRequest.userPrompt.includes("فقرة طويلة رقم"),
+    "large source text must not be placed inside the prompt body");
 
   const parsed = revision.parseStructureResponse(response([
     { paragraphId: "p0003" },
