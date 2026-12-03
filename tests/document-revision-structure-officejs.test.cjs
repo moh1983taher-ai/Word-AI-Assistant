@@ -45,7 +45,6 @@ function makeParagraph(data, context) {
         load() {},
         get text() { return data.text; },
         get tableNestingLevel() { return 0; },
-        getOoxml() { return {value:data.xml}; },
         track() {},
         untrack() {},
         delete() {
@@ -62,6 +61,7 @@ function makeParagraph(data, context) {
         getRange() {
             return {
                 context,
+                getOoxml() { return {value:data.xml}; },
                 insertOoxml(ooxml, location) {
                     const xml = String(ooxml || "");
                     const value = readXmlText(xml);
