@@ -150,7 +150,7 @@
     return String(instruction || "").trim();
   }
 
-  function buildStructureChoiceValidationPrompt(instruction, selectedTool) {
+  function buildRevisionChoiceValidationPrompt(instruction, selectedTool) {
     return [
       "راجع قرار اختيار أداة Word قبل تنفيذ أي تعديل.",
       "أداة النموذج المبدئية: " + String(selectedTool || "غير محددة"),
@@ -316,7 +316,7 @@
           decision.name === "prepare_combined_revision") {
         report(settings, "يتحقق ChatGPT من أن مسار التحرير المختار يطابق طلب الباحث، ويميز بين تحرير النص وتغيير البنية…");
         const verification = await services.bridge.preparePrompt(
-          buildStructureChoiceValidationPrompt(text, decision.name),
+          buildRevisionChoiceValidationPrompt(text, decision.name),
           { wordChatId: wordChatId, onProgress: settings.onProgress }
         );
         const verifiedAnswer = String(verification && verification.answer || "").trim();
