@@ -96,7 +96,7 @@ function normalizeConversationUrl(value) {
     const parsed = new URL(String(value || ""));
     const host = parsed.hostname.toLowerCase();
     if (host !== "chatgpt.com" && host !== "www.chatgpt.com" && host !== "chat.openai.com") return "";
-    const match = parsed.pathname.match(/^\/c\/[a-zA-Z0-9-]+\/?$/);
+    const match = parsed.pathname.match(/^\/(?:[a-zA-Z0-9_-]+\/)*c\/[a-zA-Z0-9-]+\/?$/);
     return match ? parsed.origin + match[0].replace(/\/$/, "") : "";
   } catch (_) {
     return "";
