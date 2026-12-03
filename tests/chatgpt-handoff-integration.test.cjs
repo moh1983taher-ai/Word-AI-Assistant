@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.9");
+assert.equal(manifest.version, "0.4.10");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -153,6 +153,11 @@ has(contentScript, "sendButton.click()");
 has(contentScript, "prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
 has(contentScript, "waitForAssistantResponse(");
 has(contentScript, 'function isGenerating(composer)');
+has(contentScript, "const streamingSelectors = [");
+has(contentScript, "const busySelectors = [");
+has(contentScript, "A page-wide aria-busy flag can");
+has(contentScript, "        45000");
+lacks(contentScript, "      '[aria-busy=\\"true\\"]'");
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
