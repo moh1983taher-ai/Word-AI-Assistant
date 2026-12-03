@@ -740,7 +740,8 @@
   }
 
   async function heartbeat() {
-    if (heartbeatBusy) return;
+    // A hidden ChatGPT tab must not overwrite the active tab's presence record.
+    if (heartbeatBusy || document.visibilityState !== "visible") return;
     heartbeatBusy = true;
     try {
       const composer = findComposer();
@@ -845,7 +846,9 @@
   async function ensureWordChatConversation(job, composer) {
     const jobId = String(job && job.id || "");
     const wordChatId = String(job && job.wordChatId || "").trim();
-    if (!wordChatId) return composer; // Compatibility with older Word builds.
+    if (!wordChatId) {
+      throw new Error("لم يصل معرّف محادثة Word إلى الإضافة؛ أوقفت الإرسال حتى لا يدخل السؤال في محادثة ChatGPT غير مرتبطة.");
+    }
 
     const savedUrl = String(job && job.conversationUrl || "").trim();
     const targetPath = savedUrl ? conversationPath(savedUrl) : "";
@@ -856,39 +859,40 @@
     if (targetPath) {
       if (conversationPath(window.location.href) === targetPath) return composer;
 
-      await requeueJobForNavigation(jobId);
       const conversationLink = findConversationLink(targetPath);
       if (conversationLink) {
+        // This is an in-page ChatGPT route change. Keep the job claimed while
+        // switching so another tab cannot pick it up from the queue.
         conversationLink.click();
-      } else {
-        navigationPending = true;
-        window.location.assign(savedUrl);
-        return null;
+        const switched = await waitForCondition(() =>
+          conversationPath(window.location.href) === targetPath && Boolean(findComposer()), 15000
+        );
+        if (!switched) {
+          throw new Error("تعذر فتح محادثة ChatGPT المرتبطة بهذه المحادثة في Word. لم أرسل السؤال في أي محادثة أخرى.");
+        }
+        return findComposer() || composer;
       }
 
-      const switched = await waitForCondition(() =>
-        conversationPath(window.location.href) === targetPath && Boolean(findComposer()), 15000
-      );
-      if (!switched) {
-        await claimRequeuedJob(jobId).catch(() => {});
-        throw new Error("تعذر فتح محادثة ChatGPT المرتبطة بهذه المحادثة في Word. لم أرسل السؤال في أي محادثة أخرى.");
-      }
-      await claimRequeuedJob(jobId);
-      return findComposer() || composer;
+      // The conversation is not in the sidebar, so perform a full navigation.
+      // Requeue only for this case; hidden tabs are also prevented from polling.
+      await requeueJobForNavigation(jobId);
+      navigationPending = true;
+      window.location.assign(savedUrl);
+      return null;
     }
 
-    // The first prompt in a Word chat must begin in a clean ChatGPT thread.
+    // A Word chat with no saved ChatGPT session must start from a clean thread.
     const currentPath = conversationPath(window.location.href);
     if (!currentPath && window.location.pathname === "/" && findComposer()) return composer;
 
     const currentUrl = window.location.href;
-    await requeueJobForNavigation(jobId);
     const newChatControl = findNewChatControl();
     if (!newChatControl) {
-      await claimRequeuedJob(jobId).catch(() => {});
       throw new Error("لم أجد زر «محادثة جديدة» في ChatGPT؛ لم أرسل السؤال داخل المحادثة المفتوحة.");
     }
 
+    // The new-chat control normally changes the SPA route without unloading
+    // this content script, so keep the current job claimed during the switch.
     newChatControl.click();
     const startedNewChat = await waitForCondition(() => {
       const path = conversationPath(window.location.href);
@@ -896,12 +900,14 @@
         (!path || path !== currentPath) &&
         Boolean(findComposer());
     }, 15000);
-    if (!startedNewChat) {
-      await claimRequeuedJob(jobId).catch(() => {});
-      throw new Error("تعذر إنشاء محادثة ChatGPT جديدة. لم أرسل السؤال في المحادثة السابقة.");
-    }
-    await claimRequeuedJob(jobId);
-    return findComposer() || composer;
+    if (startedNewChat) return findComposer() || composer;
+
+    // If ChatGPT did not perform an in-page transition, fall back to a clean
+    // home navigation while preserving the queued job for the reloaded page.
+    await requeueJobForNavigation(jobId);
+    navigationPending = true;
+    window.location.assign(window.location.origin + "/");
+    return null;
   }
 
   async function processJob(job, composer) {
@@ -928,11 +934,19 @@
 
       const reportProgress = createProgressReporter(jobId);
       const answer = await waitForAssistantResponse(before, composer, reportProgress, prompt);
+      const conversationReady = await waitForCondition(
+        () => Boolean(currentConversationUrl()),
+        12000
+      );
+      const conversationUrl = currentConversationUrl();
+      if (!conversationReady || !conversationUrl) {
+        throw new Error("وصلت الإجابة، لكن ChatGPT لم يُظهر رابط المحادثة بعد؛ لم أحفظ الطلب على جلسة غير مؤكدة.");
+      }
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
         jobId,
         answer,
-        conversationUrl: currentConversationUrl()
+        conversationUrl
       });
       if (!stored.completed) throw new Error("وصل رد ChatGPT، لكن تعذر إعادته إلى أدوات الباحث.");
       shouldFail = false;
@@ -953,7 +967,8 @@
   }
 
   async function poll() {
-    if (busy || navigationPending) return;
+    // Only the visible ChatGPT tab may claim work from the shared queue.
+    if (busy || navigationPending || document.visibilityState !== "visible") return;
     const composer = findComposer();
     if (!composer) return;
 
@@ -971,7 +986,13 @@
   // A visible one-click test confirms DOM capture separately from job delivery.
   installCaptureDiagnosticButton();
 
-  // Presence is reported even when the ChatGPT composer is temporarily absent.
+  // Only the visible ChatGPT tab participates in handoff polling.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+      heartbeat();
+      poll();
+    }
+  });
   setInterval(heartbeat, 12000);
   setInterval(poll, 1800);
   heartbeat();
