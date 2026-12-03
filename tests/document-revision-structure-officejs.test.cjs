@@ -74,6 +74,7 @@ function makeParagraph(data, context) {
                     const style = (data.xml.match(/<w:pStyle w:val="([^"]+)"/) || [])[1] || "Normal";
                     data.text = String(value || "");
                     data.xml = makeXml(data.text, style);
+                    return this;
                 }
             };
         }
@@ -90,6 +91,7 @@ function makeRangeForInserted(data, context) {
             const style = (data.xml.match(/<w:pStyle w:val="([^"]+)"/) || [])[1] || "Normal";
             data.text = String(value || "");
             data.xml = makeXml(data.text, style);
+            return this;
         },
         delete() {
             const at=paragraphData.indexOf(data);
