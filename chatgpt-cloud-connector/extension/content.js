@@ -740,8 +740,8 @@
   }
 
   async function heartbeat() {
-    // A hidden ChatGPT tab must not overwrite the active tab's presence record.
-    if (heartbeatBusy || document.visibilityState !== "visible") return;
+    // Keep the relay presence fresh even while this ChatGPT tab is in the background.
+    if (heartbeatBusy) return;
     heartbeatBusy = true;
     try {
       const composer = findComposer();
@@ -1094,8 +1094,8 @@
   }
 
   async function poll() {
-    // Only the visible ChatGPT tab may claim work from the shared queue.
-    if (busy || navigationPending || document.visibilityState !== "visible") return;
+    // Background tabs may process jobs; the Worker atomically allows only one tab to claim each job.
+    if (busy || navigationPending) return;
     const composer = findComposer();
     if (!composer) return;
 
