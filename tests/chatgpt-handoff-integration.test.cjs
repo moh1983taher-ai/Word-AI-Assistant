@@ -161,8 +161,8 @@ const generationBlock = contentScript.slice(
   contentScript.indexOf("function isGenerating(composer)"),
   contentScript.indexOf("function waitForAssistantResponse")
 );
-lacks(generationBlock, "'[aria-busy=\\"true\\"]'");
-has(generationBlock, "'[data-message-author-role=\\"assistant\\"][aria-busy=\\"true\\"]'");
+lacks(generationBlock, '[aria-busy="true"]');
+has(generationBlock, '[data-message-author-role="assistant"][aria-busy="true"]');
 has(contentScript, 'composer.closest("form")');
 has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
