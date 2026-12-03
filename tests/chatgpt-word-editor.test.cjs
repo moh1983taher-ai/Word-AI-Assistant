@@ -26,6 +26,7 @@ const revision = {
     if (payload.status === "clarify") return payload;
     return {
       ...payload,
+      mode: "structure",
       text: payload.paragraphs.map(item => item.text || capture.paragraphs.find(p => p.id === item.paragraphId).text).join("\r\n"),
       insertedParagraphCount: payload.paragraphs.filter(item => item.newParagraphId).length,
       deletedParagraphCount: payload.deletedParagraphIds.length,
