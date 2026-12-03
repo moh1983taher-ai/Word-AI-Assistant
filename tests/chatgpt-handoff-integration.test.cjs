@@ -63,7 +63,7 @@ has(routing, "wordContextBridge.capture(question)");
 has(routing, "wordContextBridge.buildPrompt(question, wordContext)");
 has(routing, "window.ChatGPTWordEditor");
 has(routing, "wordEditor.review(question, capture");
-has(routing, "documentRevision: chatgptOutcome.value.documentRevision");
+has(routing, "documentRevision: chatgptOutcome.value && chatgptOutcome.value.documentRevision");
 has(taskpane, "documentRevision: details.documentRevision");
 has(webpack, "chatgpt-word-editor.js");
 has(bridge, "settings.documentRevision === true");
