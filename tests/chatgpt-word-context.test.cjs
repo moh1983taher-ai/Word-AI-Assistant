@@ -49,6 +49,8 @@ async function main() {
   assert.equal(contextApi.buildPrompt("ما معنى هذا المصطلح؟", noContext), "ما معنى هذا المصطلح؟");
 
   assert.equal(contextApi.requestsWholeDocument("لخّص المستند كاملًا"), true);
+  assert.equal(contextApi.requestsWholeDocument("لخّص المستند"), true);
+  assert.equal(contextApi.requestsWholeDocument("حلّل المستند"), true);
   assert.equal(contextApi.requestsWholeDocument("اقرأ الملف المفتوح"), true);
   assert.equal(contextApi.requestsWholeDocument("ما الفرق بين مصطلحين؟"), false);
 
