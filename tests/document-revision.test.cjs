@@ -275,6 +275,15 @@ assert.throws(
     }), legacyRewriteSource, legacyRewriteRequest.revision),
     /عدد المقاطع نفسه/
 );
+assert.throws(
+    () => revision.parseResponse(
+        '{"status":"ready","mode":"rewrite","paragraphs":[{"segmentId":"s0001","text":"صياغة أولى."}]}',
+        legacyRewriteSource,
+        legacyRewriteRequest.revision
+    ),
+    /عدد المقاطع نفسه/,
+    "JSON syntax recovery must not invent missing rewrite segments"
+);
 
 
 assert.deepEqual(
@@ -566,6 +575,36 @@ assert.equal(
     revision.parseResponse(rawControlCharResponse).text,
     'السطر الأول\nالسطر الثاني\tمع اقتباس "داخلي" وعودة\r\nسطر ثالث'
 );
+
+// JSON recovery must preserve straight quotation marks that the model
+// accidentally places inside Arabic text values, including braces inside
+// the quoted passage (which must not confuse outer-object extraction).
+const quoteRecoverySource = "فقرة أصلية.";
+const quoteRecoveryRequest = revision.buildRequest(
+    "أعد صياغة الفقرة بأسلوب أكاديمي",
+    quoteRecoverySource
+);
+const unescapedArabicQuoteResponse =
+    '{"status":"ready","mode":"rewrite","paragraphs":[{"segmentId":"s0001","text":"نقل المؤلف قوله: "الإمام ضامن والصبي لا يصلح ضامنًا لفلس {كذا}"، ثم ناقش دلالته."}]}';
+const quoteRecoveryResult = revision.parseResponse(
+    unescapedArabicQuoteResponse,
+    quoteRecoverySource,
+    quoteRecoveryRequest.revision
+);
+assert.equal(
+    quoteRecoveryResult.text,
+    'نقل المؤلف قوله: "الإمام ضامن والصبي لا يصلح ضامنًا لفلس {كذا}"، ثم ناقش دلالته.'
+);
+assert.match(quoteRecoveryRequest.systemPrompt, /علامتي الاقتباس العربيتين « »/);
+
+// Correctly escaped quotes and arrays of ordinary JSON string values remain intact.
+const escapedQuoteResult = revision.parseResponse(JSON.stringify({
+    status: "ready",
+    mode: "rewrite",
+    text: 'نص يتضمن اقتباسًا "سليمًا".',
+    labels: ["first", "second"]
+}));
+assert.equal(escapedQuoteResult.text, 'نص يتضمن اقتباسًا "سليمًا".');
 
 const rawReasonLineBreakResponse =
     '{"status":"ready","mode":"correction","edits":[{"original":"خطا","replacement":"خطأ","reason":"سبب أول\nسبب ثانٍ"}]}';
