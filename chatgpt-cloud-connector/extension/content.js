@@ -470,11 +470,13 @@
     const activeComposer = composer && composer.closest('[data-testid="composer"]');
     const currentComposer = document.querySelector('[data-testid="composer"]');
     const main = document.querySelector("main");
-    [activeForm, activeComposer, currentComposer, main, document].forEach(scope => {
+    [activeForm, activeComposer, currentComposer, main].forEach(scope => {
       if (scope && !scopes.includes(scope)) scopes.push(scope);
     });
 
-    const selectors = [
+    // Prefer explicit generation markers. A page-wide aria-busy flag can
+    // belong to an unrelated control and must not block delivery indefinitely.
+    const streamingSelectors = [
       'button[data-testid="stop-button"]',
       '[data-testid*="stop-button" i]',
       'button[aria-label*="Stop" i]',
@@ -482,10 +484,20 @@
       'button[title*="Stop" i]',
       '[data-is-streaming="true"]',
       '[data-message-status="in_progress"]',
-      '[data-state="streaming"]',
-      '[aria-busy="true"]'
+      '[data-state="streaming"]'
     ];
-    return scopes.some(scope => selectors.some(selector =>
+    if (scopes.some(scope => streamingSelectors.some(selector =>
+      Array.from(scope.querySelectorAll(selector)).some(isVisible)
+    ))) return true;
+
+    // Treat aria-busy as a generation signal only when attached to the
+    // assistant message, message container, or active composer form.
+    const busySelectors = [
+      '[data-message-author-role="assistant"][aria-busy="true"]',
+      '[data-testid*="message" i][aria-busy="true"]',
+      'form[aria-busy="true"]'
+    ];
+    return scopes.some(scope => busySelectors.some(selector =>
       Array.from(scope.querySelectorAll(selector)).some(isVisible)
     ));
   }
@@ -1129,7 +1141,7 @@
       );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
-        12000
+        45000
       );
       const conversationUrl = currentConversationUrl();
       if (!conversationReady || !conversationUrl) {
