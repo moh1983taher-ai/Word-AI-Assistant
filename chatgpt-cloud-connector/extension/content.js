@@ -833,16 +833,6 @@
     }
   }
 
-  async function claimRequeuedJob(jobId) {
-    const response = await sendRuntimeMessage({
-      type: "CHATGPT_HANDOFF_CLAIM",
-      jobId
-    });
-    if (!response.claimed) {
-      throw new Error("تعذر استئناف الطلب بعد تبديل محادثة ChatGPT.");
-    }
-  }
-
   async function ensureWordChatConversation(job, composer) {
     const jobId = String(job && job.id || "");
     const wordChatId = String(job && job.wordChatId || "").trim();
