@@ -1059,7 +1059,7 @@
         composer,
         reportProgress,
         prompt,
-        job.attachment ? 900000 : RESPONSE_TIMEOUT_MS
+        prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
