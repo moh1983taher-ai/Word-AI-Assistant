@@ -236,6 +236,10 @@
             );
         }
 
+        const outputSchema = allowRewrite
+            ? "{\"status\":\"ready\",\"mode\":\"combined\",\"paragraphs\":[{\"paragraphId\":\"p0001\",\"text\":\"صياغة بديلة\"},{\"paragraphId\":\"p0002\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0003\"]}"
+            : "{\"status\":\"ready\",\"mode\":\"structure\",\"paragraphs\":[{\"paragraphId\":\"p0001\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0002\"]}";
+
         promptParts.push(
             "",
             "أعد الترتيب النهائي لجميع الفقرات، مع إدراج الفقرات الجديدة وحصر الفقرات المحذوفة صراحةً.",
@@ -263,7 +267,7 @@
                 "لا تحذف إحالة أو حاشية أو نصًا ذا تغييرات متعقبة، ولا تنشئ محتوى داخل الفقرات المقفلة.",
                 "أضف محتوى جديدًا فقط عندما تتطلبه تعليمات الباحث، ولا تخترع إحالات أو مصادر.",
                 "اقرأ كامل ملف الفقرات المرفق عند وجوده، وتحقق من أنك عالجت جميع معرّفاته؛ لا تُخفِ العجز عن قراءة المستند كاملًا.",
-                "أعد JSON صالحًا فقط وفق الهيئة: {\"status\":\"ready\",\"mode\":\"" + (allowRewrite ? "combined" : "structure") + "\",\"paragraphs\":[{\"paragraphId\":\"p0001\"},{\"paragraphId\":\"p0002\",\"text\":\"صياغة بديلة\"},{\"newParagraphId\":\"new1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[\"p0003\"]}. في وضع structure لا ترسل text للفقرات الأصلية.",
+                "أعد JSON صالحًا فقط وفق الهيئة: " + outputSchema + ".",
                 "إذا كانت التعليمات تحتمل أكثر من تنظيم جوهري أو تعذر معالجة المستند كاملًا، فأعد {\"status\":\"clarify\",\"question\":\"...\"}."
             ].join("\n"),
             userPrompt: promptParts.join("\n"),
