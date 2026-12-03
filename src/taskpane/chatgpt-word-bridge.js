@@ -122,13 +122,9 @@
     const onProgress = typeof settings.onProgress === "function" ? settings.onProgress : null;
     const text = String(prompt || "").trim();
     if (!text) throw new Error("اكتب السؤال أولًا.");
-    const routedPrompt = settings.documentRevision === true
-      ? text
-      : (
-        "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب متى كانت ذات صلة بطلب الباحث، ونفّذ البحث من خلالها ثم أعد الإجابة النهائية.\n\n" +
-        text
-      );
-    if (routedPrompt.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
+    // Send only the request prepared by the caller. Do not append a global
+    // connected-app instruction to unrelated tasks such as document editing.
+    if (text.length > 20000) throw new Error("السؤال أطول من الحد المسموح.");
     const wordChatId = String(settings.wordChatId || "").trim();
     if (!wordChatId) {
       throw new Error("تعذر تحديد محادثة Word المرتبطة بهذا السؤال؛ لم يُرسل الطلب. أعد تحميل أدوات الباحث ثم أعد المحاولة.");
@@ -151,7 +147,7 @@
     }
     const accepted = await request("/v1/jobs", {
       method: "POST",
-      body: JSON.stringify({ prompt: routedPrompt, wordChatId, attachment })
+      body: JSON.stringify({ prompt: text, wordChatId, attachment })
     });
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     if (String(accepted.wordChatId || "").trim() !== wordChatId) {
