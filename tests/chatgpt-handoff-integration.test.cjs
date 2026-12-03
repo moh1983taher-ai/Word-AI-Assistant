@@ -32,7 +32,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.5");
+assert.equal(manifest.version, "0.4.6");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -73,6 +73,24 @@ has(revision, "function applyStructure(revision)");
 has(routing, "structural: isStructuralRequest");
 has(wordEditor, "async function reviewStructure");
 has(taskpane, "معاينة ترتيب الفقرات");
+has(revision, 'fileName: "word-document-paragraphs.txt"');
+has(revision, "usesTextAttachment: useAttachment");
+lacks(revision, "capture.paragraphs.length > 220");
+lacks(revision, "totalCharacters > 42000");
+has(wordEditor, "attachment: request.attachment || null");
+has(bridge, "settings.attachment");
+has(bridge, "attachment = { fileName, mimeType, content }");
+has(worker, "chatgpt_handoff_attachment_meta");
+has(worker, "chatgpt_handoff_attachment_chunks");
+has(worker, "splitAttachmentContent(attachment.content, 12000)");
+has(worker, "/attachment/(\\\\d+)");
+has(background, "CHATGPT_HANDOFF_ATTACHMENT_CHUNK");
+has(background, "/attachment/" + chunkIndex);
+has(contentScript, "downloadTextAttachment(job)");
+has(contentScript, "attachTextFile(composer, attachment)");
+has(contentScript, "input.files = transfer.files");
+has(readme, "word-document-paragraphs.txt");
+
 
 has(routing, "### إجابة ChatGPT");
 has(routing, "ينتظر عودة الإجابة إلى أدوات الباحث");
