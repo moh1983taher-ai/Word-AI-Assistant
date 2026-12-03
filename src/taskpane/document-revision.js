@@ -16,9 +16,11 @@
     function isStructuralRequest(value) {
         const instruction = String(value || "").trim();
         if (!instruction) return false;
-        const action = /(?:أضف|اضف|إضافة|أدرج|احذف|حذف|انقل|نقل|رتب|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|قدّم|قدم|أخّر|اخر|بدّل|بدل|ادمج|دمج)/i;
-        const target = /(?:فقرة|فقرات|عنوان|عناوين|قسم|أقسام|مبحث|مباحث|مطلب|مطالب|فصل|فصول|مقدمة|خاتمة|المستند|الوثيقة|النص)/i;
-        return action.test(instruction) && target.test(instruction);
+        const action = /(?:أضف|اضف|إضافة|أدرج|احذف|حذف|انقل|نقل|حرّك|حرك|رتب|رتّب|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|قدّم|قدم|أخّر|اخر|بدّل|بدل|ادمج|دمج)/i;
+        const structuralUnit = /(?:فقرة|فقرات|الفقرة|الفقرات|عنوان|عناوين|العنوان|قسم|أقسام|الأقسام|مبحث|مباحث|المبحث|مطلب|مطالب|المطلب|فصل|فصول|الفصل|مقدمة|خاتمة|ملحق|ملاحق)/i;
+        const wholeDocumentOrganization = /(?:رتب|رتّب|أعد\s*ترتيب|إعادة\s*ترتيب|أعد\s*تنظيم|إعادة\s*تنظيم|نظّم|نظم)\s+(?:هذا\s+)?(?:المستند|الوثيقة|الملف)\b/i;
+        return action.test(instruction) &&
+            (structuralUnit.test(instruction) || wholeDocumentOrganization.test(instruction));
     }
 
     function isCorrectionOnlyRequest(value) {
