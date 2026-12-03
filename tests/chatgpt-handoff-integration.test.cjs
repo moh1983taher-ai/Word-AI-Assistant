@@ -174,7 +174,7 @@ has(contentScript, "conversationUrl: currentConversationUrl()");
 has(contentScript, "The first prompt in a Word chat must begin in a clean ChatGPT thread");
 has(contentScript, "window.location.assign(savedUrl)");
 has(contentScript, "CHATGPT_HANDOFF_REQUEUE");
-has(contentScript, "CHATGPT_HANDOFF_CLAIM");
+lacks(contentScript, "CHATGPT_HANDOFF_CLAIM");
 has(background, "CHATGPT_HANDOFF_REQUEUE");
 has(background, "CHATGPT_HANDOFF_CLAIM");
 has(background, '"/" + action');
