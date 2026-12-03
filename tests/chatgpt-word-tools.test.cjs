@@ -105,7 +105,7 @@ async function main() {
   assert.equal(editorCalls[1].kind,"combined");
   assert.equal(captureCalls[1].scope,"document");
   assert.equal(captureCalls[1].structural,true);
-  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("راجع قرار اختيار أداة Word"));
   assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("تحسين الترابط"));
 
   // Academic review and paragraph cohesion are text-only edits, not a
@@ -141,7 +141,7 @@ async function main() {
   );
   assert.equal(correctedRoute.documentRevision.planMode,"combined");
   assert.equal(editorCalls[3].kind,"combined");
-  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("أعد تقييم الاختيار"));
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("راجع قرار اختيار أداة Word"));
   assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("prepare_combined_revision"));
 
   // A normal question can finish without capturing or editing Word.
