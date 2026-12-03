@@ -250,6 +250,17 @@
       targetType: "document",
       originalText: String(capture.originalText || ""),
       protectedParagraphCount: lockedCount,
+      paragraphs: parsed.paragraphs.map(function (item) {
+        return Object.assign({}, item);
+      }),
+      deletedParagraphs: capture.paragraphs.filter(function (item) {
+        return parsed.deletedParagraphIds.includes(String(item.id || ""));
+      }).map(function (item) {
+        return {
+          paragraphId: String(item.id || ""),
+          text: String(item.text || "")
+        };
+      }),
       notes: [],
       notesSupported: capture.notesSupported !== false,
       status: "ready",
