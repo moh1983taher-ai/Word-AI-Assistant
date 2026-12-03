@@ -87,7 +87,7 @@ has(wordEditor, "async function reviewStructure");
 has(wordEditor, "reviewCombined: function");
 has(wordTools, "prepare_text_revision");
 has(wordTools, "prepare_structure_revision");
-has(wordTools, "لا توجد أداة لتطبيق التعديلات");
+lacks(wordTools, 'name: "apply_revision"');
 has(taskpane, "معاينة ترتيب الفقرات");
 lacks(revision, 'fileName: "word-document-paragraphs.txt"');
 has(revision, "usesInlineStructureData: true");
