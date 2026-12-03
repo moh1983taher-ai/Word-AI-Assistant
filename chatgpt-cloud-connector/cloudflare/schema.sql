@@ -17,3 +17,14 @@ CREATE TABLE IF NOT EXISTS chatgpt_handoff_presence (
   last_seen INTEGER NOT NULL,
   composer_ready INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_job_context (
+  job_id TEXT PRIMARY KEY,
+  word_chat_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_sessions (
+  word_chat_id TEXT PRIMARY KEY,
+  conversation_url TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
