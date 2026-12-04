@@ -587,6 +587,45 @@ async function testSnapshotComparisonUsesStableWordMarkup() {
     "المقدمة."
   ]);
 
+  const proofingState = { items: [] };
+  proofingState.items = [
+    makeApplyParagraph("فقرة مستقرة.", proofingState, '<w:proofErr w:type="spellStart"/>'),
+    makeApplyParagraph("فقرة ثانية.", proofingState)
+  ];
+  const proofingParagraphs = {
+    get items() { return proofingState.items; },
+    load() { return this; }
+  };
+  const proofingBody = { paragraphs: proofingParagraphs };
+  global.Word = {
+    run: async callback => callback({
+      document: { body: proofingBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const proofingCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: proofingCapture.paragraphs[0].id },
+          { paragraphId: proofingCapture.paragraphs[1].id, text: "فقرة ثانية معدلة." }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const proofingPrepared = await workspace.prepareRevision(
+    "عدّل الفقرة الثانية.",
+    proofingCapture,
+    { wordChatId: "snapshot-proofing-marker-test" }
+  );
+  proofingState.items[0].extra = '<w:proofErr w:type="spellEnd"/>';
+  const proofingApplied = await workspace.applyRevision(proofingPrepared.documentRevision);
+  assert.equal(proofingApplied.applied, true);
+  assert.equal(proofingState.items[1].text, "فقرة ثانية معدلة.");
+
   const formattingState = { items: [] };
   formattingState.items = [
     makeApplyParagraph("عنوان أصلي.", formattingState),
