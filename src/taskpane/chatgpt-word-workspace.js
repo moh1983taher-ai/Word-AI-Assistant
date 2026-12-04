@@ -848,22 +848,6 @@
     parts.forEach((p, i) => { out += source.slice(cursor, p.start) + p.open + escapeXml(values[i]) + p.close; cursor = p.end; });
     return out + source.slice(cursor);
   }
-  function promptFor(captured) {
-    const input = {
-      format: ENGINE,
-      scope: captured.targetType,
-      paragraphCount: captured.paragraphs.length,
-      paragraphs: exposedParagraphs(captured)
-    };
-    // The project instructions hold the permanent editing and response contract.
-    // This message carries only the live Word data for the already-selected task.
-    return [
-      "<WORD_WORKSPACE_DATA>",
-      JSON.stringify(input),
-      "</WORD_WORKSPACE_DATA>"
-    ].join("\n");
-  }
-
   function makeRevision(captured, plan, instruction) {
     const workspace = {
       engine: ENGINE,
