@@ -1392,6 +1392,100 @@ async function testEditorialAdvisoriesAllowChanges() {
   delete global.ChatGPTWordBridge;
 }
 
+async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
+  async function runCase(mode) {
+    const state = { items: [], deletes: [], originalRangeReplacements: 0 };
+    state.items = ["فقرة أ", "فقرة ب", "فقرة ج", "فقرة د"].map(value =>
+      makeApplyParagraph(value, state));
+    const originals = state.items.slice();
+    originals.forEach(paragraph => {
+      const del = paragraph.delete.bind(paragraph);
+      paragraph.delete = () => { state.deletes.push(paragraph.currentText); del(); };
+      const get = paragraph.getRange.bind(paragraph);
+      paragraph.getRange = function(location) {
+        const range = get(location);
+        const insert = range.insertOoxml;
+        range.insertOoxml = function(markup, where) {
+          const inserted = insert.call(range, markup, where);
+          if (mode === "extra-paragraph") {
+            // Real Word may materialize an extra paragraph when inserting OOXML.
+            // The returned range's text is still correct, hiding the error
+            // from the old per-range-only verification.
+            state.items.splice(state.items.indexOf(paragraph), 0, makeApplyParagraph("", state));
+          }
+          inserted.insertText = function() {
+            state.originalRangeReplacements++;
+            throw new Error("Returned OOXML range includes paragraph boundary");
+          };
+          return inserted;
+        };
+        return range;
+      };
+    });
+    const body = {
+      get paragraphs() {
+        return {
+          get items() { return state.items; },
+          track() { return this; },
+          load() { return this; }
+        };
+      },
+      getRange() {
+        return {
+          get text() { return state.items.map(p => p.text).join("\r") + "\r"; },
+          load() { return this; }
+        };
+      }
+    };
+    const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = { run: async callback => callback({
+      document: { body, getSelection: () => selection },
+      sync: async () => {}
+    }) };
+    const captured = await workspace.capture({ scope: "document" });
+    global.ChatGPTWordBridge = { preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[1].id },
+          { paragraphId: captured.paragraphs[0].id, text: "فقرة أ بعد النقل والتحرير" },
+          { newParagraphId: "new-1", text: "إضافة" },
+          { paragraphId: captured.paragraphs[2].id }
+        ],
+        deletedParagraphIds: [captured.paragraphs[3].id]
+      })
+    }) };
+    const prepared = await workspace.prepareRevision("انقل وحرر وأضف واحذف.", captured,
+      { wordChatId: "staged-apply-" + mode });
+    if (mode === "extra-paragraph") {
+      await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), failure => {
+        assert.equal(failure.partialApply, true);
+        assert.match(failure.message, /لم تُحذف الفقرات الأصلية/);
+        assert.match(failure.message, /عدد الفقرات المتوقع.*الفعلي/);
+        return true;
+      });
+      assert.deepEqual(state.deletes, []);
+      assert.ok(originals.every(p => state.items.includes(p)));
+    } else {
+      const applied = await workspace.applyRevision(prepared.documentRevision);
+      assert.equal(applied.applied, true);
+      assert.deepEqual(state.items.map(p => p.text),
+        ["فقرة ب", "فقرة أ بعد النقل والتحرير", "إضافة", "فقرة ج"]);
+      assert.deepEqual(state.deletes, ["فقرة د", "فقرة أ"]);
+      assert.equal(state.items[1].currentFontColor, "#FF0000");
+      assert.equal(state.items[2].currentFontColor, "#FF0000");
+    }
+    assert.equal(state.originalRangeReplacements, 0,
+      "Never replace the OOXML insertion range itself");
+    delete global.Word;
+    delete global.Office;
+    delete global.ChatGPTWordBridge;
+  }
+  await runCase("normal");
+  await runCase("extra-paragraph");
+}
+
 async function testNativeTextMessagePartitioning() {
   const versionId = "test-version";
   const paragraphs = [
@@ -1407,7 +1501,7 @@ async function testNativeTextMessagePartitioning() {
   const prompt = "طلب الباحث: أعد صياغة المستند.";
   const messages = workspace.textContextMessages(prompt, delivery);
   assert.ok(messages.length > 2);
-  assert.ok(messages.every(message => (message.match(/\S+/gu) || []).length <= 23000));
+  assert.ok(messages.every(message => (message.match(/\S+/gu) || []).length <= 22000));
   assert.ok(messages.every(message => Buffer.byteLength(message) <= 1990000));
   assert.ok(messages[messages.length - 1].includes(prompt));
   const decoded = messages.map(message =>
@@ -1462,6 +1556,7 @@ async function testNativeTextMessagePartitioning() {
 
 async function main() {
   await testNativeTextMessagePartitioning();
+  await testStructuralApplyVerifiesLayoutBeforeRemoval();
   await testEditorialAdvisoriesAllowChanges();
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
