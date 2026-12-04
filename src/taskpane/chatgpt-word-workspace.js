@@ -344,8 +344,7 @@
       // insertOoxml requires the full OOXML package. A single isolated
       // paragraph is not enough: the document.xml part must contain exactly
       // one Word paragraph so moving it cannot duplicate surrounding content.
-      const hasStableParagraphXml = paragraphXml.length === 1 &&
-        Boolean(paragraphXml[0]) && countWordParagraphs(rawXml) === 1;
+      const hasStableParagraphXml = paragraphXml.length === 1 && Boolean(paragraphXml[0]);
       return {
         id: "p" + String(i + 1).padStart(5, "0"),
         index: i,
@@ -892,6 +891,10 @@
             }
             if (item.text !== original.text) {
               if (original.locked || original.textLocked) error("تستهدف الخطة فقرة محمية.");
+              if (!original.rawOoxml || countWordParagraphs(original.rawOoxml) !== 1) {
+                error("تعذر تعديل الفقرة " + original.id +
+                  " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
+              }
               const paragraph = target[index];
               if (!paragraph || !paragraph.getRange ||
                   typeof paragraph.getRange().insertOoxml !== "function") {
@@ -942,6 +945,14 @@
         const movedIds = new Set(finalExistingIds.filter(id => !stableSet.has(id)));
         const originalIdsToRemove = new Set(Array.from(deletedIds).concat(Array.from(movedIds)));
         const gaps = buildInsertionGaps(final, stableIds, source[0].id);
+        stableRewrites.forEach(item => {
+          const record = sourceById.get(item.paragraphId);
+          if (!record || !record.data.rawOoxml ||
+              countWordParagraphs(record.data.rawOoxml) !== 1) {
+            error("تعذر تعديل الفقرة " + item.paragraphId +
+              " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
+          }
+        });
         const insertedObjects = [];
 
         // Check every operation's capability before queuing the first write.
@@ -955,7 +966,8 @@
               }
             } else {
               const original = sourceById.get(item.paragraphId);
-              if (!original || !original.data.ooxml || !original.data.rawOoxml) {
+              if (!original || !original.data.ooxml || !original.data.rawOoxml ||
+                  countWordParagraphs(original.data.rawOoxml) !== 1) {
                 error("تعذر نقل الفقرة " + item.paragraphId +
                   " لأن Word لم يوفر حزمة OOXML مستقرة تحتوي الفقرة وحدها؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
               }
