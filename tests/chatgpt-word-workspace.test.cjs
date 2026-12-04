@@ -264,7 +264,18 @@ function makeApplyParagraph(value, state, extra) {
     getRange() {
       const range = {
         load() { return this; },
-        getOoxml() { return { value: wrappedXml(paragraph.currentText, paragraph.extra) }; },
+        getOoxml() {
+          let markup = wrappedXml(paragraph.currentText, paragraph.extra);
+          if (state && state.snapshotRsid) {
+            markup = markup.replace(
+              "<w:p>",
+              '<w:p w:rsidR="' + state.snapshotRsid +
+                '" w14:paraId="' + String(state.snapshotParaId || state.snapshotRsid) +
+                '" xmlns:w14="urn:word14">'
+            );
+          }
+          return { value: markup };
+        },
         insertOoxml(markup, location) {
           const found = Array.from(String(markup).matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
             .map(match => match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
@@ -517,11 +528,118 @@ async function testApplyAroundFixedFootnoteAnchor() {
   delete global.ChatGPTWordBridge;
 }
 
+
+async function testSnapshotComparisonUsesStableWordMarkup() {
+  const state = {
+    items: [],
+    snapshotRsid: "11111111",
+    snapshotParaId: "11111111"
+  };
+  state.items = [
+    makeApplyParagraph("المقدمة.", state),
+    makeApplyParagraph("المتن.", state),
+    makeApplyParagraph("الخاتمة.", state)
+  ];
+  const paragraphs = {
+    get items() { return state.items; },
+    load() { return this; },
+    track() { state.collectionTracked = true; return this; }
+  };
+  const body = { paragraphs: paragraphs };
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: { body: body, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  state.snapshotRsid = "22222222";
+  state.snapshotParaId = "22222222";
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[2].id },
+          { paragraphId: captured.paragraphs[1].id },
+          { paragraphId: captured.paragraphs[0].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "أعد ترتيب فقرات المستند.",
+    captured,
+    { wordChatId: "snapshot-word-metadata-test" }
+  );
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(state.items.map(item => item.text), [
+    "الخاتمة.",
+    "المتن.",
+    "المقدمة."
+  ]);
+
+  const formattingState = { items: [] };
+  formattingState.items = [
+    makeApplyParagraph("عنوان أصلي.", formattingState),
+    makeApplyParagraph("النص الأصلي.", formattingState)
+  ];
+  const formattingParagraphs = {
+    get items() { return formattingState.items; },
+    load() { return this; },
+    track() { formattingState.collectionTracked = true; return this; }
+  };
+  const formattingBody = { paragraphs: formattingParagraphs };
+  global.Word = {
+    run: async callback => callback({
+      document: { body: formattingBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const formattingCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: formattingCapture.paragraphs[0].id, text: "عنوان معدل." },
+          { paragraphId: formattingCapture.paragraphs[1].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const formattingPrepared = await workspace.prepareRevision(
+    "عدّل العنوان.",
+    formattingCapture,
+    { wordChatId: "snapshot-real-format-change-test" }
+  );
+  formattingState.items[0].extra = '<w:pPr><w:jc w:val="center"/></w:pPr>';
+  await assert.rejects(
+    () => workspace.applyRevision(formattingPrepared.documentRevision),
+    /تغير تنسيق أو بنية الفقرة p00001/
+  );
+  assert.deepEqual(formattingState.items.map(item => item.text), [
+    "عنوان أصلي.",
+    "النص الأصلي."
+  ]);
+
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
 async function main() {
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
   await testCaptureKeepsTextWhenOoxmlIsAmbiguous();
   await testApplyAroundFixedFootnoteAnchor();
+  await testSnapshotComparisonUsesStableWordMarkup();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
   const standalone = workspace.extractParagraphXml(wrapped);
