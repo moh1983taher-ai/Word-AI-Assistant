@@ -69,7 +69,7 @@
   function paragraphTextFromXml(markup) {
     // Paragraph-property tab stops are formatting metadata, not text characters.
     const source = String(markup || "").replace(
-      /<w:pPr\\b[^>]*>[\\s\\S]*?<\\/w:pPr\\s*>/gi, ""
+      /<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr\s*>/gi, ""
     );
     const parts = [];
     const tokenPattern = /<((?:[A-Za-z_][\w.-]*:)?t)\b[^>]*>([\s\S]*?)<\/\1\s*>|<((?:[A-Za-z_][\w.-]*:)?(?:tab|br|cr))\b[^>]*\/?>/g;
