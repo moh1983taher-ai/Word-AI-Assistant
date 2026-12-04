@@ -96,8 +96,120 @@ function sampleCapture() {
   };
 }
 
+function makeApplyParagraph(value, state, extra) {
+  const paragraph = {
+    currentText: value,
+    extra: extra || "",
+    tableNestingLevel: 0,
+    load() { return this; },
+    track() { return this; },
+    getRange() {
+      const range = {
+        load() { return this; },
+        getOoxml() { return { value: wrappedXml(paragraph.currentText, paragraph.extra) }; },
+        insertOoxml(markup, location) {
+          const found = Array.from(String(markup).matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+            .map(match => match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
+            .join("");
+          if (location === "Replace") {
+            paragraph.currentText = found;
+            paragraph.extra = "";
+            return paragraph.getRange();
+          }
+          const inserted = makeApplyParagraph(found, state);
+          const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
+          state.items.splice(position, 0, inserted);
+          return inserted.getRange();
+        },
+        delete() {
+          const index = state.items.indexOf(paragraph);
+          if (index >= 0) state.items.splice(index, 1);
+        }
+      };
+      Object.defineProperty(range, "text", { get() { return paragraph.currentText; } });
+      return range;
+    },
+    insertParagraph(nextText, location) {
+      const inserted = makeApplyParagraph(nextText, state);
+      const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
+      state.items.splice(position, 0, inserted);
+      return inserted;
+    },
+    delete() {
+      const index = state.items.indexOf(paragraph);
+      if (index >= 0) state.items.splice(index, 1);
+    }
+  };
+  Object.defineProperty(paragraph, "text", { get() { return paragraph.currentText; } });
+  return paragraph;
+}
+
+async function testApplyAroundFixedFootnoteAnchor() {
+  const state = { items: [] };
+  state.items = [
+    makeApplyParagraph("الفقرة الأولى.", state),
+    makeApplyParagraph("فقرة ذات حاشية.", state, '<w:r><w:footnoteReference w:id="1"/></w:r>'),
+    makeApplyParagraph("الفقرة الأخيرة.", state)
+  ];
+  const body = {};
+  Object.defineProperty(body, "paragraphs", {
+    get() {
+      return {
+        get items() { return state.items; },
+        load() { return this; }
+      };
+    }
+  });
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: { body: body, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs[1].locked, true);
+  assert.equal(captured.paragraphs[1].textLocked, true);
+  assert.equal(captured.paragraphs[1].deleteLocked, true);
+
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[0].id },
+          { paragraphId: captured.paragraphs[1].id },
+          { newParagraphId: "new-after-footnote", text: "فقرة أضيفت بعد موضع الحاشية." },
+          { paragraphId: captured.paragraphs[2].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "أضف فقرة توضيحية بعد الفقرة ذات الحاشية.",
+    captured,
+    { wordChatId: "workspace-apply-test" }
+  );
+  assert.equal(prepared.documentRevision.engine, "chatgpt-word-workspace-v1");
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(state.items.map(item => item.text), [
+    "الفقرة الأولى.",
+    "فقرة ذات حاشية.",
+    "فقرة أضيفت بعد موضع الحاشية.",
+    "الفقرة الأخيرة."
+  ]);
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
 async function main() {
   await testCapture();
+  await testApplyAroundFixedFootnoteAnchor();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
   const standalone = workspace.extractParagraphXml(wrapped);
