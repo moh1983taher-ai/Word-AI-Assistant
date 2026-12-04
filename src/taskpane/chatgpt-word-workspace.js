@@ -552,10 +552,11 @@
       targetStartIndex: captured.targetStartIndex,
       targetCount: captured.targetCount,
       documentParagraphs: captured.documentParagraphs.map(p => ({
-        id: p.id, text: p.text, ooxml: p.ooxml, tableNestingLevel: p.tableNestingLevel
+        id: p.id, text: p.text, ooxml: p.ooxml,
+        rawOoxml: p.rawOoxml, tableNestingLevel: p.tableNestingLevel
       })),
       sourceParagraphs: captured.paragraphs.map(p => ({
-        id: p.id, text: p.text, ooxml: p.ooxml,
+        id: p.id, text: p.text, ooxml: p.ooxml, rawOoxml: p.rawOoxml,
         tableNestingLevel: p.tableNestingLevel,
         locked: p.locked, textLocked: p.textLocked,
         deleteLocked: p.deleteLocked, lockReason: p.lockReason
