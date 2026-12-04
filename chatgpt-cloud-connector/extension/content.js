@@ -1010,58 +1010,88 @@
     };
   }
 
-  function findTextFileInput() {
+  function acceptsTextFile(input) {
+    const accept = String(input.getAttribute("accept") || "").trim().toLowerCase();
+    if (!accept) return true;
+    return accept.split(",").map(value => value.trim()).some(value =>
+      value === ".txt" || value === "text/plain" || value === "text/*" || value === "*/*" || value === "*"
+    );
+  }
+
+  function findTextFileInput(composer) {
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    const form = current && (current.closest("form") || current.closest('[data-testid="composer"]'));
     const inputs = Array.from(document.querySelectorAll('input[type="file"]'))
-      .filter(input => !input.disabled);
-    return inputs.find(input => {
-      const accept = String(input.getAttribute("accept") || "").toLowerCase();
-      return accept.includes(".txt") || accept.includes("text/plain");
-    }) || inputs.find(input => !String(input.getAttribute("accept") || "").trim()) ||
-      inputs.find(input => String(input.getAttribute("accept") || "").includes("*/*")) ||
-      null;
+      .filter(input => !input.disabled && input.isConnected !== false && acceptsTextFile(input) &&
+        !input.closest('[data-message-author-role]'));
+    // Upload inputs are often intentionally hidden. Prefer the actual composer
+    // input or a known upload-files control, not an unrelated image/profile picker.
+    const ranked = inputs.map(input => {
+      const identity = [input.id, input.name, input.getAttribute("data-testid")].filter(Boolean).join(" ");
+      if (/avatar|profile|image.only|photo.only/i.test(identity)) return { input, score: 0 };
+      const inComposer = Boolean(form && form.contains(input));
+      const known = /(?:^|[\s_-])(?:upload-files|file-upload|file-input|composer-file|attachment-input)(?:$|[\s_-])/i.test(identity);
+      const explicitText = Boolean(String(input.getAttribute("accept") || "").trim());
+      return { input, score: inComposer ? 4 : known ? 3 : explicitText ? 2 : 1 };
+    }).filter(item => item.score > 0);
+    if (!ranked.length) return null;
+    const best = Math.max(...ranked.map(item => item.score));
+    const matches = ranked.filter(item => item.score === best);
+    return matches.length === 1 ? matches[0].input : null;
   }
 
   function findAttachmentButton(composer) {
-    const form = composer && composer.closest("form");
+    const current = findComposer() || composer;
+    const form = current && (current.closest("form") || current.closest('[data-testid="composer"]'));
     const selectors = [
+      '#composer-plus-btn',
       'button[data-testid*="composer-plus"]',
       'button[data-testid*="attach"]',
       'button[aria-label*="Attach" i]',
       'button[aria-label*="Add files" i]',
       'button[aria-label*="إرفاق"]',
-      'button[aria-label*="إضافة"]'
+      'button[aria-label*="إضافة الصور"]',
+      'button[aria-label*="إضافة الملفات"]',
+      'button[aria-label="إضافة"]'
     ];
     for (const selector of selectors) {
-      const button = (form || document).querySelector(selector);
-      if (button && isVisible(button) && !button.disabled) return button;
+      const buttons = Array.from((form || document).querySelectorAll(selector));
+      const button = buttons.find(node => isVisible(node) && !node.disabled);
+      if (button) return button;
     }
     return null;
   }
 
   async function ensureTextFileInput(composer) {
-    let input = findTextFileInput();
+    let input = findTextFileInput(composer);
     if (input) return input;
-
     const attachmentButton = findAttachmentButton(composer);
-    if (!attachmentButton) {
-      throw new Error("لم أجد أداة إرفاق الملفات في ChatGPT؛ لم يُرسل طلب تنظيم المستند.");
+    if (!attachmentButton) return null;
+    // Some releases mount their hidden upload input only when the plus menu
+    // opens. Do not click a native file-picker action: it can block automation.
+    if (attachmentButton.getAttribute("aria-expanded") !== "true") attachmentButton.click();
+    await waitForCondition(() => Boolean(findTextFileInput(composer)), 2500);
+    input = findTextFileInput(composer);
+    // Close only the menu that we can identify as expanded; otherwise focus
+    // the editor before using the alternative paste route.
+    const currentButton = findAttachmentButton(composer);
+    if (currentButton && currentButton.getAttribute("aria-expanded") === "true") currentButton.click();
+    return input && input.isConnected !== false ? input : findTextFileInput(composer);
+  }
+
+  function pasteFileIntoComposer(composer, transfer) {
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    if (!current) throw new Error("تعذر العثور على مربع كتابة ChatGPT لإرفاق الملف.");
+    current.focus();
+    const event = new ClipboardEvent("paste", {
+      bubbles: true, cancelable: true, composed: true, clipboardData: transfer
+    });
+    if (!event.clipboardData || !event.clipboardData.files || !event.clipboardData.files.length) {
+      throw new Error("لم يسمح المتصفح بتمرير ملف TXT عبر واجهة لصق الملفات.");
     }
-    attachmentButton.click();
-
-    let ready = await waitForCondition(() => Boolean(findTextFileInput()), 2500);
-    if (ready) return findTextFileInput();
-
-    const menuItem = Array.from(document.querySelectorAll('[role="menuitem"],button'))
-      .find(node => isVisible(node) &&
-        /(?:add photos|add files|upload from computer|إضافة الصور|إضافة الملفات|رفع ملف)/i
-          .test(String(node.innerText || node.getAttribute("aria-label") || "")));
-    if (menuItem) menuItem.click();
-
-    ready = await waitForCondition(() => Boolean(findTextFileInput()), 7000);
-    if (!ready) {
-      throw new Error("لم يظهر حقل اختيار الملفات في ChatGPT بعد فتح قائمة الإرفاق.");
-    }
-    return findTextFileInput();
+    // A real File is supplied to the page's normal paste handler. This does
+    // not write to the system clipboard or call a private ChatGPT API.
+    current.dispatchEvent(event);
   }
 
   // React may replace the editor, form and attachment card during upload.
@@ -1135,24 +1165,38 @@
     // composer. Reuse it only when the actual filename is verified.
     if (attachedFileReady(composer, attachment.fileName)) return;
     const input = await ensureTextFileInput(composer);
-    if (input.files && input.files.length) {
+    if (input && input.files && input.files.length) {
       throw new Error("يوجد ملف آخر مرفق في مربع ChatGPT. أزله أولًا حتى لا يختلط بمستند Word الحالي.");
     }
 
     const file = new File([attachment.content], attachment.fileName, {
-      type: "text/plain;charset=utf-8",
+      type: "text/plain",
       lastModified: Date.now()
     });
     const transfer = new DataTransfer();
     transfer.items.add(file);
-    try {
-      input.files = transfer.files;
-    } catch (error) {
-      throw new Error("رفض متصفح Chrome تمرير ملف TXT إلى واجهة ChatGPT: " +
-        String(error && error.message || error));
+    let route = "file-input";
+    let assigned = false;
+    if (input && input.isConnected !== false) {
+      try {
+        input.files = transfer.files;
+        assigned = Boolean(input.files && input.files.length === 1 &&
+          input.files[0].name === file.name);
+      } catch (_) {
+        // No change/input event has fired yet; the paste alternative is safe.
+      }
     }
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (assigned) {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      route = "composer-paste";
+      showNotice("لم يتوفر حقل رفع مناسب؛ يجري إرفاق ملف المستند عبر مربع الكتابة…", false);
+      pasteFileIntoComposer(composer, transfer);
+    }
+    // Do not try another upload route after dispatch: a slow upload might
+    // otherwise create two attachments. The actual file card is authoritative.
+    console.info("Research Tools attachment route", { route, fileName: file.name });
 
     let readySince = 0;
     const ready = await waitForCondition(() => {
@@ -1166,6 +1210,7 @@
 
     if (!ready) {
       throw new Error("لم يؤكد ChatGPT اكتمال إرفاق ملف " + attachment.fileName +
+        " عبر " + (route === "composer-paste" ? "لصق الملف في مربع الكتابة" : "حقل رفع الملفات") +
         ". لم أرسل السؤال حتى لا يعمل النموذج على مستند ناقص.");
     }
   }
