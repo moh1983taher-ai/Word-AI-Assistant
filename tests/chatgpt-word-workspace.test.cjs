@@ -165,6 +165,27 @@ async function testLocksUseOnlyMatchedParagraphXml() {
   assert.equal(captured.paragraphs[0].deleteLocked, false);
   assert.equal(captured.paragraphs[0].lockReason, "");
 
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[0].id, text: "صياغة جديدة." }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const packageGuardPrepared = await workspace.prepareRevision(
+    "أعد صياغة الفقرة.",
+    captured,
+    { wordChatId: "multi-paragraph-package-guard" }
+  );
+  await assert.rejects(
+    () => workspace.applyRevision(packageGuardPrepared.documentRevision),
+    /حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها/
+  );
+
   delete global.Word;
   delete global.Office;
 
