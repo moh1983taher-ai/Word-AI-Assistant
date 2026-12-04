@@ -701,9 +701,6 @@
     return "";
   }
 
-  function sameSnapshot(live, saved) {
-    return snapshotDifference(live, saved) === "";
-  }
   function longestCommonSubsequenceIds(leftValues, rightValues) {
     const left = Array.isArray(leftValues) ? leftValues : [];
     const right = Array.isArray(rightValues) ? rightValues : [];
