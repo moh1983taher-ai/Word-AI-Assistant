@@ -260,7 +260,7 @@ has(wordTools, "WORD_CONTEXT_CACHE_KEY");
 has(wordTools, "prepareContextDelivery");
 has(wordTools, "confirmContextDelivery");
 has(wordTools, 'attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null');
-has(wordTools, '"delivery":"reused"');
+has(wordTools, 'const delivery = reusable ? "reused"');
 
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
 has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
