@@ -163,7 +163,7 @@
       for (const button of document.querySelectorAll(selector)) {
         if (!isVisible(button) || button.disabled ||
             button.getAttribute("aria-disabled") === "true" ||
-            /stop|إيقاف/i.test([button.id, button.getAttribute("data-testid"),
+            /stop|voice.mode|dictat|microphone|إيقاف|وضع الصوت|إملاء/i.test([button.id, button.getAttribute("data-testid"),
               button.getAttribute("aria-label")].filter(Boolean).join(" "))) continue;
         if (form && button.closest("form") && button.closest("form") !== form) continue;
         return button;
@@ -446,7 +446,7 @@
       // rerendered old turn as the newly submitted message.
       if (!id && i < snapshot.userCount) continue;
       const actual = normalizedMessage(node.innerText || node.textContent);
-      if (expected && actual.includes(expected)) return node;
+      if (!expected || actual.includes(expected)) return node;
     }
     return null;
   }
@@ -494,6 +494,7 @@
     // This avoids relying exclusively on whether ChatGPT reuses an existing
     // assistant node or replaces it while streaming.
     if (latestSubmittedUser) {
+      if (users[users.length - 1] !== latestSubmittedUser) return null;
       const allMessages = Array.from(document.querySelectorAll("[data-message-author-role]"));
       const userIndex = allMessages.indexOf(latestSubmittedUser);
       for (let i = allMessages.length - 1; i > userIndex; i -= 1) {
@@ -840,9 +841,11 @@
     let lastSentAnswer = "";
     let timer = null;
     let inFlight = false;
+    let stopped = false;
+    let failures = 0;
     const flush = async () => {
       timer = null;
-      if (inFlight || !latestAnswer || latestAnswer === lastSentAnswer) return;
+      if (stopped || inFlight || !latestAnswer || latestAnswer === lastSentAnswer) return;
       const answer = latestAnswer;
       inFlight = true;
       try {
@@ -850,24 +853,34 @@
           type: "CHATGPT_HANDOFF_PROGRESS",
           jobId,
           partialAnswer: answer,
-          progress: "وصلت إجابة ChatGPT إلى أدوات الباحث..."
+          progress: "يستقبل الموصل نص إجابة ChatGPT..."
         });
         lastSentAnswer = answer;
+        failures = 0;
       } catch (error) {
+        failures++;
         console.warn("Research Tools ChatGPT progress relay:", error);
       } finally {
         inFlight = false;
-        if (latestAnswer && latestAnswer !== lastSentAnswer && !timer) {
-          timer = setTimeout(flush, 650);
+        if (!stopped && latestAnswer && latestAnswer !== lastSentAnswer && !timer && failures < 4) {
+          timer = setTimeout(flush, failures ? 1000 * failures : 650);
         }
       }
     };
-    return function queue(answer) {
+    const queue = function (answer) {
+      if (stopped) return;
       const text = String(answer || "").trim();
       if (!text || text === latestAnswer || text === lastSentAnswer) return;
       latestAnswer = text;
+      failures = 0;
       if (!timer && !inFlight) timer = setTimeout(flush, 650);
     };
+    queue.stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+    return queue;
   }
 
   async function heartbeat() {
@@ -1225,6 +1238,7 @@
     const jobId = String(job && job.id || "");
     if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
     let shouldFail = true;
+    let reportProgress = null;
     try {
       const prompt = String(job.prompt || "").trim();
       if (!prompt) throw new Error("وصل سؤال فارغ من أدوات الباحث.");
@@ -1272,7 +1286,7 @@
       }
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
-      const reportProgress = createProgressReporter(jobId);
+      reportProgress = createProgressReporter(jobId);
       const answer = await waitForAssistantResponse(
         before,
         composer,
@@ -1280,6 +1294,7 @@
         prompt,
         attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
+      reportProgress.stop();
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
         45000
@@ -1312,6 +1327,8 @@
         } catch (_) {}
       }
       throw error;
+    } finally {
+      if (reportProgress) reportProgress.stop();
     }
   }
 
