@@ -398,23 +398,18 @@
       error("لم يمكن تحديد فقرة مباشرة واحدة مطابقة للنص داخل document.xml؛ أُوقف النقل دون تغيير المستند.");
     }
 
-    const sectionProperties = (body.children || []).filter(node =>
-      xmlLocalName(node.name) === "sectPr"
-    );
-    if (sectionProperties.length > 1) {
-      error("تحتوي الحزمة على أكثر من مجموعة خصائص مقطع؛ تعذر عزل الفقرة بأمان.");
-    }
-
     const selected = matches[0];
     const selectedMarkup = span.text.slice(selected.start, selected.end);
-    const sectionMarkup = sectionProperties.length
-      ? span.text.slice(sectionProperties[0].start, sectionProperties[0].end)
-      : "";
+
+    // Body-level sectPr describes the source document's section, not the
+    // paragraph being moved. Keep the document/body envelopes and their
+    // namespace declarations, but do not import document-level layout state.
     const isolatedDocumentXml =
-      span.text.slice(0, body.openEnd) +
+      span.text.slice(documentRoot.start, documentRoot.openEnd) +
+      span.text.slice(body.start, body.openEnd) +
       selectedMarkup +
-      sectionMarkup +
-      span.text.slice(body.closeStart);
+      span.text.slice(body.closeStart, body.end) +
+      span.text.slice(documentRoot.closeStart, documentRoot.end);
     const isolatedPackage =
       source.slice(0, span.start) +
       isolatedDocumentXml +
@@ -432,7 +427,8 @@
     const isolatedParagraphs = (isolatedBody && isolatedBody.children || []).filter(node =>
       xmlLocalName(node.name) === "p"
     );
-    if (isolatedParagraphs.length !== 1 ||
+    if (!isolatedBody || (isolatedBody.children || []).length !== 1 ||
+        isolatedParagraphs.length !== 1 ||
         paragraphTextFromXml(isolatedSpan.text.slice(
           isolatedParagraphs[0].start, isolatedParagraphs[0].end
         )) !== expected) {
