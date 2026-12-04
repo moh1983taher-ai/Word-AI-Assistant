@@ -54,7 +54,7 @@ has(background, 'relay("/v1/status"');
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية");
-has(contentScript, "requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 
 has(manifest.background.service_worker, "background.js");
@@ -177,6 +177,56 @@ has(contentScript, "attachedFileReady(composer, attachment.fileName)");
   nodes = [makeCard(filename)];
   assert.equal(context.ready(stale, filename), true);
 }
+
+has(contentScript, "confirmedSubmission(before, composer, prompt)");
+has(contentScript, 'navigator.locks.request("researchtools-chatgpt-handoff"');
+has(contentScript, "reportProgress.stop()");
+has(background, 'acknowledgedWrite(jobId, "result"');
+has(background, 'acknowledgedWrite(jobId, "ready"');
+has(bridge, 'state: "reconnecting"');
+has(wordTools, "prepareRevisionFromAnswer");
+has(routing, "onProgress: onChatGPTProgress");
+
+{
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  function normalizedMessage("),
+    contentScript.indexOf("  function isGenerating("));
+  const makeNode = (role, id, text) => ({
+    innerText: text, textContent: text,
+    getAttribute(name) { return name === "data-message-author-role" ? role :
+      name === "data-message-id" ? id : null; }
+  });
+  const oldUser = makeNode("user", "old-id", "أعد صياغة المستند.");
+  const oldReply = makeNode("assistant", "old-reply", "إجابة قديمة");
+  let messages = [oldUser, oldReply];
+  const snapshot = {
+    users: new Set([oldUser]), userIds: new Set(["old-id"]), userCount: 1,
+    nodes: new Set([oldReply]), textByNode: new Map([[oldReply, oldReply.innerText]])
+  };
+  const ctx = {
+    document: {
+      querySelectorAll(selector) {
+        return selector.includes('="user"') ? messages.filter(n => n.getAttribute("data-message-author-role") === "user") : messages;
+      }
+    },
+    hasReasoningUiMarker: () => false,
+    readAssistantText: node => node.innerText,
+    assistantNodes: () => messages.filter(n => n.getAttribute("data-message-author-role") === "assistant")
+  };
+  vm.runInNewContext(source + "\nthis.find = latestNewAssistantAnswer; this.submitted = submittedUser;", ctx);
+  assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
+  messages = [makeNode("user", "old-id", oldUser.innerText), oldReply];
+  assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
+  const newUser = makeNode("user", "new-id", oldUser.innerText);
+  messages.push(newUser);
+  assert.equal(ctx.find(snapshot, oldUser.innerText), null);
+  const newReply = makeNode("assistant", "new-reply", "الإجابة الصحيحة");
+  messages.push(newReply);
+  assert.equal(ctx.find(snapshot, oldUser.innerText).text, "الإجابة الصحيحة");
+  messages.push(makeNode("user", "unrelated", "سؤال آخر"), makeNode("assistant", "unrelated-reply", "إجابة أخرى"));
+  assert.equal(ctx.find(snapshot, oldUser.innerText), null);
+}
+
 has(contentScript, "input.files = transfer.files");
 has(readme, "في رسالة واحدة");
 
@@ -253,7 +303,7 @@ const generationBlock = contentScript.slice(
 lacks(generationBlock, `      '[aria-busy="true"]',`);
 has(generationBlock, '[data-message-author-role="assistant"][aria-busy="true"]');
 has(contentScript, 'composer.closest("form")');
-has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
@@ -295,14 +345,14 @@ has(contentScript, 'return heading ? "\\n\\n" + "#".repeat(level) + " " + headin
 has(contentScript, 'Array(width).fill("---").join(" | ")');
 has(contentScript, 'return label && label !== href ? "[" + label + "](<" + href + ">)" : href');
 
-// Thinking-mode safety: no text is emitted while the turn is still generating.
+// Thinking-mode safety: only the visible public answer body is emitted while generating.
 has(contentScript, "function hasReasoningUiMarker(node)");
 has(contentScript, "generationObserved = true");
 has(contentScript, "stableSince = 0");
-has(contentScript, "Do not publish or accept a stable thought/progress fragment");
+has(contentScript, "Stream only visible answer content, never internal UI or JSON.");
 has(contentScript, "hasReasoningUiMarker(node)) continue");
 has(contentScript, "[data-testid*='reasoning' i]");
-has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
