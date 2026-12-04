@@ -21,6 +21,37 @@
   }
   function extractParagraphXml(ooxml) {
     const source = String(ooxml || "");
+    if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
+      const documentNode = new DOMParser().parseFromString(source, "application/xml");
+      if (documentNode.querySelector && documentNode.querySelector("parsererror")) return [];
+      const paragraphs = Array.from(documentNode.getElementsByTagNameNS(W_NS, "p"));
+      if (paragraphs.length !== 1) return [];
+      const original = paragraphs[0];
+      const paragraph = original.cloneNode(true);
+      const xmlNamespace = "http://www.w3.org/2000/xmlns/";
+      const declared = new Set();
+      Array.from(paragraph.attributes || []).forEach(attribute => {
+        if (attribute.namespaceURI === xmlNamespace) {
+          declared.add(attribute.localName === "xmlns" ? "" : attribute.localName);
+        }
+      });
+      const inherited = new Map();
+      let ancestor = original.parentElement;
+      while (ancestor) {
+        Array.from(ancestor.attributes || []).forEach(attribute => {
+          if (attribute.namespaceURI !== xmlNamespace) return;
+          const prefix = attribute.localName === "xmlns" ? "" : attribute.localName;
+          if (!declared.has(prefix) && !inherited.has(prefix)) inherited.set(prefix, attribute.value);
+        });
+        ancestor = ancestor.parentElement;
+      }
+      inherited.forEach((uri, prefix) => {
+        const qualifiedName = prefix ? "xmlns:" + prefix : "xmlns";
+        paragraph.setAttributeNS(xmlNamespace, qualifiedName, uri);
+      });
+      return [new XMLSerializer().serializeToString(paragraph)];
+    }
+
     const pattern = /<((?:[A-Za-z_][\w.-]*:)?p)\b([^>]*)>[\s\S]*?<\/\1\s*>/g;
     const matches = [];
     let match;
@@ -28,27 +59,28 @@
     if (matches.length !== 1) return [];
 
     const paragraph = matches[0];
-    const rootMatch = source.match(/<([A-Za-z_][\w.-]*)(?:\s[^>]*)?>/);
-    const rootOpen = rootMatch ? rootMatch[0] : "";
     const paragraphOpenMatch = paragraph.match(/^<[^>]+>/);
-    if (!rootOpen || !paragraphOpenMatch) return matches;
-
+    if (!paragraphOpenMatch) return [];
     const paragraphOpen = paragraphOpenMatch[0];
     const declared = new Set();
-    const ownDeclarations = paragraphOpen.matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?=/g);
-    for (const item of ownDeclarations) declared.add(item[1] || "");
-    const inherited = [];
+    let ownMatch;
+    const ownPattern = /\sxmlns(?::([A-Za-z_][\w.-]*))?=/g;
+    while ((ownMatch = ownPattern.exec(paragraphOpen)) !== null) declared.add(ownMatch[1] || "");
+
+    const paragraphStart = source.indexOf(paragraph);
+    const beforeParagraph = source.slice(0, paragraphStart);
+    const inherited = new Map();
     const namespacePattern = /\sxmlns(?::([A-Za-z_][\w.-]*))?=(["'])(.*?)\2/g;
     let namespaceMatch;
-    while ((namespaceMatch = namespacePattern.exec(rootOpen)) !== null) {
+    while ((namespaceMatch = namespacePattern.exec(beforeParagraph)) !== null) {
       const prefix = namespaceMatch[1] || "";
-      if (declared.has(prefix)) continue;
-      declared.add(prefix);
-      inherited.push(namespaceMatch[0]);
+      if (!declared.has(prefix)) inherited.set(prefix, namespaceMatch[3]);
     }
-    if (!inherited.length) return matches;
-    const standaloneOpen = paragraphOpen.replace(/>$/, inherited.join("") + ">");
-    return [standaloneOpen + paragraph.slice(paragraphOpen.length)];
+    if (!inherited.size) return matches;
+    const declarations = Array.from(inherited.entries()).map(([prefix, uri]) =>
+      " xmlns" + (prefix ? ":" + prefix : "") + "=\"" + uri + "\""
+    ).join("");
+    return [paragraphOpen.replace(/>$/, declarations + ">") + paragraph.slice(paragraphOpen.length)];
   }
 
   function locks(xml, tableLevel) {
