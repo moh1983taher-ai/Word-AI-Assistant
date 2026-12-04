@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.10");
+assert.equal(manifest.version, "0.4.11");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -42,7 +42,7 @@ has(contentScript, "latestNewAssistantAnswer(snapshot, expectedPrompt)");
 has(contentScript, "normalizedText === normalizedPrompt");
 has(contentScript, ".replace(/\\s+/g, \" \").trim()");
 has(contentScript, "conversationTurns: count(TURN_SELECTOR)");
-has(contentScript, "prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
+has(contentScript, "attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
 has(contentScript, "waitForAssistantResponse(");
 has(contentScript, "اختبار التقاط الرد");
 has(contentScript, "runCaptureDiagnostic");
@@ -120,6 +120,63 @@ has(background, "CHATGPT_HANDOFF_ATTACHMENT_CHUNK");
 has(background, '/attachment/" + chunkIndex');
 has(contentScript, "downloadTextAttachment(job)");
 has(contentScript, "attachTextFile(composer, attachment)");
+
+has(contentScript, "'#composer-submit-button'");
+has(contentScript, "attachedFileReady(composer, attachment.fileName)");
+// Exercise the live-DOM predicates in isolation with a re-rendered composer,
+// a compact filename card and unrelated busy controls.
+{
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  function findAttachedTextFile("),
+    contentScript.indexOf("  async function attachTextFile("));
+  const filename = "word-document-context-c98398ddcbda90c8aa6c2945.txt";
+  let current, nodes, progress = false, enabled = true;
+  const form = {
+    querySelectorAll(selector) {
+      return selector.includes("progressbar") ? [] : nodes;
+    },
+    querySelector() { return null; },
+    matches() { return false; },
+    parentElement: null
+  };
+  current = {
+    closest(selector) { return selector === "form" ? form : null; },
+    contains() { return false; },
+    isConnected: true
+  };
+  const makeCard = label => ({
+    innerText: label, textContent: label, parentElement: null,
+    getAttribute(name) { return name === "aria-label" ? null : null; },
+    contains() { return false; },
+    closest(selector) { return selector.includes("data-message-author-role") ? null : this; },
+    matches() { return false; },
+    querySelectorAll(selector) {
+      return progress && selector.includes("progressbar") ? [{}] : [];
+    }
+  });
+  const unrelated = makeCard("Add files");
+  const stale = { isConnected: false, closest() { throw Error("Detached composer"); } };
+  const context = {
+    document: { body: {}, documentElement: {} },
+    findComposer: () => current, isVisible: () => true,
+    findSendButton: () => enabled ? {} : null
+  };
+  vm.runInNewContext(source + "\nthis.ready = attachedFileReady;", context);
+  nodes = [unrelated];
+  assert.equal(context.ready(stale, filename), false);
+  nodes.push(makeCard("...8aa6c2945.txt"));
+  assert.equal(context.ready(stale, filename), true);
+  progress = true;
+  assert.equal(context.ready(stale, filename), false);
+  progress = false;
+  enabled = false;
+  assert.equal(context.ready(stale, filename), false);
+  enabled = true;
+  nodes = [makeCard("...deadbeef.txt")];
+  assert.equal(context.ready(stale, filename), false);
+  nodes = [makeCard(filename)];
+  assert.equal(context.ready(stale, filename), true);
+}
 has(contentScript, "input.files = transfer.files");
 has(readme, "في رسالة واحدة");
 
