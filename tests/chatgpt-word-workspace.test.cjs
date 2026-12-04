@@ -2,6 +2,8 @@
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { webcrypto } = require("node:crypto");
+if (!global.crypto) global.crypto = webcrypto;
 
 const workspace = require(path.join(__dirname, "..", "src", "taskpane", "chatgpt-word-workspace.js"));
 
@@ -170,10 +172,13 @@ async function testLocksUseOnlyMatchedParagraphXml() {
   assert.equal(captured.paragraphs[0].lockReason, "");
 
   let packageGuardPrompt = "";
+  let packageGuardAttachment = null;
   global.ChatGPTWordBridge = {
-    preparePrompt: async prompt => {
+    preparePrompt: async (prompt, options) => {
       packageGuardPrompt = String(prompt || "");
+      packageGuardAttachment = options && options.attachment;
       return {
+        conversationUrl: "https://chatgpt.com/c/workspace-context-test",
         answer: JSON.stringify({
           status: "ready",
           paragraphs: [
@@ -189,15 +194,24 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     captured,
     { wordChatId: "multi-paragraph-package-guard" }
   );
-  assert.ok(packageGuardPrompt.startsWith("<WORD_WORKSPACE_DATA>\n"));
-  assert.ok(packageGuardPrompt.endsWith("\n</WORD_WORKSPACE_DATA>"));
-  const workspaceData = JSON.parse(packageGuardPrompt
-    .slice("<WORD_WORKSPACE_DATA>\n".length, -"\n</WORD_WORKSPACE_DATA>".length));
-  assert.equal(workspaceData.format, "chatgpt-word-workspace-v1");
-  assert.equal(workspaceData.scope, "document");
-  assert.equal(workspaceData.paragraphCount, 1);
-  assert.equal(workspaceData.paragraphs[0].paragraphId, captured.paragraphs[0].id);
-  assert.equal(workspaceData.paragraphs[0].text, captured.paragraphs[0].text);
+  assert.ok(packageGuardPrompt.startsWith("<WORD_DOCUMENT_CONTEXT_REF>\\n"));
+  assert.ok(packageGuardPrompt.endsWith("\\n</WORD_DOCUMENT_CONTEXT_REF>"));
+  const contextReference = JSON.parse(packageGuardPrompt
+    .slice("<WORD_DOCUMENT_CONTEXT_REF>\\n".length, -"\\n</WORD_DOCUMENT_CONTEXT_REF>".length));
+  assert.equal(contextReference.format, "researchtools-word-context-v1");
+  assert.equal(contextReference.scope, "document");
+  assert.equal(contextReference.paragraphCount, 1);
+  assert.equal(contextReference.delivery, "attached");
+  assert.ok(contextReference.versionId);
+  assert.ok(packageGuardAttachment.fileName.endsWith(".txt"));
+  assert.ok(packageGuardAttachment.content.startsWith("<WORD_DOCUMENT_CONTEXT>\\n"));
+  const contextEnvelope = packageGuardAttachment.content
+    .slice("<WORD_DOCUMENT_CONTEXT>\\n".length, -"\\n</WORD_DOCUMENT_CONTEXT>".length);
+  const contextData = JSON.parse(contextEnvelope);
+  assert.equal(contextData.format, "researchtools-word-context-v1");
+  assert.equal(contextData.versionId, contextReference.versionId);
+  assert.equal(contextData.paragraphs[0].paragraphId, captured.paragraphs[0].id);
+  assert.equal(contextData.paragraphs[0].text, captured.paragraphs[0].text);
   assert.ok(!packageGuardPrompt.includes("نفّذ طلب الباحث على مستند Word"));
   assert.ok(!packageGuardPrompt.includes("محررًا أكاديميًا"));
   assert.ok(!packageGuardPrompt.includes("أعد صياغة الفقرة."));
