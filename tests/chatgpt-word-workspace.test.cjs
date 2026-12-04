@@ -169,22 +169,38 @@ async function testLocksUseOnlyMatchedParagraphXml() {
   assert.equal(captured.paragraphs[0].deleteLocked, false);
   assert.equal(captured.paragraphs[0].lockReason, "");
 
+  let packageGuardPrompt = "";
   global.ChatGPTWordBridge = {
-    preparePrompt: async () => ({
-      answer: JSON.stringify({
-        status: "ready",
-        paragraphs: [
-          { paragraphId: captured.paragraphs[0].id, text: "صياغة جديدة." }
-        ],
-        deletedParagraphIds: []
-      })
-    })
+    preparePrompt: async prompt => {
+      packageGuardPrompt = String(prompt || "");
+      return {
+        answer: JSON.stringify({
+          status: "ready",
+          paragraphs: [
+            { paragraphId: captured.paragraphs[0].id, text: "صياغة جديدة." }
+          ],
+          deletedParagraphIds: []
+        })
+      };
+    }
   };
   const packageGuardPrepared = await workspace.prepareRevision(
     "أعد صياغة الفقرة.",
     captured,
     { wordChatId: "multi-paragraph-package-guard" }
   );
+  assert.ok(packageGuardPrompt.startsWith("<WORD_WORKSPACE_DATA>\\n"));
+  assert.ok(packageGuardPrompt.endsWith("\\n</WORD_WORKSPACE_DATA>"));
+  const workspaceData = JSON.parse(packageGuardPrompt
+    .slice("<WORD_WORKSPACE_DATA>\\n".length, -"\\n</WORD_WORKSPACE_DATA>".length));
+  assert.equal(workspaceData.format, "chatgpt-word-workspace-v1");
+  assert.equal(workspaceData.scope, "document");
+  assert.equal(workspaceData.paragraphCount, 1);
+  assert.equal(workspaceData.paragraphs[0].paragraphId, captured.paragraphs[0].id);
+  assert.equal(workspaceData.paragraphs[0].text, captured.paragraphs[0].text);
+  assert.ok(!packageGuardPrompt.includes("نفّذ طلب الباحث على مستند Word"));
+  assert.ok(!packageGuardPrompt.includes("محررًا أكاديميًا"));
+  assert.ok(!packageGuardPrompt.includes("أعد صياغة الفقرة."));
   const packageGuardApplied = await workspace.applyRevision(packageGuardPrepared.documentRevision);
   assert.equal(packageGuardApplied.applied, true);
   assert.equal(state.items[0].text, "صياغة جديدة.");
