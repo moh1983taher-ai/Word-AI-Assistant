@@ -313,9 +313,16 @@
     items.forEach((p, index) => {
       p.load("text,tableNestingLevel");
       try {
-        const range = typeof p.getRange === "function" ? p.getRange() : null;
-        if (range && typeof range.getOoxml === "function") {
-          xmlResults[index] = range.getOoxml();
+        // Paragraph.getOoxml() returns the OOXML for this paragraph object
+        // directly. Prefer it over Range.getOoxml(), whose returned range
+        // package can include neighbouring paragraph content on some hosts.
+        if (typeof p.getOoxml === "function") {
+          xmlResults[index] = p.getOoxml();
+        } else {
+          const range = typeof p.getRange === "function" ? p.getRange() : null;
+          if (range && typeof range.getOoxml === "function") {
+            xmlResults[index] = range.getOoxml();
+          }
         }
       } catch (_) {
         xmlResults[index] = null;
