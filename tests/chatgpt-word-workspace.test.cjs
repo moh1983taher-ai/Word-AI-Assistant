@@ -274,7 +274,7 @@ function makeApplyParagraph(value, state, extra) {
             paragraph.extra = "";
             return paragraph.getRange();
           }
-          const preservedFootnotes = (String(markup).match(/<w:(?:footnoteReference|endnoteReference)\\b[^>]*\\/?>/g) || []).join("");
+          const preservedFootnotes = (String(markup).match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
           const inserted = makeApplyParagraph(found, state, preservedFootnotes);
           const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
           state.items.splice(position, 0, inserted);
