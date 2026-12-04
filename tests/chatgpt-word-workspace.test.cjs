@@ -307,6 +307,56 @@ async function main() {
   assert.ok(standalone[0].includes('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'));
   assert.ok(standalone[0].includes('xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'));
 
+  const packageWithSeveralParagraphs =
+    '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+      '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">' +
+        '<pkg:xmlData><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+          '<w:body><w:p><w:r><w:t>فقرة سابقة</w:t></w:r></w:p>' +
+          '<w:p><w:r><w:t>النص المستهدف</w:t></w:r></w:p></w:body></w:document></pkg:xmlData>' +
+      '</pkg:part></pkg:package>';
+  const selectedFromPackage = workspace.extractParagraphXml(packageWithSeveralParagraphs, "النص المستهدف");
+  assert.equal(selectedFromPackage.length, 1);
+  assert.ok(selectedFromPackage[0].includes("النص المستهدف"));
+  assert.ok(selectedFromPackage[0].includes('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'));
+
+  const prefixedParagraph = '<pkg:package xmlns:pkg="urn:package"><pkg:part>' +
+    '<x:document xmlns:x="urn:word"><x:body>' +
+    '<x:p><x:r><x:t>نص ببادئة مختلفة</x:t></x:r></x:p>' +
+    '</x:body></x:document></pkg:part></pkg:package>';
+  const prefixed = workspace.extractParagraphXml(prefixedParagraph, "نص ببادئة مختلفة");
+  assert.equal(prefixed.length, 1);
+  assert.ok(prefixed[0].startsWith("<x:p"));
+
+  const emptyParagraph = '<pkg:package xmlns:pkg="urn:package">' +
+    '<pkg:part><w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/></pkg:part></pkg:package>';
+  const emptyExtracted = workspace.extractParagraphXml(emptyParagraph, "");
+  assert.equal(emptyExtracted.length, 1);
+  assert.match(emptyExtracted[0], /^<w:p[^>]*\/>$/);
+
+  const savedDomParser = global.DOMParser;
+  const savedXmlSerializer = global.XMLSerializer;
+  global.DOMParser = class {
+    parseFromString() {
+      return {
+        getElementsByTagName() { return []; },
+        getElementsByTagNameNS() { return []; }
+      };
+    }
+  };
+  global.XMLSerializer = class {
+    serializeToString(value) { return String(value); }
+  };
+  const parserFallback = workspace.extractParagraphXml(
+    wrappedXml("مسار احتياطي للمحلل."),
+    "مسار احتياطي للمحلل."
+  );
+  assert.equal(parserFallback.length, 1);
+  assert.ok(parserFallback[0].includes("مسار احتياطي للمحلل."));
+  if (savedDomParser === undefined) delete global.DOMParser;
+  else global.DOMParser = savedDomParser;
+  if (savedXmlSerializer === undefined) delete global.XMLSerializer;
+  else global.XMLSerializer = savedXmlSerializer;
+
   const capture = sampleCapture();
   const plan = {
     status: "ready",
