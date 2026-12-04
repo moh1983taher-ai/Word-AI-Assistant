@@ -218,74 +218,13 @@
     return match && match[1] ? match[1] + ":p" : "w:p";
   }
 
+  function escapeRegExp(value) {
+    return String(value || "").replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  }
+
   function wordParagraphMatches(documentXml) {
     const source = String(documentXml || "");
-    const tag = wordParagraphTag(source).replace(/[.*+?^$()|[\]\\]/g, "\\  function extractParagraphXml(ooxml, expectedText) {
-    const source = String(ooxml || "");
-    if (!source.trim()) return [];
-
-    // Office normally returns a pkg:package envelope. Do not assume that
-    // the WordprocessingML namespace URI or XML parser is identical across
-    // Word hosts; if the namespace-aware lookup fails, use the independent
-    // lexical extractor below rather than failing the entire capture.
-    if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
-      try {
-        const documentNode = new DOMParser().parseFromString(source, "application/xml");
-        const parseErrors = documentNode.getElementsByTagName &&
-          documentNode.getElementsByTagName("parsererror");
-        if (!parseErrors || parseErrors.length === 0) {
-          let nodes = Array.from(documentNode.getElementsByTagNameNS(W_NS, "p") || []);
-          if (!nodes.length && documentNode.getElementsByTagName) {
-            nodes = Array.from(documentNode.getElementsByTagName("w:p") || []);
-          }
-          const markup = nodes.map(node => new XMLSerializer().serializeToString(node));
-          const selectedMarkup = chooseParagraphCandidate(markup, expectedText);
-          if (selectedMarkup) {
-            const index = markup.indexOf(selectedMarkup);
-            return [addInheritedNamespaces(selectedMarkup, nodes[index])];
-          }
-        }
-      } catch (_) {
-        // The lexical path below handles unsupported parser implementations
-        // and XML package envelopes which are not exposed as DOM nodes.
-      }
-    }
-
-    // The lexical path also handles an empty/self-closing w:p, prefixed tags,
-    // a package envelope, and multiple paragraph nodes returned by Office.
-    const candidates = [];
-    const pattern = /<((?:[A-Za-z_][\w.-]*:)?p)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1\s*>)/g;
-    let match;
-    while ((match = pattern.exec(source)) !== null) candidates.push(match[0]);
-    const selected = chooseParagraphCandidate(candidates, expectedText);
-    if (!selected) return [];
-
-    const paragraphOpenMatch = selected.match(/^<[^>]+>/);
-    if (!paragraphOpenMatch) return [];
-    const paragraphOpen = paragraphOpenMatch[0];
-    const declared = new Set();
-    let ownMatch;
-    const ownPattern = /\sxmlns(?::([A-Za-z_][\w.-]*))?=/g;
-    while ((ownMatch = ownPattern.exec(paragraphOpen)) !== null) declared.add(ownMatch[1] || "");
-
-    const paragraphStart = source.indexOf(selected);
-    const beforeParagraph = source.slice(0, paragraphStart);
-    const inherited = new Map();
-    const namespacePattern = /\sxmlns(?::([A-Za-z_][\w.-]*))?=(["'])(.*?)\2/g;
-    let namespaceMatch;
-    while ((namespaceMatch = namespacePattern.exec(beforeParagraph)) !== null) {
-      const prefix = namespaceMatch[1] || "";
-      if (!declared.has(prefix)) inherited.set(prefix, namespaceMatch[3]);
-    }
-    if (!inherited.size) return [selected];
-    const declarations = Array.from(inherited.entries()).map(([prefix, uri]) =>
-      " xmlns" + (prefix ? ":" + prefix : "") + "=\"" + uri + "\""
-    ).join("");
-    if (/\/>$/.test(paragraphOpen)) {
-      return [paragraphOpen.replace(/\/>$/, declarations + "/>")];
-    }
-    return [paragraphOpen.replace(/>$/, declarations + ">") + selected.slice(paragraphOpen.length)];
-  }");
+    const tag = escapeRegExp(wordParagraphTag(source));
     const pattern = new RegExp("<" + tag + "\\b[^>]*?(?:/>|>[\\s\\S]*?</" + tag + "\\s*>)", "gi");
     const matches = [];
     let match;
@@ -302,7 +241,7 @@
 
   function rewriteParagraphPackageOoxml(packageXml, paragraphXml, oldText, newText) {
     const source = String(packageXml || "");
-    if (!/<(?:[A-Za-z_][\\w.-]*:)?package\\b/i.test(source) ||
+    if (!/<(?:[A-Za-z_][\w.-]*:)?package\b/i.test(source) ||
         !source.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
       error("لم يُرجع Word حزمة OOXML كاملة صالحة لإدراج الفقرة؛ أُوقف التطبيق قبل تغيير المستند.");
     }
