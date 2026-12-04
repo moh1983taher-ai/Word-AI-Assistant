@@ -260,7 +260,11 @@
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
       deleted.size > 0 || final.length !== source.length;
     const textChangedParagraphIds = final.filter(p => !p.isNew && p.text !== p.originalText).map(p => p.paragraphId);
-    const movedParagraphIds = final.filter((p, i) => !p.isNew && p.sourceIndex !== i).map(p => p.paragraphId);
+    const retainedSourceIds = source.filter(p => !deleted.has(p.id)).map(p => p.id);
+    const finalExistingIds = final.filter(p => !p.isNew).map(p => p.paragraphId);
+    const stableIds = longestCommonSubsequenceIds(retainedSourceIds, finalExistingIds);
+    const stableSet = new Set(stableIds);
+    const movedParagraphIds = finalExistingIds.filter(id => !stableSet.has(id));
     const deletedParagraphs = source.filter(p => deleted.has(p.id)).map(p => ({
       paragraphId: p.id, text: p.text, lockReason: p.lockReason || ""
     }));
