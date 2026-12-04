@@ -1,5 +1,5 @@
 /* Independent Word editing engine for the ChatGPT handoff path.
- * It does not call DocumentRevision, DocumentRevisionPreflight or ChatGPTWordEditor.
+ * It imports no legacy editor module and owns its capture, validation and apply stages.
  */
 (function (root) {
   "use strict";
