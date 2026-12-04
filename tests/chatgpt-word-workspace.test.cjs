@@ -1034,7 +1034,7 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   );
   await assert.rejects(
     () => workspace.applyRevision(movePrepared.documentRevision),
-    /تعذر نقل الفقرة p00001 لأن Word لم يوفر حزمة OOXML مستقرة تحتوي الفقرة وحدها/
+    /تعذر نقل الفقرة p00001 لأن Word لم يوفر بنية OOXML فريدة يمكن تثبيتها/
   );
   assert.deepEqual(moveState.items.map(item => item.text), [
     "فقرة ذات بنية ملتبسة.",
