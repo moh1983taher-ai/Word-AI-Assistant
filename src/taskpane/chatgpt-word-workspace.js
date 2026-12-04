@@ -25,7 +25,7 @@
     const bookmark = /<w:bookmark(?:Start|End)\b/i.test(xml);
     const comments = /<w:commentRange(?:Start|End)\b|<w:commentReference\b/i.test(xml);
     const footnote = /<w:footnoteReference\b|<w:endnoteReference\b/i.test(xml);
-    const field = /<w:fldChar\b|<w:instrText\b/i.test(xml);
+    const field = /<w:fldChar\b|<w:instrText\b|<w:tab\b|<w:br\b/i.test(xml);
     const embedded = /<w:(?:drawing|pict|object|altChunk|sdt)\b/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
     const locked = tracked || table || bookmark || comments;
@@ -220,8 +220,8 @@
     const oldIds = source.map(p => p.id);
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
       deleted.size > 0 || final.length !== source.length;
-    if (structureChanged && source.some(p => p.locked || p.tableNestingLevel > 0)) {
-      error("يتضمن النطاق فقرات ذات تغييرات متعقبة أو داخل جداول أو عناصر موضعية محمية؛ أوقفنا النقل والحذف والإضافة حمايةً للمستند.");
+    if (structureChanged && source.some(p => p.locked || p.textLocked || p.deleteLocked || p.tableNestingLevel > 0)) {
+      error("يتضمن النطاق فقرات ذات تغييرات متعقبة أو حواشٍ أو حقول أو عناصر داخل جداول؛ أوقفنا النقل والحذف والإضافة حمايةً للمستند.");
     }
     const textChangedParagraphIds = final.filter(p => !p.isNew && p.text !== p.originalText).map(p => p.paragraphId);
     const movedParagraphIds = final.filter((p, i) => !p.isNew && p.sourceIndex !== i).map(p => p.paragraphId);
@@ -432,7 +432,7 @@
             }
           });
         } else {
-          if (source.some(p => p.locked || p.tableNestingLevel > 0)) error("يتضمن النطاق فقرات ثابتة أو داخل جدول؛ لا يمكن إعادة ترتيبه بأمان.");
+          if (source.some(p => p.locked || p.textLocked || p.deleteLocked || p.tableNestingLevel > 0)) error("يتضمن النطاق فقرات ثابتة أو حواشي أو حقولًا أو عناصر داخل جدول؛ لا يمكن إعادة ترتيبه بأمان.");
           const anchor = target[0], first = final[0];
           if (!anchor || !anchor.getRange) error("تعذر تثبيت موضع بداية النطاق.");
           if (first.isNew) {
