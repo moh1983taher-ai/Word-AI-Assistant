@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -50,6 +51,34 @@ jobs:
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist
+
+      # Artifact upload can finish before the Actions REST API indexes it.
+      # Check the exact attempt-specific name before calling deploy-pages.
+      - name: Verify Pages artifact is available
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          for attempt in {1..18}; do
+            if count=$(gh api --method GET \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+              -f name="$ARTIFACT_NAME" \
+              --jq '.artifacts | map(select(.expired == false)) | length'); then
+              if [[ "$count" == "1" ]]; then
+                echo "Pages artifact is available: $ARTIFACT_NAME"
+                exit 0
+              fi
+              if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 1 )); then
+                echo "::error::Multiple artifacts found for $ARTIFACT_NAME."
+                exit 1
+              fi
+            fi
+            echo "Artifact metadata not ready (attempt $attempt/18)."
+            if (( attempt < 18 )); then sleep 5; fi
+          done
+          echo "::error::Pages artifact metadata is still unavailable: $ARTIFACT_NAME"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
