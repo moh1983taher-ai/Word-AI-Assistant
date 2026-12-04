@@ -94,6 +94,10 @@
           !Array.isArray(parsed.arguments)) {
         return { type: "tool_call", name: String(parsed.name), arguments: parsed.arguments };
       }
+      if (parsed && parsed.status === "ready" && typeof parsed.versionId === "string" &&
+          Array.isArray(parsed.paragraphs) && Array.isArray(parsed.deletedParagraphIds)) {
+        return { type: "revision_plan", versionId: parsed.versionId, answer: unwrapped };
+      }
       if (parsed && String(parsed.status || "").toLowerCase() === "context_missing") {
         return { type: "context_missing" };
       }
@@ -200,7 +204,8 @@
       conversationUrl = String(session && session.conversationUrl || "").trim();
     }
     // Without a confirmed conversation URL, never mark a file as reusable.
-    if (!conversationUrl) return false;
+    if (!conversationUrl || (delivery.delivery === "reused" &&
+        delivery.conversationUrl !== conversationUrl)) return false;
     const cache = readContextCache();
     cache[wordChatId] = Object.assign({}, delivery.cacheRecord, {
       conversationUrl,
@@ -310,6 +315,26 @@
     let prompt = initialResearcherPrompt(text);
     let pendingContextDelivery = null;
 
+    // For an already attached, unchanged document, send only the version
+    // reference with the researcher's question. The model still chooses
+    // whether the context is relevant. Never upload a document preemptively.
+    const previous = readContextCache()[wordChatId];
+    if (previous && typeof services.workspace.prepareRevisionFromAnswer === "function") {
+      try {
+        const captured = await services.workspace.capture({ scope: "auto" });
+        const delivery = await prepareContextDelivery(captured, wordChatId, services.bridge, services.workspace);
+        if (delivery.delivery === "reused") {
+          session.capture = captured;
+          pendingContextDelivery = Object.assign({}, delivery, { initialReference: true });
+          prompt += "\n\n" + delivery.prompt;
+          pendingContextDelivery.retryPrompt = prompt;
+        }
+      } catch (_) {
+        // A knowledge question must not fail just because Word capture failed.
+        // If a Word tool is needed, it will request the actual scope.
+      }
+    }
+
     for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
       report(settings, step === 0
         ? "يفهم ChatGPT الطلب ويختار أدوات Word اللازمة..."
@@ -343,10 +368,30 @@
           throw new Error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
         }
       }
+      if (decision.type === "revision_plan") {
+        if (!pendingContextDelivery || !session.capture ||
+            decision.versionId !== pendingContextDelivery.context.versionId ||
+            (pendingContextDelivery.conversationUrl &&
+              pendingContextDelivery.conversationUrl !== outcome.conversationUrl)) {
+          throw new Error("خطة التحرير المباشرة لا تطابق نسخة المستند والمحادثة المؤكدتين؛ لم يُعدّ أي تعديل.");
+        }
+        // Capture again only for a direct plan to prevent a user edit during
+        // generation from becoming the basis of an outdated preview.
+        const fresh = await services.workspace.capture({ scope: session.capture.targetType });
+        const freshContext = await services.workspace.buildDocumentContext(fresh);
+        if (freshContext.versionId !== decision.versionId) {
+          throw new Error("تغير المستند أثناء إعداد الخطة؛ أعد طلب التحرير على النسخة الحالية.");
+        }
+        const prepared = services.workspace.prepareRevisionFromAnswer(text, fresh, decision.answer, decision.versionId);
+        await confirmContextDelivery(pendingContextDelivery, outcome, wordChatId, services.bridge);
+        return prepared;
+      }
       if (pendingContextDelivery) {
-        await confirmContextDelivery(
-          pendingContextDelivery, outcome, wordChatId, services.bridge
-        );
+        if (!pendingContextDelivery.initialReference || decision.type !== "tool_call") {
+          await confirmContextDelivery(
+            pendingContextDelivery, outcome, wordChatId, services.bridge
+          );
+        }
         pendingContextDelivery = null;
       }
       if (!answer) throw new Error("لم يرجع ChatGPT نتيجة لاختيار أدوات Word.");
