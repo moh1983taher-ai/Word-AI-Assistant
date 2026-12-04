@@ -932,17 +932,35 @@
       error("تجاوزت رسالة مرجع سياق المستند الحد الآمن للوسيط.");
     }
     if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT سياق المستند ويعد خطة تحرير موحدة..." });
-    const response = await bridge.preparePrompt(prompt, {
+    let response = await bridge.preparePrompt(prompt, {
       wordChatId: String(settings.wordChatId),
       onProgress: settings.onProgress,
       attachment: delivery.attachment || null
     });
+    let answer = String(response && response.answer || "").trim();
+    if (!answer) error("لم يرجع ChatGPT خطة تحرير قابلة للتحقق.");
+    let responseData = parseJson(answer);
+    if (String(responseData.status || "").toLowerCase() === "context_missing") {
+      if (delivery.delivery !== "reused" || typeof settings.onContextMissing !== "function") {
+        error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المرفق؛ لم تُعتمد أي خطة.");
+      }
+      delivery = await settings.onContextMissing(delivery);
+      response = await bridge.preparePrompt(delivery.prompt, {
+        wordChatId: String(settings.wordChatId),
+        onProgress: settings.onProgress,
+        attachment: delivery.attachment
+      });
+      answer = String(response && response.answer || "").trim();
+      if (!answer) error("لم يرجع ChatGPT خطة بعد إعادة إرفاق سياق Word.");
+      responseData = parseJson(answer);
+      if (String(responseData.status || "").toLowerCase() === "context_missing") {
+        error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+      }
+    }
+    const plan = validatePlan(answer, captured);
     if (typeof settings.onContextConfirmed === "function") {
       await settings.onContextConfirmed(delivery, response);
     }
-    const answer = String(response && response.answer || "").trim();
-    if (!answer) error("لم يرجع ChatGPT خطة تحرير قابلة للتحقق.");
-    const plan = validatePlan(answer, captured);
     if (plan.status === "clarify") return { ready: true, answer: plan.question, documentRevision: null, clarified: true };
     const revision = makeRevision(captured, plan, instruction);
     const protectedCount = captured.paragraphs.filter(p => p.locked || p.textLocked || p.deleteLocked).length;
