@@ -200,7 +200,7 @@ export default {
     const path = url.pathname;
     const now = Date.now();
 
-    const sessionMatch = path.match(/^\\/v1\\/sessions\\/([^/]+)$/);
+    const sessionMatch = path.match(/^\/v1\/sessions\/([^/]+)$/);
     if (request.method === "GET" && sessionMatch) {
       let wordChatId = "";
       try { wordChatId = decodeURIComponent(sessionMatch[1]).trim(); }
