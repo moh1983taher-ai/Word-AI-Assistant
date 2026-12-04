@@ -778,8 +778,12 @@
         // Keep original paragraph objects alive while inserting/moving OOXML
         // fragments around stable anchors. The original objects are deleted
         // only after every inserted paragraph has been verified.
-        const canTrack = target.every(p => p && typeof p.track === "function");
-        if (!canTrack) error("لا يدعم إصدار Word تثبيت مراجع الفقرات أثناء إعادة ترتيبها؛ لم يُجر أي تغيير.");
+        const canTrack = typeof collection.track === "function" &&
+          target.every(p => p && typeof p.track === "function");
+        if (!canTrack) error("لا يدعم إصدار Word تثبيت مجموعة الفقرات ومراجعها أثناء إعادة الترتيب؛ لم يُجر أي تغيير.");
+        // Paragraph proxies come from a collection. Track both the individual
+        // objects and their parent collection before structural sync operations.
+        collection.track();
         target.forEach(p => p.track());
         await context.sync();
 

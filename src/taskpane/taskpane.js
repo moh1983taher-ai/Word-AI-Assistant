@@ -22311,19 +22311,52 @@ function renderChat() {
                             : "أكد Word تطبيق " + result.changedParts +
                                 " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها.";
                     } catch (error) {
+                        const details = [];
+                        const message = String(error && error.message || error || "تعذر تطبيق التعديلات");
+                        details.push(message);
+                        if (error && error.code) details.push("رمز الخطأ: " + String(error.code));
+                        const debugInfo = error && (error.debugInfo ||
+                            (error.innerError && error.innerError.debugInfo));
+                        if (debugInfo && typeof debugInfo === "object") {
+                            if (debugInfo.errorLocation) details.push("موضع الخطأ: " + String(debugInfo.errorLocation));
+                            if (debugInfo.statement) details.push("تعليمة Word: " + String(debugInfo.statement));
+                            if (Array.isArray(debugInfo.traceMessages) && debugInfo.traceMessages.length) {
+                                details.push("تفاصيل Word: " + debugInfo.traceMessages.map(String).join(" | "));
+                            }
+                        }
+                        const detailText = details.join("\n").slice(0, 1800);
+                        applyButton.title = detailText;
+                        if (typeof console !== "undefined" && console.error) {
+                            console.error("[أدوات الباحث] تعذر تطبيق تعديلات Word:", error);
+                        }
+                        let failureNotice = div.querySelector(".document-revision-apply-error");
+                        if (!failureNotice) {
+                            failureNotice = document.createElement("div");
+                            failureNotice.className = "document-revision-apply-error";
+                            failureNotice.setAttribute("role", "alert");
+                            failureNotice.style.marginTop = "8px";
+                            failureNotice.style.padding = "8px";
+                            failureNotice.style.border = "1px solid #FECACA";
+                            failureNotice.style.borderRadius = "7px";
+                            failureNotice.style.background = "rgba(185, 28, 28, 0.045)";
+                            failureNotice.style.color = "#B42318";
+                            failureNotice.style.fontSize = "12px";
+                            failureNotice.style.lineHeight = "1.6";
+                            failureNotice.style.whiteSpace = "pre-wrap";
+                            div.appendChild(failureNotice);
+                        }
+                        failureNotice.textContent = "سبب تعذر التطبيق داخل مستند Word:\n" + detailText;
                         if (error && error.partialApply === true) {
                             msg.documentRevision.partialApplied = true;
                             msg.documentRevision.appliedParts = Number(error.changedParts) || 0;
                             msg.documentRevision.appliedNotes = Number(error.appliedNotes) || 0;
-                            msg.documentRevision.partialApplyMessage = String(error.message || "");
+                            msg.documentRevision.partialApplyMessage = detailText;
                             saveChat(currentChat);
                             applyButton.disabled = true;
                             applyButton.textContent = "توقف التطبيق بعد تنفيذ جزء من التعديلات";
-                            applyButton.title = msg.documentRevision.partialApplyMessage;
                         } else {
                             applyButton.disabled = false;
                             applyButton.textContent = "تعذر التطبيق — أعد المحاولة";
-                            applyButton.title = error && error.message ? error.message : "تعذر تطبيق التعديلات";
                         }
                     }
                 };
