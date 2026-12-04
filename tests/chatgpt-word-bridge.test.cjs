@@ -148,6 +148,37 @@ async function main() {
   assert.equal(readyCalls[1].path, "/v1/jobs");
   assert.ok(progress.some(update => update.state === "completed"));
 
+  // A transient polling error must not create another job or resubmit.
+  let polls = 0;
+  const reconnectCalls = installFetch(call => {
+    if (call.path === "/v1/status") return response({ extensionSeen: true, composerReady: true });
+    if (call.path === "/v1/jobs") return response({ jobId: "job-reconnect", wordChatId: "word-chat-reconnect" });
+    if (call.path === "/v1/jobs/job-reconnect") {
+      polls++;
+      if (polls === 1) throw new Error("temporary network interruption");
+      if (polls === 2) return response({ error: "temporary service unavailable" }, false);
+      if (polls === 3) return response({ state: "prompt_ready", partialAnswer: "نص ظاهر" });
+      return response({ state: "completed", answer: "الإجابة النهائية", conversationUrl: "https://chatgpt.com/c/reconnect" });
+    }
+    throw new Error("Unexpected request " + call.path);
+  });
+  const updates = [];
+  const recovered = await bridge.preparePrompt("سؤال تجريبي", {
+    wordChatId: "word-chat-reconnect", onProgress: update => updates.push(update)
+  });
+  assert.equal(recovered.answer, "الإجابة النهائية");
+  assert.equal(reconnectCalls.filter(call => call.method === "POST").length, 1);
+  assert.ok(updates.some(update => update.state === "reconnecting"));
+  assert.ok(updates.some(update => update.answer === "نص ظاهر"));
+  // A final answer must never silently become a partial fragment.
+  installFetch(call => {
+    if (call.path === "/v1/status") return response({ extensionSeen: true, composerReady: true });
+    if (call.path === "/v1/jobs") return response({ jobId: "job-incomplete", wordChatId: "word-chat-incomplete" });
+    return response({ state: "completed", partialAnswer: "جزء غير مكتمل" });
+  });
+  await assert.rejects(() => bridge.preparePrompt("اختبار", { wordChatId: "word-chat-incomplete" }),
+    /لم يستلم نص الإجابة/);
+
   console.log("ChatGPT session readiness checks passed.");
 }
 
