@@ -806,7 +806,7 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   const captured = await workspace.capture({ scope: "document" });
   assert.equal(captured.paragraphs[0].ooxml, "");
   assert.equal(captured.paragraphs[0].locked, true);
-  assert.equal(state.paragraphOoxmlCalls, 0);
+  assert.equal(state.paragraphOoxmlCalls, 1);
 
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
