@@ -178,7 +178,7 @@ async function main() {
   // If a reused attachment is no longer available in the active model context,
   // the bridge retries once with the same version attached again.
   answers.push(
-    "<TOOL_CALL>{\\"name\\":\\"read_document\\",\\"arguments\\":{\\"scope\\":\\"document\\"}}</TOOL_CALL>",
+    "<TOOL_CALL>{\"name\":\"read_document\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
     JSON.stringify({ status: "context_missing" }),
     "<FINAL>استعدت سياق المستند.</FINAL>"
   );
