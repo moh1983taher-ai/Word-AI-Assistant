@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.11");
+assert.equal(manifest.version, "0.4.12");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -228,6 +228,49 @@ has(routing, "onProgress: onChatGPTProgress");
 }
 
 has(contentScript, "input.files = transfer.files");
+
+{
+  // Exercise input discovery with text wildcard, hidden controls, ambiguous
+  // inputs, and a live composer after a UI rerender.
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  function acceptsTextFile("),
+    contentScript.indexOf("  // React may replace the editor"));
+  const fileInput = (accept, id, scoped = false, disabled = false) => ({
+    id, scoped, disabled, isConnected: true, name: "",
+    getAttribute: name => name === "accept" ? accept : null,
+    closest: () => null
+  });
+  const image = fileInput("image/*", "upload-image");
+  const wildcard = fileInput("image/*, text/*, .pdf", "upload-files", true);
+  const generic = fileInput("", "avatar-upload");
+  const disabled = fileInput(".txt", "disabled", true, true);
+  let inputs = [image, wildcard, generic, disabled];
+  let pasted = null;
+  const form = { contains: input => input.scoped, querySelectorAll: () => [] };
+  const editor = { closest: () => form, focus() {}, dispatchEvent(event) { pasted = event; } };
+  const context = {
+    document: { querySelectorAll: () => inputs },
+    findComposer: () => editor, isVisible: () => true,
+    waitForCondition: async predicate => Boolean(predicate()),
+    ClipboardEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } }
+  };
+  vm.runInNewContext(source + "\nthis.find = findTextFileInput; this.paste = pasteFileIntoComposer;", context);
+  assert.equal(context.find(editor), wildcard);
+  inputs = [image, generic, disabled];
+  assert.equal(context.find(editor), null);
+  inputs = [fileInput("text/plain", "one", true), fileInput(".txt", "two", true)];
+  assert.equal(context.find(editor), null, "Do not select an ambiguous upload input");
+  inputs = [fileInput("*/*", "upload-files"), image];
+  assert.equal(context.find(editor), inputs[0]);
+  const transfer = { files: [{ name: "word-document.txt" }] };
+  context.paste(editor, transfer);
+  assert.equal(pasted.type, "paste");
+  assert.equal(pasted.clipboardData, transfer);
+  assert.throws(() => context.paste(editor, { files: [] }), /لم يسمح المتصفح/);
+}
+has(contentScript, "pasteFileIntoComposer(composer, transfer)");
+has(contentScript, "input.files[0].name === file.name");
+
 has(readme, "في رسالة واحدة");
 
 
