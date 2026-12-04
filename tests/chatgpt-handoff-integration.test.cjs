@@ -279,7 +279,56 @@ has(background, "CHATGPT_HANDOFF_NEXT");
 has(background, "CHATGPT_HANDOFF_HEARTBEAT");
 has(background, "CHATGPT_HANDOFF_FAIL");
 has(background, "CHATGPT_HANDOFF_RESULT");
-has(background, "/result");
+// The action-specific endpoint is now assembled by acknowledgedWrite.
+// Exercise the actual runtime listener below rather than requiring a literal URL.
+async function testResultAcknowledgement() {
+  const vm = require("node:vm");
+  const calls = [];
+  let listener;
+  let scenario = "lost-ack";
+  let posts = 0;
+  const answer = "الإجابة النهائية";
+  const conversationUrl = "https://chatgpt.com/c/confirmed";
+  const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+  const sandbox = {
+    chrome: {
+      storage: { local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) } },
+      runtime: { onMessage: { addListener: fn => { listener = fn; } } }
+    },
+    setTimeout: fn => { fn(); return 1; },
+    fetch: async (url, init) => {
+      const endpoint = new URL(url).pathname;
+      calls.push({ endpoint, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      if (init.method === "POST") {
+        posts++;
+        assert.equal(endpoint, "/v1/jobs/job-1/result");
+        assert.deepEqual(JSON.parse(init.body), { answer, conversationUrl });
+        if (posts === 1) throw Error("temporary network failure");
+        return reply({ completed: true });
+      }
+      assert.equal(endpoint, "/v1/jobs/job-1");
+      return reply(scenario === "retry" ? { state: "prompt_ready" } :
+        { state: "completed", answer: scenario === "mismatch" ? "إجابة مختلفة" : answer, conversationUrl });
+    }
+  };
+  vm.runInNewContext(background, sandbox);
+  const send = () => new Promise(resolve => {
+    assert.equal(listener({ type: "CHATGPT_HANDOFF_RESULT", jobId: "job-1", answer, conversationUrl }, {}, resolve), true);
+  });
+  const recovered = await send();
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.completed, true);
+  assert.equal(posts, 1, "A stored answer must not be sent twice after losing its acknowledgement");
+  assert.equal(calls.length, 2);
+  scenario = "retry"; posts = 0; calls.length = 0;
+  assert.equal((await send()).completed, true);
+  assert.equal(posts, 2, "Retry only when the original result was not stored");
+  scenario = "mismatch"; posts = 0; calls.length = 0;
+  const refused = await send();
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /إجابة مختلفة/);
+  assert.equal(posts, 1);
+}
 
 has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
@@ -423,4 +472,9 @@ has(background, '"/" + action');
 has(worker, "/requeue");
 has(worker, "/claim");
 
-console.log("ChatGPT automatic send-and-reply integration tests passed.");
+testResultAcknowledgement().then(() => {
+  console.log("ChatGPT automatic send-and-reply integration tests passed.");
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
