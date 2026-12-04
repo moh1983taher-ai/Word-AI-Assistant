@@ -1047,6 +1047,130 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
 }
 
 
+async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
+  const state = { items: [] };
+  state.items = [
+    makeApplyParagraph("المقدمة.", state),
+    makeApplyParagraph("فقرة رابط قابلة للنقل.", state),
+    makeApplyParagraph("الخاتمة.", state)
+  ];
+
+  const targetPackage =
+    '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+      '<pkg:part pkg:name="/[Content_Types].xml" pkg:contentType="application/xml">' +
+        '<pkg:xmlData><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+          '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+        '</Types></pkg:xmlData>' +
+      '</pkg:part>' +
+      '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">' +
+        '<pkg:xmlData><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rIdRoot" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+        '</Relationships></pkg:xmlData>' +
+      '</pkg:part>' +
+      '<pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">' +
+        '<pkg:xmlData><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+          '<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/reference" TargetMode="External"/>' +
+        '</Relationships></pkg:xmlData>' +
+      '</pkg:part>' +
+      '<pkg:part pkg:name="/word/styles.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml">' +
+        '<pkg:xmlData><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+          '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="Heading 2"/></w:style>' +
+        '</w:styles></pkg:xmlData>' +
+      '</pkg:part>' +
+      '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">' +
+        '<pkg:xmlData><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+          '<w:body>' +
+            '<w:p><w:r><w:t>فقرة سابقة داخل الحزمة.</w:t></w:r></w:p>' +
+            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:hyperlink r:id="rIdLink"><w:r><w:t>فقرة رابط قابلة للنقل.</w:t></w:r></w:hyperlink></w:p>' +
+            '<w:p><w:r><w:t>فقرة لاحقة داخل الحزمة.</w:t></w:r></w:p>' +
+            '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>' +
+          '</w:body></w:document></pkg:xmlData>' +
+      '</pkg:part>' +
+    '</pkg:package>';
+
+  const movingParagraph = state.items[1];
+  movingParagraph.getOoxml = function () {
+    return { value: targetPackage };
+  };
+
+  const paragraphs = {
+    get items() { return state.items; },
+    load() { return this; },
+    track() { return this; }
+  };
+  const body = {
+    paragraphs,
+    getRange() {
+      return {
+        get text() { return state.items.map(item => item.text).join("\r") + "\r"; },
+        load() { return this; }
+      };
+    }
+  };
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: { body, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs[1].text, "فقرة رابط قابلة للنقل.");
+  assert.ok(captured.paragraphs[1].ooxml.includes("rIdLink"));
+  assert.equal(captured.paragraphs[1].locked, false);
+  assert.equal(captured.paragraphs[1].textLocked, true);
+  assert.equal(captured.paragraphs[1].deleteLocked, true);
+
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[1].id },
+          { paragraphId: captured.paragraphs[0].id },
+          { paragraphId: captured.paragraphs[2].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "قدّم فقرة الرابط إلى بداية النطاق.",
+    captured,
+    { wordChatId: "multi-paragraph-ooxml-move-test" }
+  );
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(state.items.map(item => item.text), [
+    "فقرة رابط قابلة للنقل.",
+    "المقدمة.",
+    "الخاتمة."
+  ]);
+
+  assert.equal(state.insertedOoxml.length, 1);
+  const insertedPackage = state.insertedOoxml[0];
+  assert.match(insertedPackage, /pkg:name="\/word\/document\.xml"/);
+  assert.match(insertedPackage, /pkg:name="\/word\/styles\.xml"/);
+  assert.match(insertedPackage, /pkg:name="\/word\/_rels\/document\.xml\.rels"/);
+  assert.match(insertedPackage, /rIdLink/);
+  assert.match(insertedPackage, /https:\/\/example\.com\/reference/);
+  assert.match(insertedPackage, /w:pStyle w:val="Heading2"/);
+  assert.match(insertedPackage, /<w:sectPr>/);
+  assert.equal((insertedPackage.match(/<w:p\b/g) || []).length, 1);
+  assert.ok(insertedPackage.includes("فقرة رابط قابلة للنقل."));
+  assert.ok(!insertedPackage.includes("فقرة سابقة داخل الحزمة."));
+  assert.ok(!insertedPackage.includes("فقرة لاحقة داخل الحزمة."));
+
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
 async function testParagraphGetOoxmlIsPreferred() {
   const state = { items: [], paragraphOoxmlCalls: 0, rangeOoxmlCalls: 0 };
   const paragraph = makeApplyParagraph("فقرة الهدف.", state);
@@ -1104,6 +1228,7 @@ async function main() {
   await testApplyAroundFixedFootnoteAnchor();
   await testSnapshotComparisonUsesStableWordMarkup();
   await testAmbiguousOoxmlEnvelopeDoesNotBlockApply();
+  await testMoveParagraphFromMultiParagraphOoxmlPackage();
   await testParagraphGetOoxmlIsPreferred();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
