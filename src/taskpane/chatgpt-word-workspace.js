@@ -9,6 +9,21 @@
   let sequence = 0;
 
   function error(message) { throw new Error(message); }
+
+  // A wording change is a text operation, not a paragraph-structure replacement.
+  // Replace only the paragraph's content range so its paragraph mark and
+  // paragraph-level formatting stay in Word.
+  function replaceParagraphText(paragraph, value) {
+    if (!paragraph || typeof paragraph.getRange !== "function") {
+      error("لا يستطيع Word الوصول إلى محتوى الفقرة المطلوب تحديثها.");
+    }
+    const contentRange = paragraph.getRange("Content");
+    if (!contentRange || typeof contentRange.insertText !== "function") {
+      error("لا يدعم Word استبدال نص الفقرة مع إبقاء علامة الفقرة وموضعها.");
+    }
+    return contentRange.insertText(String(value == null ? "" : value), "Replace");
+  }
+
   function text(value) { return String(value == null ? "" : value).replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
   function rangeText(value) { return String(value || "").replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
 
@@ -898,21 +913,8 @@
             }
             if (item.text !== original.text) {
               if (original.locked || original.textLocked) error("تستهدف الخطة فقرة محمية.");
-              if (!original.rawOoxml || countWordParagraphs(original.rawOoxml) !== 1) {
-                error("تعذر تعديل الفقرة " + original.id +
-                  " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
-              }
               const paragraph = target[index];
-              if (!paragraph || !paragraph.getRange ||
-                  typeof paragraph.getRange().insertOoxml !== "function") {
-                error("لا يدعم Word تحديث OOXML للفقرة المستهدفة بأمان.");
-              }
-              paragraph.getRange().insertOoxml(
-                rewriteParagraphPackageOoxml(
-                  original.rawOoxml, original.ooxml, original.text, item.text
-                ),
-                "Replace"
-              );
+              replaceParagraphText(paragraph, item.text);
               paragraph.load("text");
               updates.push({ paragraph: paragraph, expectedText: item.text });
               changedParts += 1;
@@ -956,14 +958,6 @@
           !item.isNew && stableSet.has(item.paragraphId) &&
           item.text !== sourceById.get(item.paragraphId).data.text
         );
-        stableRewrites.forEach(item => {
-          const record = sourceById.get(item.paragraphId);
-          if (!record || !record.data.rawOoxml ||
-              countWordParagraphs(record.data.rawOoxml) !== 1) {
-            error("تعذر تعديل الفقرة " + item.paragraphId +
-              " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
-          }
-        });
         const insertedObjects = [];
 
         // Check every operation's capability before queuing the first write.
@@ -982,9 +976,12 @@
                 error("تعذر نقل الفقرة " + item.paragraphId +
                   " لأن Word لم يوفر حزمة OOXML مستقرة تحتوي الفقرة وحدها؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
               }
-              if (!anchorRecord.paragraph.getRange ||
-                  typeof anchorRecord.paragraph.getRange().insertOoxml !== "function") {
-                error("لا يدعم Word إدراج بنية الفقرة في موضعها الجديد مع الحفاظ على OOXML.");
+              const anchorRange = anchorRecord.paragraph.getRange &&
+                anchorRecord.paragraph.getRange();
+              if (!anchorRange ||
+                  typeof anchorRange.insertOoxml !== "function" ||
+                  typeof anchorRange.insertText !== "function") {
+                error("لا يدعم Word نقل الفقرة ثم تحديث نصها في موضعها الجديد.");
               }
             }
           });
@@ -1006,12 +1003,10 @@
               inserted = anchor.insertParagraph(item.text, gap.location);
             } else {
               const original = sourceById.get(item.paragraphId).data;
-              const packageXml = item.text === original.text
-                ? original.rawOoxml
-                : rewriteParagraphPackageOoxml(
-                    original.rawOoxml, original.ooxml, original.text, item.text
-                  );
-              inserted = anchor.getRange().insertOoxml(packageXml, gap.location);
+              inserted = anchor.getRange().insertOoxml(original.rawOoxml, gap.location);
+              if (item.text !== original.text) {
+                inserted = inserted.insertText(item.text, "Replace");
+              }
             }
             if (!inserted || typeof inserted.load !== "function") {
               error("لم يرجع Word مرجعًا يمكن التحقق منه لإحدى الفقرات المدرجة.");
@@ -1027,12 +1022,7 @@
           if (record.data.locked || record.data.textLocked) {
             error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
           }
-          record.paragraph.getRange().insertOoxml(
-            rewriteParagraphPackageOoxml(
-              record.data.rawOoxml, record.data.ooxml, record.data.text, item.text
-            ),
-            "Replace"
-          );
+          replaceParagraphText(record.paragraph, item.text);
           record.paragraph.load("text");
           changedParts += 1;
         });
@@ -1052,7 +1042,7 @@
           try {
             stableRewrites.forEach(item => {
               const record = sourceById.get(item.paragraphId);
-              record.paragraph.getRange().insertOoxml(record.data.rawOoxml, "Replace");
+              replaceParagraphText(record.paragraph, record.data.text);
             });
             insertedObjects.forEach(item => {
               if (item.object && typeof item.object.delete === "function") item.object.delete();
