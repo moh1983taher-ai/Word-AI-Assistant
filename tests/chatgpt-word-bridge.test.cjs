@@ -71,6 +71,12 @@ async function main() {
   assert.equal(savedSession.conversationUrl, "https://chatgpt.com/c/saved-thread");
   assert.equal(sessionCalls.length, 1);
 
+  const legacySessionCalls = installFetch(() => response({ error: "Not found" }, false));
+  const legacySession = await bridge.getSession("word-chat-legacy-worker");
+  assert.equal(legacySession.conversationUrl, "",
+    "an older Worker must force safe re-attachment rather than fail Word tools");
+  assert.equal(legacySessionCalls.length, 1);
+
   // A missing ChatGPT tab is detected before a job is enqueued.
   const offlineCalls = installFetch(call => {
     assert.equal(call.path, "/v1/status");
