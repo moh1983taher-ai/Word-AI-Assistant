@@ -11,6 +11,12 @@ function xml(textValue, extra) {
     '</w:t></w:r>' + (extra || "") + '</w:p>';
 }
 
+function wrappedXml(value, extra) {
+  return '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<w:body><w:p><w:r><w:t>' + String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;") +
+    '</w:t></w:r>' + (extra || "") + '</w:p></w:body></w:document>';
+}
+
 function mockParagraph(value, extra) {
   const item = {
     text: value,
@@ -18,7 +24,7 @@ function mockParagraph(value, extra) {
     load() { return this; },
     getRange() {
       return {
-        getOoxml() { return { value: xml(value, extra) }; },
+        getOoxml() { return { value: wrappedXml(value, extra) }; },
         insertOoxml() {},
         insertText() {}
       };
@@ -64,6 +70,8 @@ async function testCapture() {
   assert.equal(whole.engine, "chatgpt-word-workspace-v1");
   assert.equal(whole.targetType, "document");
   assert.equal(whole.paragraphs.length, 3);
+  assert.ok(whole.paragraphs[0].ooxml.startsWith("<w:p"));
+  assert.ok(whole.paragraphs[0].ooxml.includes("xmlns:w"));
   assert.equal(whole.originalText, "عنوان البحث\rالفقرة الأولى.\rالفقرة الثانية.");
 
   const selected = await workspace.capture({ scope: "selection" });
@@ -90,6 +98,13 @@ function sampleCapture() {
 
 async function main() {
   await testCapture();
+
+  const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
+  const standalone = workspace.extractParagraphXml(wrapped);
+  assert.equal(standalone.length, 1);
+  assert.ok(standalone[0].startsWith("<w:p"));
+  assert.ok(standalone[0].includes('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'));
+  assert.ok(standalone[0].includes('xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'));
 
   const capture = sampleCapture();
   const plan = {
