@@ -194,19 +194,19 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     captured,
     { wordChatId: "multi-paragraph-package-guard" }
   );
-  assert.ok(packageGuardPrompt.startsWith("<WORD_DOCUMENT_CONTEXT_REF>\\n"));
-  assert.ok(packageGuardPrompt.endsWith("\\n</WORD_DOCUMENT_CONTEXT_REF>"));
+  assert.ok(packageGuardPrompt.startsWith("<WORD_DOCUMENT_CONTEXT_REF>\n"));
+  assert.ok(packageGuardPrompt.endsWith("\n</WORD_DOCUMENT_CONTEXT_REF>"));
   const contextReference = JSON.parse(packageGuardPrompt
-    .slice("<WORD_DOCUMENT_CONTEXT_REF>\\n".length, -"\\n</WORD_DOCUMENT_CONTEXT_REF>".length));
+    .slice("<WORD_DOCUMENT_CONTEXT_REF>\n".length, -"\n</WORD_DOCUMENT_CONTEXT_REF>".length));
   assert.equal(contextReference.format, "researchtools-word-context-v1");
   assert.equal(contextReference.scope, "document");
   assert.equal(contextReference.paragraphCount, 1);
   assert.equal(contextReference.delivery, "attached");
   assert.ok(contextReference.versionId);
   assert.ok(packageGuardAttachment.fileName.endsWith(".txt"));
-  assert.ok(packageGuardAttachment.content.startsWith("<WORD_DOCUMENT_CONTEXT>\\n"));
+  assert.ok(packageGuardAttachment.content.startsWith("<WORD_DOCUMENT_CONTEXT>\n"));
   const contextEnvelope = packageGuardAttachment.content
-    .slice("<WORD_DOCUMENT_CONTEXT>\\n".length, -"\\n</WORD_DOCUMENT_CONTEXT>".length);
+    .slice("<WORD_DOCUMENT_CONTEXT>\n".length, -"\n</WORD_DOCUMENT_CONTEXT>".length);
   const contextData = JSON.parse(contextEnvelope);
   assert.equal(contextData.format, "researchtools-word-context-v1");
   assert.equal(contextData.versionId, contextReference.versionId);
