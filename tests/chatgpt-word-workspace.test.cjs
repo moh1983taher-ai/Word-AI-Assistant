@@ -637,12 +637,130 @@ async function testSnapshotComparisonUsesStableWordMarkup() {
   delete global.ChatGPTWordBridge;
 }
 
+
+async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
+  function buildState() {
+    const state = {
+      items: [],
+      envelopeMarker: "<!-- package snapshot one -->"
+    };
+    const ambiguous = makeApplyParagraph("فقرة ذات بنية ملتبسة.", state);
+    const originalGetRange = ambiguous.getRange.bind(ambiguous);
+    ambiguous.getRange = function () {
+      const range = originalGetRange();
+      range.getOoxml = function () {
+        const packageXml =
+          '<pkg:package xmlns:pkg="urn:package">' +
+            '<pkg:part><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+              '<w:body>' +
+                xml(ambiguous.currentText) +
+                xml(ambiguous.currentText) +
+              '</w:body></w:document></pkg:part>' +
+            state.envelopeMarker +
+          '</pkg:package>';
+        return { value: packageXml };
+      };
+      return range;
+    };
+    state.items = [
+      ambiguous,
+      makeApplyParagraph("فقرة قابلة للتعديل.", state)
+    ];
+    return state;
+  }
+
+  function installWord(state) {
+    const paragraphs = {
+      get items() { return state.items; },
+      load() { return this; }
+    };
+    const body = {
+      paragraphs: paragraphs,
+      getRange() {
+        return {
+          get text() { return state.items.map(item => item.text).join("\r") + "\r"; },
+          load() { return this; }
+        };
+      }
+    };
+    const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = {
+      run: async callback => callback({
+        document: { body: body, getSelection: () => selection },
+        sync: async () => {}
+      })
+    };
+  }
+
+  const state = buildState();
+  installWord(state);
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs[0].ooxml, "");
+  assert.equal(captured.paragraphs[0].locked, true);
+
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[0].id },
+          { paragraphId: captured.paragraphs[1].id, text: "فقرة معدلة." }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "عدّل الفقرة الثانية فقط.",
+    captured,
+    { wordChatId: "ambiguous-ooxml-envelope-test" }
+  );
+  state.envelopeMarker = "<!-- package snapshot two -->";
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.equal(state.items[0].text, "فقرة ذات بنية ملتبسة.");
+  assert.equal(state.items[1].text, "فقرة معدلة.");
+
+  const changedTextState = buildState();
+  installWord(changedTextState);
+  const changedTextCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: changedTextCapture.paragraphs[0].id },
+          { paragraphId: changedTextCapture.paragraphs[1].id, text: "فقرة معدلة." }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const changedTextPrepared = await workspace.prepareRevision(
+    "عدّل الفقرة الثانية فقط.",
+    changedTextCapture,
+    { wordChatId: "ambiguous-ooxml-real-text-change-test" }
+  );
+  changedTextState.items[0].currentText = "تغير نص الفقرة المحمية.";
+  await assert.rejects(
+    () => workspace.applyRevision(changedTextPrepared.documentRevision),
+    /تغير نص الفقرة p00001/
+  );
+  assert.equal(changedTextState.items[1].text, "فقرة قابلة للتعديل.");
+
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
 async function main() {
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
   await testCaptureKeepsTextWhenOoxmlIsAmbiguous();
   await testApplyAroundFixedFootnoteAnchor();
   await testSnapshotComparisonUsesStableWordMarkup();
+  await testAmbiguousOoxmlEnvelopeDoesNotBlockApply();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
   const standalone = workspace.extractParagraphXml(wrapped);
