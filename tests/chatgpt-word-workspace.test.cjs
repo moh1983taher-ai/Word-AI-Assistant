@@ -130,6 +130,26 @@ async function main() {
   );
   assert.equal(clarification.status, "clarify");
 
+  const fixedAnchorCapture = sampleCapture();
+  fixedAnchorCapture.paragraphs[1].locked = true;
+  fixedAnchorCapture.paragraphs[1].textLocked = true;
+  fixedAnchorCapture.paragraphs[1].deleteLocked = true;
+  const insertedAfterFixedAnchor = workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [
+      { paragraphId: "p00001" },
+      { paragraphId: "p00002" },
+      { newParagraphId: "new-after-protected", text: "فقرة مضافة بعد الموضع المحمي." },
+      { paragraphId: "p00003" }
+    ],
+    deletedParagraphIds: []
+  }), fixedAnchorCapture);
+  assert.equal(insertedAfterFixedAnchor.status, "ready");
+  assert.equal(insertedAfterFixedAnchor.structureChanged, true);
+  assert.equal(insertedAfterFixedAnchor.movedParagraphCount, 0);
+  assert.equal(insertedAfterFixedAnchor.paragraphs[1].paragraphId, "p00002");
+
+
   assert.throws(() => workspace.validatePlan(JSON.stringify({
     status: "ready",
     paragraphs: [{ paragraphId: "p00001" }, { paragraphId: "p00001" }, { paragraphId: "p00003" }],
