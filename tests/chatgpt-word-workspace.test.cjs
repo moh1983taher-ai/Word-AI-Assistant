@@ -35,6 +35,23 @@ function mockParagraph(value, extra) {
   return item;
 }
 
+function mockParagraphWithXml(value, rawXml) {
+  return {
+    text: value,
+    tableNestingLevel: 0,
+    load() { return this; },
+    getRange() {
+      return {
+        getOoxml() { return { value: rawXml }; },
+        insertOoxml() {},
+        insertText() {}
+      };
+    },
+    delete() {},
+    insertParagraph() {}
+  };
+}
+
 function collection(items) {
   return { items: items, load() { return this; } };
 }
@@ -59,7 +76,15 @@ async function testCapture() {
   global.Word = {
     run: async callback => callback({
       document: {
-        body: { paragraphs: collection(paragraphs) },
+        body: {
+          paragraphs: collection(paragraphs),
+          getRange() {
+            return {
+              text: "عنوان البحث\\rالفقرة الأولى.\\rالفقرة الثانية.\\r",
+              load() { return this; }
+            };
+          }
+        },
         getSelection: () => selection
       },
       sync: async () => {}
@@ -73,12 +98,57 @@ async function testCapture() {
   assert.ok(whole.paragraphs[0].ooxml.startsWith("<w:p"));
   assert.ok(whole.paragraphs[0].ooxml.includes("xmlns:w"));
   assert.equal(whole.originalText, "عنوان البحث\rالفقرة الأولى.\rالفقرة الثانية.");
+  assert.equal(whole.paragraphs.every(p => p.positionVerified), true);
+  assert.equal(whole.paragraphs[0].startOffset, 0);
 
   const selected = await workspace.capture({ scope: "selection" });
   assert.equal(selected.targetType, "selection");
   assert.equal(selected.targetStartIndex, 1);
   assert.equal(selected.paragraphs.length, 2);
   assert.equal(selected.paragraphs[0].id, "p00002");
+}
+
+async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
+  const first = mockParagraph("الفقرة الأولى.");
+  const ambiguous = mockParagraphWithXml(
+    "الفقرة ذات البنية الملتبسة.",
+    '<pkg:package><w:p><w:r><w:t>مقطع بنيوي مختلف</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:t>مقطع آخر</w:t></w:r></w:p></pkg:package>'
+  );
+  const last = mockParagraph("الفقرة الأخيرة.");
+  const paragraphs = [first, ambiguous, last];
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  const bodyText = paragraphs.map(p => p.text).join("\\r") + "\\r";
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: {
+        body: {
+          paragraphs: collection(paragraphs),
+          getRange() {
+            return { text: bodyText, load() { return this; } };
+          }
+        },
+        getSelection: () => selection
+      },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs.length, 3);
+  assert.equal(captured.originalText, "الفقرة الأولى.\\rالفقرة ذات البنية الملتبسة.\\rالفقرة الأخيرة.");
+  assert.equal(captured.paragraphs[1].text, "الفقرة ذات البنية الملتبسة.");
+  assert.equal(captured.paragraphs[1].ooxml, "");
+  assert.equal(captured.paragraphs[1].locked, true);
+  assert.equal(captured.paragraphs[1].textLocked, true);
+  assert.equal(captured.paragraphs[1].deleteLocked, true);
+  assert.match(captured.paragraphs[1].lockReason, /تعذر تثبيت بنية الفقرة/);
+  assert.equal(captured.paragraphs[0].locked, false);
+  assert.equal(captured.paragraphs[2].locked, false);
+
+  delete global.Word;
+  delete global.Office;
 }
 
 function sampleCapture() {
@@ -298,6 +368,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
 
 async function main() {
   await testCapture();
+  await testCaptureKeepsTextWhenOoxmlIsAmbiguous();
   await testApplyAroundFixedFootnoteAnchor();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
