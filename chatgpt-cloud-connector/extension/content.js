@@ -15,10 +15,13 @@
     'textarea[placeholder]'
   ];
   const SEND_SELECTORS = [
+    '#composer-submit-button',
     'button[data-testid="send-button"]',
     'button[aria-label="Send prompt"]',
     'button[aria-label="Send message"]',
     'button[aria-label="إرسال"]',
+    'button[aria-label="إرسال الرسالة"]',
+    'button[aria-label="إرسال المطالبة"]',
     'form button[type="submit"]',
     'button[aria-label*="Send"]',
     'button[aria-label*="إرسال"]'
@@ -153,11 +156,15 @@
   }
 
   function findSendButton(composer) {
-    const form = composer && composer.closest("form");
+    composer = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    if (!composer) return null;
+    const form = composer.closest("form");
     for (const selector of SEND_SELECTORS) {
       for (const button of document.querySelectorAll(selector)) {
         if (!isVisible(button) || button.disabled ||
-            button.getAttribute("aria-disabled") === "true") continue;
+            button.getAttribute("aria-disabled") === "true" ||
+            /stop|إيقاف/i.test([button.id, button.getAttribute("data-testid"),
+              button.getAttribute("aria-label")].filter(Boolean).join(" "))) continue;
         if (form && button.closest("form") && button.closest("form") !== form) continue;
         return button;
       }
@@ -979,6 +986,64 @@
     return findTextFileInput();
   }
 
+  // React may replace the editor, form and attachment card during upload.
+  // Inspect the live composer, and match the actual filename (including the
+  // shortened suffix used by compact attachment cards), not unrelated controls.
+  function findAttachedTextFile(composer, fileName) {
+    if (!composer) return null;
+    const filename = String(fileName || "").toLowerCase();
+    const suffix = filename.match(/([a-f0-9]{8,})\.txt$/i);
+    const matchesName = value => {
+      const label = String(value || "").toLowerCase();
+      if (label.includes(filename)) return true;
+      if (!suffix) return false;
+      const shortened = label.match(/(?:…|\.{2,}|^|\s)([a-f0-9]{8,})\.txt\b/i);
+      return Boolean(shortened && suffix[1].endsWith(shortened[1]));
+    };
+    const seen = new Set();
+    let scope = composer.closest("form") || composer.closest('[data-testid="composer"]') || composer.parentElement;
+    // The card can be a sibling of the editor's form in the newer layout.
+    // Never scan the conversation history or mistake the protocol text for a card.
+    while (scope && scope !== document.body && scope !== document.documentElement &&
+           !scope.matches("main, [role=main]")) {
+      for (const node of scope.querySelectorAll(
+        '[data-testid*="file" i],[data-testid*="attachment" i],[title],[aria-label],span,div'
+      )) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (node === composer || node.contains(composer) || composer.contains(node) ||
+            node.closest('[data-message-author-role], [contenteditable="true"]') ||
+            node.matches('input, textarea, button') || !isVisible(node)) continue;
+        const label = String(node.innerText || node.textContent || "").trim();
+        if (matchesName(node.getAttribute("title")) ||
+            matchesName(node.getAttribute("aria-label")) ||
+            (label.length <= 180 && matchesName(label))) {
+          return node;
+        }
+      }
+      // Stop at the smallest common composer shell, or before the history.
+      if (scope.querySelector('[data-message-author-role]')) break;
+      scope = scope.parentElement;
+    }
+    return null;
+  }
+
+  function attachedFileReady(composer, fileName) {
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    const card = findAttachedTextFile(current, fileName);
+    if (!card || !findSendButton(current)) return false;
+    const form = current.closest("form") || current.closest('[data-testid="composer"]');
+    const cardScope = card.closest('[data-testid*="attachment" i], [data-testid*="file" i]') || card.parentElement || card;
+    const uploadState = String(cardScope.innerText || "") + " " +
+      String(cardScope.getAttribute("aria-label") || "");
+    if (/uploading|upload in progress|failed to upload|upload failed|جار(?:ٍ|ي) الرفع|جاري الرفع|تعذر رفع الملف|فشل رفع الملف/i.test(uploadState)) return false;
+    const progressSelector = '[role="progressbar"],[data-state="uploading"],[data-status="uploading"]';
+    if (cardScope.matches(progressSelector) ||
+        Array.from(cardScope.querySelectorAll(progressSelector)).some(isVisible)) return false;
+    if (form && Array.from(form.querySelectorAll(progressSelector)).some(isVisible)) return false;
+    return true;
+  }
+
   async function attachTextFile(composer, attachment) {
     if (!attachment || !attachment.content) {
       throw new Error("محتوى ملف TXT المخصص للمستند غير متاح.");
@@ -1008,27 +1073,14 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
 
-    const form = composer && composer.closest("form");
     let readySince = 0;
     const ready = await waitForCondition(() => {
-      const visibleText = String(form && form.innerText || "");
-      const preview = form && Array.from(form.querySelectorAll(
-        '[data-testid*="file"],[data-testid*="attachment"],[aria-label*="file" i]'
-      )).some(node => node !== input && isVisible(node));
-      const showsFile = visibleText.includes(attachment.fileName) || Boolean(preview);
-      const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(visibleText);
-      const failed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(visibleText);
-      const progress = form && Array.from(form.querySelectorAll(
-        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
-      )).some(isVisible);
-      const stable = !failed && showsFile && !uploading && !progress &&
-        Boolean(findSendButton(composer));
-      if (!stable) {
+      if (!attachedFileReady(composer, attachment.fileName)) {
         readySince = 0;
         return false;
       }
       if (!readySince) readySince = Date.now();
-      return Date.now() - readySince >= 1000;
+      return Date.now() - readySince >= 750;
     }, 120000);
 
     if (!ready) {
@@ -1116,10 +1168,14 @@
       if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       const before = snapshotAssistantMessages();
       await fillComposer(composer, prompt);
+      let attachment = null;
       if (job.attachment) {
         showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
-        const attachment = await downloadTextAttachment(job);
+        attachment = await downloadTextAttachment(job);
         await attachTextFile(composer, attachment);
+        composer = findComposer();
+        if (!composer) throw new Error("تعذر العثور على مربع الكتابة بعد إرفاق المستند.");
+        showNotice("تم إرفاق المستند؛ يجري إرسال الطلب…", false);
       }
 
       const ready = await sendRuntimeMessage({
@@ -1127,6 +1183,10 @@
       });
       if (!ready.ready) throw new Error("لم يؤكد العامل السحابي تجهيز الطلب.");
 
+      if (attachment && !await waitForCondition(
+        () => attachedFileReady(composer, attachment.fileName), 10000
+      )) throw new Error("تغيرت حالة المرفق قبل الإرسال؛ لم يُرسل الطلب.");
+      composer = findComposer() || composer;
       const sendButton = await waitForSendButton(composer, 10000);
       sendButton.click();
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
@@ -1137,7 +1197,7 @@
         composer,
         reportProgress,
         prompt,
-        prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
+        attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
