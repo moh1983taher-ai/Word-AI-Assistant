@@ -294,6 +294,7 @@
       const hasStableParagraphXml = clean.hasStableParagraphXml;
       delete clean.rawXml;
       delete clean.hasStableParagraphXml;
+      clean.rawOoxml = rawXml;
       return Object.assign(clean, locks(
         rawXml,
         record.tableNestingLevel,
@@ -626,6 +627,7 @@
   function sameSnapshot(live, saved) {
     return Array.isArray(live) && Array.isArray(saved) && live.length === saved.length &&
       live.every((p, i) => p.text === saved[i].text && p.ooxml === saved[i].ooxml &&
+        (saved[i].ooxml || String(p.rawOoxml || "") === String(saved[i].rawOoxml || "")) &&
         p.tableNestingLevel === Number(saved[i].tableNestingLevel || 0));
   }
   function longestCommonSubsequenceIds(leftValues, rightValues) {
