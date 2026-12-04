@@ -126,7 +126,7 @@
       : "لا توجد جلسة ChatGPT مفتوحة ومتّصلة بإضافة أدوات الباحث حاليًا؛ لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word في ChatGPT، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب.";
     const link = '<a href="' + CHATGPT_PROJECT_URL +
       '" target="_blank" rel="noopener noreferrer">فتح مشروع مساعد Word في ChatGPT</a>';
-    const error = new Error(message + "\\n\\n" + link + "\\n" + CHATGPT_PROJECT_URL);
+    const error = new Error(message + "\n\n" + link + "\n" + CHATGPT_PROJECT_URL);
     error.code = "CHATGPT_SESSION_NOT_READY";
     error.helpUrl = CHATGPT_PROJECT_URL;
     error.sessionStatus = {
