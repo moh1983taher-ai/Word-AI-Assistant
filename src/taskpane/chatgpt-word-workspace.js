@@ -637,7 +637,10 @@
     let source = String(value || "")
       .replace(/^\uFEFF/, "")
       .replace(/<\?xml\b[\s\S]*?\?>/gi, "")
-      .replace(/<w:lastRenderedPageBreak\b[^>]*\/?>/gi, "");
+      .replace(/<w:lastRenderedPageBreak\b[^>]*\/?>/gi, "")
+      // Spell-check markers are transient editor annotations, not formatting.
+      .replace(/<w:proofErr\b[^>]*\/\s*>/gi, "")
+      .replace(/<w:proofErr\b[^>]*>\s*<\/w:proofErr\s*>/gi, "");
 
     source = source.replace(/<([A-Za-z_][\w:.-]*)([^<>]*?)>/g, (tag, name, attributeSource) => {
       const selfClosing = /\/\s*$/.test(attributeSource);
@@ -691,10 +694,13 @@
       if (Boolean(current.ooxml) !== Boolean(original.ooxml)) {
         return "تعذر التحقق من بنية الفقرة " + id;
       }
-      const currentXml = current.ooxml || current.rawOoxml || "";
-      const originalXml = original.ooxml || original.rawOoxml || "";
-      if (normalizeOoxmlSnapshot(currentXml) !==
-          normalizeOoxmlSnapshot(originalXml)) {
+      // rawOoxml is the response envelope returned by Word, not necessarily
+      // an isolated paragraph. When extraction is ambiguous, comparing that
+      // envelope can report unrelated package-level differences as paragraph
+      // formatting changes. Such paragraphs are locked by capture and cannot
+      // be rewritten or structurally moved without a stable OOXML fragment.
+      if (original.ooxml && normalizeOoxmlSnapshot(current.ooxml) !==
+          normalizeOoxmlSnapshot(original.ooxml)) {
         return "تغير تنسيق أو بنية الفقرة " + id;
       }
     }
@@ -876,10 +882,13 @@
               }
             } else {
               const original = sourceById.get(item.paragraphId);
-              if (!original || !original.data.ooxml ||
-                  !anchorRecord.paragraph.getRange ||
+              if (!original || !original.data.ooxml) {
+                error("تعذر نقل الفقرة " + item.paragraphId +
+                  " لأن Word لم يوفر بنيتها الأصلية بصورة مستقرة؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
+              }
+              if (!anchorRecord.paragraph.getRange ||
                   typeof anchorRecord.paragraph.getRange().insertOoxml !== "function") {
-                error("لا يدعم Word نقل إحدى الفقرات مع الحفاظ على OOXML.");
+                error("لا يدعم Word إدراج بنية الفقرة في موضعها الجديد مع الحفاظ على OOXML.");
               }
             }
           });
