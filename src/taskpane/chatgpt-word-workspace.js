@@ -670,9 +670,9 @@
       .map(byte => byte.toString(16).padStart(2, "0")).join("");
     const documentPayload = Object.assign({}, payload, { versionId });
     const fileName = "word-document-context-" + versionId.slice(0, 24) + ".txt";
-    const fileContent = "<WORD_DOCUMENT_CONTEXT>\\n" +
+    const fileContent = "<WORD_DOCUMENT_CONTEXT>\n" +
       JSON.stringify(documentPayload, null, 2) +
-      "\\n</WORD_DOCUMENT_CONTEXT>";
+      "\n</WORD_DOCUMENT_CONTEXT>";
     return {
       format: payload.format,
       versionId,
@@ -697,9 +697,9 @@
       delivery: delivery || "attached"
     };
     if (replacesVersionId) reference.replacesVersionId = String(replacesVersionId);
-    return "<WORD_DOCUMENT_CONTEXT_REF>\\n" +
+    return "<WORD_DOCUMENT_CONTEXT_REF>\n" +
       JSON.stringify(reference) +
-      "\\n</WORD_DOCUMENT_CONTEXT_REF>";
+      "\n</WORD_DOCUMENT_CONTEXT_REF>";
   }
 
   function readResult(captured) {
