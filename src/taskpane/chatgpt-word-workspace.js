@@ -32,8 +32,7 @@
     return String(value || "")
       .replace(/\u0002/g, "")
       .replace(/\r\n?/g, "\n")
-      .replace(/\n+$/g, "")
-      .trim();
+      .replace(/\n+$/g, "");
   }
 
   function paragraphTextFromXml(markup) {
@@ -157,7 +156,7 @@
     return [paragraphOpen.replace(/>$/, declarations + ">") + selected.slice(paragraphOpen.length)];
   }
 
-  function locks(xml, tableLevel) {
+  function locks(xml, tableLevel, paragraphText) {
     const tracked = /<w:(?:ins|del|moveFrom|moveTo)\b/i.test(xml);
     const table = Number(tableLevel) > 0;
     const bookmark = /<w:bookmark(?:Start|End)\b/i.test(xml);
@@ -167,7 +166,8 @@
     const fixedBlock = /<w:(?:sdt|altChunk|sectPr|permStart|permEnd|subDoc)\b/i.test(xml);
     const embedded = /<w:(?:drawing|pict|object|customXml|smartTag)\b|\br:(?:id|embed|link)=/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
-    const locked = tracked || table || bookmark || comments || footnote || field || fixedBlock;
+    const emptyParagraph = !String(paragraphText || "").trim();
+    const locked = tracked || table || bookmark || comments || footnote || field || fixedBlock || emptyParagraph;
     const reason = [
       tracked ? "تغييرات متعقبة سابقة" : "",
       table ? "فقرة داخل جدول" : "",
@@ -176,6 +176,7 @@
       footnote ? "إحالة حاشية" : "",
       field ? "حقل أو فاصل Word" : "",
       fixedBlock ? "بنية موضعية محمية" : "",
+      emptyParagraph ? "فقرة فارغة محفوظة الموضع" : "",
       embedded ? "عنصر مضمّن" : "",
       hyperlink ? "رابط تشعبي" : ""
     ].filter(Boolean).join("؛ ");
@@ -205,7 +206,7 @@
       if (!rawXml) error("لم يرجع Word بنية OOXML للفقرة " + (i + 1) + ".");
       const paragraphXml = extractParagraphXml(rawXml, p.text);
       if (paragraphXml.length !== 1 || !paragraphXml[0]) {
-        error("تعذر استخراج بنية فقرة Word مستقلة للفقرة " + (i + 1) + " (عناصر الفقرات التي أمكن تحليلها: " + String((rawXml.match(/<(?:[A-Za-z_][\\w.-]*:)?p\\b/gi) || []).length) + ").");
+        error("تعذر استخراج بنية فقرة Word مستقلة للفقرة " + (i + 1) + " (عناصر الفقرات التي أمكن تحليلها: " + String((rawXml.match(/<(?:[A-Za-z_][\w.-]*:)?p\b/gi) || []).length) + ").");
       }
       const level = Number(p.tableNestingLevel) || 0;
       return Object.assign({
@@ -215,7 +216,7 @@
         text: text(p.text),
         ooxml: paragraphXml[0],
         tableNestingLevel: level
-      }, locks(rawXml, level));
+      }, locks(rawXml, level, p.text));
     });
   }
   function findSelectionStart(all, selected) {
