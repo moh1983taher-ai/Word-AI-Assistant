@@ -42,6 +42,7 @@
     const bridge = root.ChatGPTWordBridge;
     if (!workspace || typeof workspace.capture !== "function" ||
         typeof workspace.prepareRevision !== "function" ||
+        typeof workspace.sendContextPrompt !== "function" ||
         typeof workspace.buildReadResult !== "function" ||
         typeof workspace.buildStructureResult !== "function") {
       throw new Error("محرك مساحة عمل Word المستقل غير محمّل؛ أعد تحميل أدوات الباحث.");
@@ -185,9 +186,10 @@
     const previous = cache[wordChatId] || null;
     const sameConversation = Boolean(conversationUrl && previous &&
       String(previous.conversationUrl || "") === conversationUrl);
-    const reusable = Boolean(sameConversation && previous.versionId === context.versionId);
+    const reusable = Boolean(sameConversation && previous.versionId === context.versionId &&
+      previous.transport === "inline");
     const delivery = reusable ? "reused" :
-      (sameConversation && previous.versionId ? "updated" : "attached");
+      (sameConversation && previous.versionId ? "updated" : "inline");
     const replacesVersionId = delivery === "updated" ? String(previous.versionId) : "";
     const prompt = workspace.buildDocumentContextReference(
       context, delivery, replacesVersionId
@@ -197,12 +199,9 @@
       conversationUrl,
       delivery,
       prompt,
-      attachment: reusable ? null : {
-        fileName: context.fileName,
-        mimeType: context.mimeType,
-        content: context.content
-      },
+      attachment: null,
       cacheRecord: {
+        transport: "inline",
         versionId: context.versionId,
         fileName: context.fileName,
         scope: context.scope,
@@ -211,19 +210,15 @@
     };
   }
 
-  function forceContextAttachment(delivery, workspace) {
+  function forceContextText(delivery, workspace) {
     if (!delivery || !delivery.context) {
-      throw new Error("لا يمكن إعادة إرفاق سياق مستند Word؛ بيانات النسخة الحالية غير متاحة.");
+      throw new Error("لا يمكن إعادة إرسال سياق مستند Word؛ بيانات النسخة الحالية غير متاحة.");
     }
     const context = delivery.context;
     return Object.assign({}, delivery, {
-      delivery: "attached",
-      prompt: workspace.buildDocumentContextReference(context, "attached"),
-      attachment: {
-        fileName: context.fileName,
-        mimeType: context.mimeType,
-        content: context.content
-      }
+      delivery: "inline",
+      prompt: workspace.buildDocumentContextReference(context, "inline"),
+      attachment: null
     });
   }
 
@@ -322,7 +317,7 @@
           onContextConfirmed: (delivery, response) =>
             confirmContextDelivery(delivery, response, options.wordChatId, services.bridge),
           onContextMissing: delivery =>
-            forceContextAttachment(delivery, workspace)
+            forceContextText(delivery, workspace)
         })
       };
     }
@@ -347,9 +342,9 @@
     let pendingContextDelivery = null;
     let contextRecoveryRequested = false;
 
-    // For an already attached, unchanged document, send only the version
+    // For an already delivered, unchanged document, send only the version
     // reference with the researcher's question. The model still chooses
-    // whether the context is relevant. Never upload a document preemptively.
+    // whether the context is relevant. Never send a document preemptively.
     const previous = readContextCache()[wordChatId];
     if (previous && typeof services.workspace.prepareRevisionFromAnswer === "function") {
       try {
@@ -371,11 +366,9 @@
       report(settings, step === 0
         ? "يفهم ChatGPT الطلب ويختار أدوات Word اللازمة..."
         : "يفحص ChatGPT نتيجة أداة Word ويقرر الخطوة التالية...");
-      let outcome = await services.bridge.preparePrompt(prompt, {
-        wordChatId: wordChatId,
-        onProgress: settings.onProgress,
-        attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null
-      });
+      let outcome = await services.workspace.sendContextPrompt(
+        services.bridge, prompt, pendingContextDelivery, { wordChatId, onProgress: settings.onProgress }
+      );
       let answer = String(outcome && outcome.answer || "").trim();
       let decision = parseAgentResponse(answer);
       if (decision.type === "context_missing") {
@@ -392,25 +385,23 @@
           continue;
         }
         if (pendingContextDelivery.delivery !== "reused") {
-          throw new Error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
+          throw new Error("لم يتمكن ChatGPT من الوصول إلى سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
         }
-        report(settings, "تعذر الوصول إلى المرفق السابق؛ يعيد الموصل إرفاق النسخة المعتمدة تلقائيًا...");
+        report(settings, "تعذر الوصول إلى السياق السابق؛ يعيد الموصل إرسال النسخة المعتمدة نصيًا...");
         const previousDelivery = pendingContextDelivery;
-        const refreshedDelivery = forceContextAttachment(previousDelivery, services.workspace);
+        const refreshedDelivery = forceContextText(previousDelivery, services.workspace);
         const retryPrompt = previousDelivery.retryPrompt &&
           previousDelivery.retryPrompt.includes(previousDelivery.prompt)
           ? previousDelivery.retryPrompt.replace(previousDelivery.prompt, refreshedDelivery.prompt)
           : refreshedDelivery.prompt;
         pendingContextDelivery = Object.assign({}, refreshedDelivery, { retryPrompt });
-        outcome = await services.bridge.preparePrompt(retryPrompt, {
-          wordChatId: wordChatId,
-          onProgress: settings.onProgress,
-          attachment: pendingContextDelivery.attachment
-        });
+        outcome = await services.workspace.sendContextPrompt(
+          services.bridge, retryPrompt, pendingContextDelivery, { wordChatId, onProgress: settings.onProgress }
+        );
         answer = String(outcome && outcome.answer || "").trim();
         decision = parseAgentResponse(answer);
         if (decision.type === "context_missing") {
-          throw new Error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+          throw new Error("أُعيد إرسال سياق Word نصيًا، لكن ChatGPT لم يتمكن من قراءته.");
         }
       }
       if (decision.type === "revision_plan") {
