@@ -962,6 +962,18 @@
     if (typeof settings.onContextConfirmed === "function") {
       await settings.onContextConfirmed(delivery, response);
     }
+    return preparedOutcome(captured, plan, instruction);
+  }
+  // Reuse the same plan validator and preview builder for a response that
+  // already contains a version-bound editing plan. No Word mutation here.
+  function prepareRevisionFromAnswer(instruction, captured, answer, versionId) {
+    const data = parseJson(answer);
+    if (!versionId || String(data.versionId || "") !== versionId) {
+      error("لا تطابق خطة التحرير نسخة المستند الحالية؛ اطلب بيانات المستند مرة أخرى.");
+    }
+    return preparedOutcome(captured, validatePlan(answer, captured), instruction);
+  }
+  function preparedOutcome(captured, plan, instruction) {
     if (plan.status === "clarify") return { ready: true, answer: plan.question, documentRevision: null, clarified: true };
     const revision = makeRevision(captured, plan, instruction);
     const warningLines = plan.editWarnings.map(warning =>
@@ -1407,6 +1419,7 @@
     buildDocumentContextReference: buildDocumentContextReference,
     buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
+    prepareRevisionFromAnswer: prepareRevisionFromAnswer,
     validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
     buildParagraphInsertionPackage: buildParagraphInsertionPackage,
     applyRevision: applyRevision
