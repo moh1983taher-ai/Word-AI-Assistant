@@ -68,9 +68,39 @@
       .trim();
   }
 
+  function responseObject(value) {
+    const source = stripFence(value);
+    function attempt(candidate) {
+      try {
+        const parsed = JSON.parse(candidate);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? { parsed, json: candidate } : null;
+      } catch (_) { return null; }
+    }
+    const whole = attempt(source);
+    if (whole) return whole;
+
+    // ChatGPT sometimes introduces the protocol reply with ordinary prose.
+    // Accept a complete, standalone JSON object at the end of the response,
+    // including a Markdown-fenced object. Do not execute inline JSON examples.
+    const terminal = source.replace(/\s*(?:\x60{3}|~~~)\s*$/, "").trim();
+    const starts = /(?:^|\n)[ \t]*(\{\s*"(?:status|type|versionId|paragraphs|deletedParagraphIds|name|arguments|answer|question)"\s*:)/g;
+    let match;
+    while ((match = starts.exec(terminal)) !== null) {
+      const offset = match.index + match[0].indexOf("{");
+      const candidate = attempt(terminal.slice(offset));
+      if (candidate) return candidate;
+    }
+    return null;
+  }
+
   function parseAgentResponse(value) {
     const source = String(value || "").trim();
     if (!source) throw new Error("لم يرجع ChatGPT استجابة لاختيار أدوات Word.");
+
+    // An explicitly final answer may discuss or quote protocol examples.
+    const explicitFinal = source.match(/^<FINAL>([\s\S]*?)<\/FINAL>\s*$/i);
+    if (explicitFinal) return { type: "final", answer: explicitFinal[1].trim() };
 
     const toolMatch = source.match(/<TOOL_CALL>\s*([\s\S]*?)\s*<\/TOOL_CALL>/i);
     if (toolMatch) {
@@ -86,26 +116,27 @@
     const finalMatch = source.match(/<FINAL>([\s\S]*?)<\/FINAL>/i);
     if (finalMatch) return { type: "final", answer: finalMatch[1].trim() };
 
-    const unwrapped = stripFence(source);
-    try {
-      const parsed = JSON.parse(unwrapped);
-      if (parsed && parsed.type === "tool_call" && parsed.name &&
+    const object = responseObject(source);
+    if (object) {
+      const { parsed, json } = object;
+      if (parsed.type === "tool_call" && parsed.name &&
           parsed.arguments && typeof parsed.arguments === "object" &&
           !Array.isArray(parsed.arguments)) {
         return { type: "tool_call", name: String(parsed.name), arguments: parsed.arguments };
       }
-      if (parsed && parsed.status === "ready" && typeof parsed.versionId === "string" &&
+      if (parsed.status === "ready" && typeof parsed.versionId === "string" &&
           Array.isArray(parsed.paragraphs) && Array.isArray(parsed.deletedParagraphIds)) {
-        return { type: "revision_plan", versionId: parsed.versionId, answer: unwrapped };
+        return { type: "revision_plan", versionId: parsed.versionId, answer: json };
       }
-      if (parsed && String(parsed.status || "").toLowerCase() === "context_missing") {
+      if (String(parsed.status || "").toLowerCase() === "context_missing") {
         return { type: "context_missing" };
       }
-      if (parsed && parsed.type === "final" && typeof parsed.answer === "string") {
+      if (parsed.status === "clarify" && typeof parsed.question === "string" && parsed.question.trim()) {
+        return { type: "final", answer: parsed.question.trim() };
+      }
+      if (parsed.type === "final" && typeof parsed.answer === "string") {
         return { type: "final", answer: parsed.answer.trim() };
       }
-    } catch (_) {
-      // A normal answer is allowed when no tool call was requested.
     }
     return { type: "final", answer: source };
   }
@@ -314,6 +345,7 @@
     const executed = new Set();
     let prompt = initialResearcherPrompt(text);
     let pendingContextDelivery = null;
+    let contextRecoveryRequested = false;
 
     // For an already attached, unchanged document, send only the version
     // reference with the researcher's question. The model still chooses
@@ -347,9 +379,22 @@
       let answer = String(outcome && outcome.answer || "").trim();
       let decision = parseAgentResponse(answer);
       if (decision.type === "context_missing") {
-        if (!pendingContextDelivery || pendingContextDelivery.delivery !== "reused") {
+        if (!pendingContextDelivery) {
+          // No current reference was delivered (for example after a document
+          // change or a new chat). Let the model choose the tool and scope;
+          // do not upload an unrequested or stale document automatically.
+          if (contextRecoveryRequested) {
+            throw new Error("طلب ChatGPT سياق المستند مجددًا دون تحديد أداة Word أو نطاق القراءة.");
+          }
+          contextRecoveryRequested = true;
+          report(settings, "يحتاج ChatGPT إلى سياق المستند؛ يستعيد الموصل طلب الأداة المناسبة...");
+          prompt = text + "\n\nلا يوجد مرجع مؤكد للمستند في الطلب الحالي. استدعِ أداة Word المناسبة للمهمة وحدد نطاقها.";
+          continue;
+        }
+        if (pendingContextDelivery.delivery !== "reused") {
           throw new Error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
         }
+        report(settings, "تعذر الوصول إلى المرفق السابق؛ يعيد الموصل إرفاق النسخة المعتمدة تلقائيًا...");
         const previousDelivery = pendingContextDelivery;
         const refreshedDelivery = forceContextAttachment(previousDelivery, services.workspace);
         const retryPrompt = previousDelivery.retryPrompt &&
