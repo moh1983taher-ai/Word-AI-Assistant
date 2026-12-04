@@ -195,18 +195,15 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     { wordChatId: "multi-paragraph-package-guard" }
   );
   assert.ok(packageGuardPrompt.startsWith("<WORD_DOCUMENT_CONTEXT_REF>\n"));
-  assert.ok(packageGuardPrompt.endsWith("\n</WORD_DOCUMENT_CONTEXT_REF>"));
-  const contextReference = JSON.parse(packageGuardPrompt
-    .slice("<WORD_DOCUMENT_CONTEXT_REF>\n".length, -"\n</WORD_DOCUMENT_CONTEXT_REF>".length));
+  const contextReference = JSON.parse(packageGuardPrompt.match(/<WORD_DOCUMENT_CONTEXT_REF>\s*([\s\S]*?)\s*<\/WORD_DOCUMENT_CONTEXT_REF>/)[1]);
   assert.equal(contextReference.format, "researchtools-word-context-v1");
   assert.equal(contextReference.scope, "document");
   assert.equal(contextReference.paragraphCount, 1);
-  assert.equal(contextReference.delivery, "attached");
+  assert.equal(contextReference.delivery, "inline");
+  assert.equal(contextReference.transport, "inline");
   assert.ok(contextReference.versionId);
-  assert.ok(packageGuardAttachment.fileName.endsWith(".txt"));
-  assert.ok(packageGuardAttachment.content.startsWith("<WORD_DOCUMENT_CONTEXT>\n"));
-  const contextEnvelope = packageGuardAttachment.content
-    .slice("<WORD_DOCUMENT_CONTEXT>\n".length, -"\n</WORD_DOCUMENT_CONTEXT>".length);
+  assert.equal(packageGuardAttachment, null);
+  const contextEnvelope = packageGuardPrompt.match(/<WORD_DOCUMENT_CONTEXT>\s*([\s\S]*?)\s*<\/WORD_DOCUMENT_CONTEXT>/)[1];
   const contextData = JSON.parse(contextEnvelope);
   assert.equal(contextData.format, "researchtools-word-context-v1");
   assert.equal(contextData.versionId, contextReference.versionId);
@@ -1291,25 +1288,22 @@ async function testReattachesMissingCachedContextOnce() {
       wordChatId: "context-recovery-test",
       contextDelivery: reused,
       onContextMissing: async delivery => Object.assign({}, delivery, {
-        delivery: "attached",
+        delivery: "inline",
         prompt: "<WORD_DOCUMENT_CONTEXT_REF>\n" +
-          JSON.stringify({ delivery: "attached" }) +
+          JSON.stringify({ delivery: "inline" }) +
           "\n</WORD_DOCUMENT_CONTEXT_REF>",
-        attachment: {
-          fileName: context.fileName,
-          mimeType: context.mimeType,
-          content: context.content
-        }
+        attachment: null
       }),
       onContextConfirmed: async delivery => {
-        confirmed = delivery.delivery === "attached";
+        confirmed = delivery.delivery === "inline";
       }
     }
   );
   assert.equal(result.ready, true);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].options.attachment, null);
-  assert.equal(calls[1].options.attachment.fileName, context.fileName);
+  assert.equal(calls[1].options.attachment, null);
+  assert.ok(calls[1].prompt.includes(context.content));
   assert.equal(confirmed, true);
   delete global.ChatGPTWordBridge;
 }
@@ -1398,7 +1392,76 @@ async function testEditorialAdvisoriesAllowChanges() {
   delete global.ChatGPTWordBridge;
 }
 
+async function testNativeTextMessagePartitioning() {
+  const versionId = "test-version";
+  const paragraphs = [
+    { paragraphId: "p00001", index: 0, text: "فقرة أولى " + "نص ".repeat(12000) },
+    { paragraphId: "p00002", index: 1, text: "فقرة ثانية " + "كلمة ".repeat(12000) },
+    { paragraphId: "p00003", index: 2, text: "نص طويل " + "عبارة ".repeat(25000) + "خاتمة 😀" }
+  ];
+  const data = { format: "researchtools-word-context-v1", versionId,
+    scope: "document", paragraphCount: paragraphs.length, paragraphs };
+  const context = { versionId, content: "<WORD_DOCUMENT_CONTEXT>\n" +
+    JSON.stringify(data, null, 2) + "\n</WORD_DOCUMENT_CONTEXT>" };
+  const delivery = { context, delivery: "inline", conversationUrl: "https://chatgpt.com/c/text-test" };
+  const prompt = "طلب الباحث: أعد صياغة المستند.";
+  const messages = workspace.textContextMessages(prompt, delivery);
+  assert.ok(messages.length > 2);
+  assert.ok(messages.every(message => (message.match(/\S+/gu) || []).length <= 23000));
+  assert.ok(messages.every(message => Buffer.byteLength(message) <= 1990000));
+  assert.ok(messages[messages.length - 1].includes(prompt));
+  const decoded = messages.map(message =>
+    JSON.parse(message.match(/<WORD_DOCUMENT_CONTEXT>\s*([\s\S]*?)\s*<\/WORD_DOCUMENT_CONTEXT>/)[1]));
+  decoded.forEach((part, index) => {
+    assert.equal(part.partIndex, index + 1);
+    assert.equal(part.partCount, decoded.length);
+    assert.equal(part.versionId, versionId);
+    assert.equal(part.paragraphCount, paragraphs.length);
+  });
+  const items = decoded.flatMap(part => part.paragraphs);
+  for (const paragraph of paragraphs) {
+    const pieces = items.filter(item => item.paragraphId === paragraph.paragraphId);
+    assert.equal(pieces.map(item => item.text).join(""), paragraph.text);
+    let offset = 0;
+    for (const piece of pieces) {
+      if (piece.textFragment) {
+        assert.equal(piece.textOffset, offset);
+        assert.equal(piece.textLength, paragraph.text.length);
+      }
+      offset += piece.text.length;
+    }
+  }
+  assert.ok(items.some(item => item.textFragment));
+  assert.ok(!items.filter(item => item.paragraphId !== "p00003").some(item => item.textFragment));
+  const calls = [];
+  const bridge = {
+    preparePrompt: async (message, options) => {
+      calls.push({ message, options });
+      const part = JSON.parse(message.match(/<WORD_DOCUMENT_CONTEXT>\s*([\s\S]*?)\s*<\/WORD_DOCUMENT_CONTEXT>/)[1]);
+      return { conversationUrl: delivery.conversationUrl,
+        answer: part.partIndex < part.partCount
+          ? JSON.stringify({ status: "context_part_received", versionId, part: part.partIndex })
+          : "اكتمل النقل" };
+    }
+  };
+  const response = await workspace.sendContextPrompt(bridge, prompt, delivery, { wordChatId: "test" });
+  assert.equal(response.answer, "اكتمل النقل");
+  assert.equal(calls.length, messages.length);
+  assert.ok(calls.every(call => call.options.attachment === null));
+  let attempts = 0;
+  await assert.rejects(() => workspace.sendContextPrompt({
+    preparePrompt: async () => {
+      attempts++;
+      return { conversationUrl: delivery.conversationUrl,
+        answer: JSON.stringify({ status: "context_part_received", versionId: "wrong-version", part: 1 }) };
+    }
+  }, prompt, delivery, { wordChatId: "test" }), /لم يؤكد ChatGPT استلام الجزء/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(workspace.textContextMessages(prompt, { ...delivery, delivery: "reused" }), [prompt]);
+}
+
 async function main() {
+  await testNativeTextMessagePartitioning();
   await testEditorialAdvisoriesAllowChanges();
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
