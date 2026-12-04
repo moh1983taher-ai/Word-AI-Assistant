@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.12");
+assert.equal(manifest.version, "0.4.13");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -178,7 +178,7 @@ has(contentScript, "attachedFileReady(composer, attachment.fileName)");
   assert.equal(context.ready(stale, filename), true);
 }
 
-has(contentScript, "confirmedSubmission(before, composer, prompt)");
+has(contentScript, "confirmedSubmission(before, composer, expectedReplyPrompt)");
 has(contentScript, 'navigator.locks.request("researchtools-chatgpt-handoff"');
 has(contentScript, "reportProgress.stop()");
 has(background, 'acknowledgedWrite(jobId, "result"');
@@ -458,7 +458,12 @@ has(workspace, "function buildDocumentContextReference(context, delivery, replac
 has(wordTools, "WORD_CONTEXT_CACHE_KEY");
 has(wordTools, "prepareContextDelivery");
 has(wordTools, "confirmContextDelivery");
-has(wordTools, 'attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null');
+has(wordTools, "services.workspace.sendContextPrompt(");
+has(workspace, "const MAX_PASTE_WORDS = 23000;");
+has(workspace, "function textContextMessages(prompt, delivery)");
+has(workspace, "context_part_received");
+has(contentScript, 'clipboard.setData("text/plain", prompt)');
+has(contentScript, 'insertion.mode === "native_text"');
 has(wordTools, 'const delivery = reusable ? "reused"');
 
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
