@@ -637,7 +637,10 @@
     let source = String(value || "")
       .replace(/^\uFEFF/, "")
       .replace(/<\?xml\b[\s\S]*?\?>/gi, "")
-      .replace(/<w:lastRenderedPageBreak\b[^>]*\/?>/gi, "");
+      .replace(/<w:lastRenderedPageBreak\b[^>]*\/?>/gi, "")
+      // Spell-check markers are transient editor annotations, not formatting.
+      .replace(/<w:proofErr\b[^>]*\/\s*>/gi, "")
+      .replace(/<w:proofErr\b[^>]*>\s*<\/w:proofErr\s*>/gi, "");
 
     source = source.replace(/<([A-Za-z_][\w:.-]*)([^<>]*?)>/g, (tag, name, attributeSource) => {
       const selfClosing = /\/\s*$/.test(attributeSource);
