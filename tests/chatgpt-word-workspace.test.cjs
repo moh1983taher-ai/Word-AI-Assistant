@@ -331,6 +331,14 @@ function makeApplyParagraph(value, state, extra) {
             )
           };
         },
+        insertText(nextText, location) {
+          if (state) {
+            state.textReplacements = state.textReplacements || [];
+            state.textReplacements.push({ paragraph: paragraph.currentText, text: String(nextText), location });
+          }
+          if (location === "Replace") paragraph.currentText = String(nextText);
+          return range;
+        },
         insertOoxml(markup, location) {
           const packageText = String(markup || "");
           if (state) {
@@ -687,9 +695,8 @@ async function testSnapshotComparisonUsesStableWordMarkup() {
   const proofingApplied = await workspace.applyRevision(proofingPrepared.documentRevision);
   assert.equal(proofingApplied.applied, true);
   assert.equal(proofingState.items[1].text, "فقرة ثانية معدلة.");
-  assert.equal(proofingState.insertedOoxml.length, 1);
-  assert.match(proofingState.insertedOoxml[0], /^<pkg:package\b/);
-  assert.match(proofingState.insertedOoxml[0], /<w:document\b[\s\S]*?<w:p\b/);
+  assert.equal((proofingState.textReplacements || []).length, 1);
+  assert.equal(proofingState.textReplacements[0].text, "فقرة ثانية معدلة.");
 
   const formattingState = { items: [] };
   formattingState.items = [
@@ -802,6 +809,19 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   }
 
   const state = buildState();
+  // Word can return a package containing neighbouring content while still
+  // exposing the target paragraph's text separately. Text rewriting must
+  // not depend on the package containing one paragraph only.
+  const editable = state.items[1];
+  editable.getOoxml = function () {
+    const first = officePackageXml("فقرة مجاورة داخل الحزمة.", "", "", state);
+    return {
+      value: first.replace(
+        "</w:body>",
+        "<w:p><w:r><w:t>فقرة قابلة للتعديل.</w:t></w:r></w:p></w:body>"
+      )
+    };
+  };
   installWord(state);
   const captured = await workspace.capture({ scope: "document" });
   assert.equal(captured.paragraphs[0].ooxml, "");
@@ -830,6 +850,8 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   assert.equal(applied.applied, true);
   assert.equal(state.items[0].text, "فقرة ذات بنية ملتبسة.");
   assert.equal(state.items[1].text, "فقرة معدلة.");
+  assert.equal((state.textReplacements || []).length, 1);
+  assert.equal(state.textReplacements[0].text, "فقرة معدلة.");
 
   const changedTextState = buildState();
   installWord(changedTextState);
