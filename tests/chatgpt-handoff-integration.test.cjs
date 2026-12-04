@@ -120,6 +120,23 @@ has(bridge, "CHATGPT_HANDOFF_RELAY_TOKEN_V1");
 has(bridge, 'credentials: "omit"');
 has(bridge, "/v1/jobs");
 has(bridge, "const MAX_WAIT_MS = 960000");
+has(bridge, "const CHATGPT_PROJECT_URL = \"https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project\"");
+has(bridge, "const sessionStatus = await getStatus();");
+has(bridge, "if (!sessionStatus.extensionSeen || !sessionStatus.composerReady)");
+has(bridge, "CHATGPT_SESSION_NOT_READY");
+has(bridge, "لم أرسل السؤال ولم أضعه في قائمة الانتظار");
+has(bridge, 'target="_blank" rel="noopener noreferrer"');
+const sessionCheckBlock = bridge.slice(
+  bridge.indexOf("async function preparePrompt"),
+  bridge.indexOf("const started = Date.now()")
+);
+assert.ok(
+  sessionCheckBlock.indexOf("await getStatus()") >= 0 &&
+    sessionCheckBlock.indexOf("await getStatus()") < sessionCheckBlock.indexOf('await request("/v1/jobs"'),
+  "ChatGPT presence must be verified before creating a relay job."
+);
+has(taskpane, "function formatAIMessage");
+has(taskpane, "marked.parse(");
 has(bridge, 'if (state === "completed")');
 has(bridge, "job.answer");
 has(bridge, "onProgress");

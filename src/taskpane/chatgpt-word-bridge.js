@@ -6,6 +6,7 @@
   const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
   const POLL_INTERVAL_MS = 1500;
+  const CHATGPT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project";
   // Keep Word's deadline slightly longer than the extension's response timeout.
   // Large single-message Word prompts may require a longer model response.
   const MAX_WAIT_MS = 960000;
@@ -117,6 +118,25 @@
     };
   }
 
+  function createSessionNotReadyError(status) {
+    const extensionSeen = Boolean(status && status.extensionSeen);
+    const composerReady = Boolean(status && status.composerReady);
+    const message = extensionSeen
+      ? "رصدت أدوات الباحث صفحة ChatGPT، لكن مربع كتابة الرسالة غير جاهز بعد؛ لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word، وانتظر ظهور مربع الكتابة، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب."
+      : "لا توجد جلسة ChatGPT مفتوحة ومتّصلة بإضافة أدوات الباحث حاليًا؛ لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word في ChatGPT، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب.";
+    const link = '<a href="' + CHATGPT_PROJECT_URL +
+      '" target="_blank" rel="noopener noreferrer">فتح مشروع مساعد Word في ChatGPT</a>';
+    const error = new Error(message + "\n\n" + link + "\n" + CHATGPT_PROJECT_URL);
+    error.code = "CHATGPT_SESSION_NOT_READY";
+    error.helpUrl = CHATGPT_PROJECT_URL;
+    error.sessionStatus = {
+      extensionSeen: extensionSeen,
+      composerReady: composerReady,
+      lastSeen: Number(status && status.lastSeen || 0)
+    };
+    return error;
+  }
+
   async function preparePrompt(prompt, options) {
     const settings = options || {};
     const onProgress = typeof settings.onProgress === "function" ? settings.onProgress : null;
@@ -129,6 +149,14 @@
       throw new Error("تعذر تحديد محادثة Word المرتبطة بهذا السؤال؛ لم يُرسل الطلب. أعد تحميل أدوات الباحث ثم أعد المحاولة.");
     }
     if (wordChatId.length > 128) throw new Error("معرّف محادثة Word أطول من الحد المسموح.");
+
+    // Do not enqueue a job unless the Chrome extension has recently reported
+    // a live ChatGPT page with a usable message composer.
+    const sessionStatus = await getStatus();
+    if (!sessionStatus.extensionSeen || !sessionStatus.composerReady) {
+      throw createSessionNotReadyError(sessionStatus);
+    }
+
     let attachment = null;
     if (settings.attachment) {
       const supplied = settings.attachment;

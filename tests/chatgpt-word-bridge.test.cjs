@@ -1,0 +1,144 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const bridgePath = path.join(__dirname, "..", "src", "taskpane", "chatgpt-word-bridge.js");
+const projectUrl = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project";
+const originalWindow = global.window;
+const originalFetch = global.fetch;
+const originalSetTimeout = global.setTimeout;
+const originalClearTimeout = global.clearTimeout;
+
+const storage = new Map([
+  ["CHATGPT_HANDOFF_RELAY_URL_V1", "https://research-tools-test.workers.dev"],
+  ["CHATGPT_HANDOFF_RELAY_TOKEN_V1", "t".repeat(40)]
+]);
+
+global.window = {
+  localStorage: {
+    getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+    setItem(key, value) { storage.set(key, String(value)); }
+  }
+};
+
+// The bridge's retry delays are not relevant to these deterministic tests.
+global.setTimeout = function (callback) {
+  callback();
+  return 1;
+};
+global.clearTimeout = function () {};
+
+delete require.cache[require.resolve(bridgePath)];
+require(bridgePath);
+const bridge = global.window.ChatGPTWordBridge;
+
+function response(data, ok) {
+  return {
+    ok: ok !== false,
+    status: ok === false ? 503 : 200,
+    async json() { return data; }
+  };
+}
+
+function installFetch(handler) {
+  const calls = [];
+  global.fetch = async function (url, init) {
+    const parsed = new URL(url);
+    const options = init || {};
+    calls.push({
+      url: String(url),
+      path: parsed.pathname,
+      method: String(options.method || "GET").toUpperCase(),
+      body: options.body ? JSON.parse(options.body) : null
+    });
+    return handler(calls[calls.length - 1], calls);
+  };
+  return calls;
+}
+
+async function main() {
+  // A missing ChatGPT tab is detected before a job is enqueued.
+  const offlineCalls = installFetch(call => {
+    assert.equal(call.path, "/v1/status");
+    return response({ extensionSeen: false, composerReady: false, lastSeen: 0 });
+  });
+  await assert.rejects(
+    () => bridge.preparePrompt("اختبر اتصال الجلسة.", { wordChatId: "word-chat-offline" }),
+    error => {
+      assert.equal(error.code, "CHATGPT_SESSION_NOT_READY");
+      assert.equal(error.helpUrl, projectUrl);
+      assert.equal(error.sessionStatus.extensionSeen, false);
+      assert.match(error.message, /لم أرسل السؤال/);
+      assert.ok(error.message.includes(projectUrl));
+      assert.ok(error.message.includes('target="_blank"'));
+      assert.ok(error.message.includes("فتح مشروع مساعد Word في ChatGPT"));
+      return true;
+    }
+  );
+  assert.equal(offlineCalls.length, 4, "the bridge should briefly allow a newly opened ChatGPT tab to report presence");
+  assert.ok(offlineCalls.every(call => call.path === "/v1/status"));
+  assert.equal(offlineCalls.some(call => call.path === "/v1/jobs"), false,
+    "an offline session must not receive a queued Word request");
+
+  // A detected page without a ready composer is also rejected before enqueue.
+  const notReadyCalls = installFetch(call => {
+    assert.equal(call.path, "/v1/status");
+    return response({ extensionSeen: true, composerReady: false, lastSeen: Date.now() });
+  });
+  await assert.rejects(
+    () => bridge.preparePrompt("لا ترسل قبل جاهزية مربع الكتابة.", { wordChatId: "word-chat-not-ready" }),
+    error => {
+      assert.equal(error.code, "CHATGPT_SESSION_NOT_READY");
+      assert.equal(error.sessionStatus.extensionSeen, true);
+      assert.equal(error.sessionStatus.composerReady, false);
+      assert.match(error.message, /مربع كتابة الرسالة غير جاهز/);
+      assert.ok(error.message.includes(projectUrl));
+      return true;
+    }
+  );
+  assert.equal(notReadyCalls.length, 4);
+  assert.equal(notReadyCalls.some(call => call.path === "/v1/jobs"), false);
+
+  // With a live composer, the readiness check must precede job creation and
+  // the original Word session ID must still be attached to the job.
+  const readyCalls = installFetch(call => {
+    if (call.path === "/v1/status") {
+      return response({ extensionSeen: true, composerReady: true, lastSeen: Date.now() });
+    }
+    if (call.path === "/v1/jobs" && call.method === "POST") {
+      assert.equal(call.body.prompt, "أجب عن السؤال.");
+      assert.equal(call.body.wordChatId, "word-chat-ready");
+      return response({ jobId: "job-ready-1", wordChatId: "word-chat-ready" });
+    }
+    if (call.path === "/v1/jobs/job-ready-1") {
+      return response({ state: "completed", answer: "وصلت الإجابة بنجاح." });
+    }
+    throw new Error("Unexpected request: " + call.method + " " + call.path);
+  });
+
+  const progress = [];
+  const result = await bridge.preparePrompt("أجب عن السؤال.", {
+    wordChatId: "word-chat-ready",
+    onProgress: update => progress.push(update)
+  });
+  assert.equal(result.ready, true);
+  assert.equal(result.answer, "وصلت الإجابة بنجاح.");
+  assert.equal(readyCalls[0].path, "/v1/status");
+  assert.equal(readyCalls[1].path, "/v1/jobs");
+  assert.ok(progress.some(update => update.state === "completed"));
+
+  console.log("ChatGPT session readiness checks passed.");
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => {
+  if (originalWindow === undefined) delete global.window;
+  else global.window = originalWindow;
+  if (originalFetch === undefined) delete global.fetch;
+  else global.fetch = originalFetch;
+  global.setTimeout = originalSetTimeout;
+  global.clearTimeout = originalClearTimeout;
+});
