@@ -148,8 +148,32 @@ async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
   assert.equal(captured.paragraphs[0].locked, false);
   assert.equal(captured.paragraphs[2].locked, false);
 
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: captured.paragraphs.map(p => ({ paragraphId: p.id })),
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "راجع المستند.",
+    captured,
+    { wordChatId: "ambiguous-snapshot-test" }
+  );
+  assert.equal(
+    prepared.documentRevision.workspace.documentParagraphs[1].rawOoxml,
+    captured.documentParagraphs[1].rawOoxml
+  );
+  assert.equal(
+    prepared.documentRevision.workspace.sourceParagraphs[1].rawOoxml,
+    captured.paragraphs[1].rawOoxml
+  );
+
   delete global.Word;
   delete global.Office;
+  delete global.ChatGPTWordBridge;
 }
 
 function sampleCapture() {
