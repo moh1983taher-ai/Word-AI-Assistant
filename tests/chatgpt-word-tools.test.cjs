@@ -3,10 +3,18 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
+const storage = new Map();
+global.localStorage = {
+  getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+  setItem(key, value) { storage.set(key, String(value)); }
+};
+
+let currentText = "مادة خام من المستند.";
+let conversationUrl = "https://chatgpt.com/c/word-thread-1";
 const captureCalls = [];
 const revisionCalls = [];
 const bridgeCalls = [];
-let answers = [];
+const answers = [];
 
 global.DocumentRevision = new Proxy({}, {
   get() { throw new Error("Legacy DocumentRevision was accessed by ChatGPT tools."); }
@@ -18,25 +26,71 @@ global.ChatGPTWordEditor = new Proxy({}, {
 global.ChatGPTWordWorkspace = {
   capture: async options => {
     captureCalls.push(options);
+    const paragraph = {
+      id: "p00001", targetIndex: 0, text: currentText,
+      locked: false, textLocked: false, deleteLocked: false, lockReason: ""
+    };
     return {
       engine: "chatgpt-word-workspace-v1",
       id: "independent-capture-" + captureCalls.length,
       targetType: options.scope === "selection" ? "selection" : "document",
       targetStartIndex: 0,
       targetCount: 1,
-      originalText: "مادة خام من المستند.",
-      paragraphs: [{ id: "p00001", targetIndex: 0, text: "مادة خام من المستند.", locked: false }],
-      documentParagraphs: [{ id: "p00001", index: 0, text: "مادة خام من المستند." }]
+      originalText: currentText,
+      paragraphs: [paragraph],
+      documentParagraphs: [paragraph]
     };
   },
+  buildDocumentContext: async captured => {
+    const versionId = "version-" + captured.originalText.length + "-" +
+      Buffer.from(captured.originalText).toString("hex").slice(0, 16);
+    const fileName = "word-document-context-" + versionId + ".txt";
+    const content = "<WORD_DOCUMENT_CONTEXT>\n" + JSON.stringify({
+      format: "researchtools-word-context-v1",
+      versionId,
+      scope: captured.targetType,
+      paragraphCount: captured.paragraphs.length,
+      paragraphs: captured.paragraphs.map((p, index) => ({
+        paragraphId: p.id, index, text: p.text,
+        locked: p.locked, textLocked: p.textLocked,
+        deleteLocked: p.deleteLocked, lockReason: p.lockReason
+      }))
+    }, null, 2) + "\n</WORD_DOCUMENT_CONTEXT>";
+    return {
+      format: "researchtools-word-context-v1", versionId, fileName,
+      mimeType: "text/plain", content,
+      scope: captured.targetType, paragraphCount: captured.paragraphs.length
+    };
+  },
+  buildDocumentContextReference: (context, delivery, replacesVersionId) =>
+    "<WORD_DOCUMENT_CONTEXT_REF>\n" + JSON.stringify({
+      format: context.format, versionId: context.versionId,
+      fileName: context.fileName, scope: context.scope,
+      paragraphCount: context.paragraphCount, delivery,
+      ...(replacesVersionId ? { replacesVersionId } : {})
+    }) + "\n</WORD_DOCUMENT_CONTEXT_REF>",
   buildReadResult: captured => ({
-    result: { ok: true, tool: "read_document", documentText: captured.originalText }
+    result: {
+      ok: true, scope: captured.targetType,
+      paragraphCount: captured.paragraphs.length,
+      characters: captured.originalText.length,
+      documentText: captured.originalText
+    }
   }),
   buildStructureResult: captured => ({
-    result: { ok: true, tool: "inspect_structure", paragraphs: captured.paragraphs }
+    result: { ok: true, scope: captured.targetType, paragraphs: captured.paragraphs }
   }),
   prepareRevision: async (instruction, captured, options) => {
     revisionCalls.push({ instruction, captured, options });
+    const response = await global.ChatGPTWordBridge.preparePrompt(
+      options.contextDelivery.prompt,
+      {
+        wordChatId: options.wordChatId,
+        attachment: options.contextDelivery.attachment,
+        onProgress: options.onProgress
+      }
+    );
+    await options.onContextConfirmed(options.contextDelivery, response);
     return {
       ready: true,
       answer: "اكتملت معاينة التحرير المستقل.",
@@ -46,11 +100,14 @@ global.ChatGPTWordWorkspace = {
 };
 
 global.ChatGPTWordBridge = {
+  getSession: async wordChatId => ({
+    wordChatId, conversationUrl
+  }),
   preparePrompt: async (prompt, options) => {
     bridgeCalls.push({ prompt, options });
     const answer = answers.shift();
     if (answer === undefined) throw new Error("Unexpected ChatGPT request.");
-    return { ready: true, answer };
+    return { ready: true, answer, conversationUrl };
   }
 };
 
@@ -66,65 +123,103 @@ async function main() {
 
   const normal = tools.parseAgentResponse("<FINAL>هذا سؤال معرفي عادي.</FINAL>");
   assert.deepEqual(normal, { type: "final", answer: "هذا سؤال معرفي عادي." });
-
   const initialMessage = tools.initialResearcherPrompt("أعد صياغة المستند");
   assert.equal(initialMessage, "أعد صياغة المستند");
   assert.ok(!initialMessage.includes("prepare_document_revision"));
   assert.ok(!initialMessage.includes("محررًا أكاديميًا"));
-
 
   const legacyToolCall = tools.parseAgentResponse(
     "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>"
   );
   assert.equal(legacyToolCall.name, "prepare_combined_revision");
 
-  answers = [
+  // The first read attaches one unified TXT package. The tool result carries
+  // only a small reference, not a second copy of the document text.
+  answers.push(
     "<TOOL_CALL>{\"name\":\"read_document\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
-    "<TOOL_CALL>{\"name\":\"prepare_text_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>"
-  ];
-  const revised = await tools.assist(
-    "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.",
-    { wordChatId: "word-chat-independent-1" }
+    "<FINAL>اطلعت على المستند.</FINAL>"
   );
-  assert.equal(revised.ready, true);
+  const read = await tools.assist("اقرأ المستند ولخص موضوعه.", {
+    wordChatId: "word-chat-reuse-1"
+  });
+  assert.equal(read.answer, "اطلعت على المستند.");
+  assert.equal(captureCalls.length, 1);
+  assert.equal(bridgeCalls.length, 2);
+  assert.equal(bridgeCalls[0].prompt, "اقرأ المستند ولخص موضوعه.");
+  assert.ok(bridgeCalls[1].prompt.includes("<WORD_TOOL_RESULT>"));
+  assert.ok(bridgeCalls[1].prompt.includes("<WORD_DOCUMENT_CONTEXT_REF>"));
+  assert.ok(!bridgeCalls[1].prompt.includes("مادة خام من المستند."));
+  assert.ok(!bridgeCalls[1].prompt.includes("documentText"));
+  assert.ok(bridgeCalls[1].options.attachment.content.includes("مادة خام من المستند."));
+  assert.ok(bridgeCalls[1].options.attachment.fileName.endsWith(".txt"));
+
+  // The same captured content in the same ChatGPT conversation is reused
+  // without uploading the document again.
+  answers.push(
+    "<TOOL_CALL>{\"name\":\"prepare_document_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
+    JSON.stringify({
+      status: "ready",
+      paragraphs: [{ paragraphId: "p00001", text: "صياغة محررة." }],
+      deletedParagraphIds: []
+    })
+  );
+  const revised = await tools.assist("أعد صياغة المستند.", {
+    wordChatId: "word-chat-reuse-1"
+  });
   assert.equal(revised.documentRevision.engine, "chatgpt-word-workspace-v1");
-  assert.equal(captureCalls.length, 1, "a captured document should be reused for the edit step");
-  assert.equal(captureCalls[0].scope, "document");
-  assert.equal(revisionCalls.length, 1);
-  assert.equal(revisionCalls[0].instruction, "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.");
-  assert.equal(revisionCalls[0].options.wordChatId, "word-chat-independent-1");
-  assert.equal(
-    bridgeCalls[0].prompt,
-    "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.",
-    "the first ChatGPT message must contain only the researcher's original request"
-  );
-  assert.ok(bridgeCalls[1].prompt.startsWith("<WORD_TOOL_RESULT>"));
-  assert.ok(bridgeCalls[1].prompt.includes('"tool":"read_document"'));
-  assert.ok(bridgeCalls[1].prompt.includes("مادة خام من المستند."));
-  assert.ok(!bridgeCalls[1].prompt.includes("طلب الباحث الأصلي"));
-  assert.ok(!bridgeCalls[1].prompt.includes("تابع من حيث انتهيت"));
-  assert.ok(!bridgeCalls[1].prompt.includes("أعد صياغتها، واحذف التكرار"));
-
-  answers = [
-    "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>"
-  ];
-  const structural = await tools.assist(
-    "احذف الفقرة المكررة وأعد ترتيب المستند.",
-    { wordChatId: "word-chat-independent-2" }
-  );
-  assert.equal(structural.documentRevision.engine, "chatgpt-word-workspace-v1");
-  assert.equal(revisionCalls.length, 2, "all former editing tool names must resolve to the same new engine");
   assert.equal(captureCalls.length, 2);
+  assert.equal(revisionCalls.length, 1);
+  assert.equal(revisionCalls[0].instruction, "أعد صياغة المستند.");
+  assert.equal(revisionCalls[0].options.contextDelivery.delivery, "reused");
+  assert.equal(revisionCalls[0].options.contextDelivery.attachment, null);
+  assert.ok(bridgeCalls[3].prompt.includes('"delivery":"reused"'));
+  assert.equal(bridgeCalls[3].options.attachment, null);
 
-  answers = ["<FINAL>لا يحتاج هذا السؤال إلى قراءة المستند.</FINAL>"];
+  // A changed Word snapshot produces a new version and explicitly supersedes
+  // the previously attached one.
+  currentText = "مادة خام من المستند بعد التعديل.";
+  answers.push(
+    "<TOOL_CALL>{\"name\":\"prepare_document_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
+    JSON.stringify({
+      status: "ready",
+      paragraphs: [{ paragraphId: "p00001", text: "صياغة محدثة." }],
+      deletedParagraphIds: []
+    })
+  );
+  await tools.assist("حرر النسخة الحالية.", { wordChatId: "word-chat-reuse-1" });
+  const updatedDelivery = revisionCalls[1].options.contextDelivery;
+  assert.equal(updatedDelivery.delivery, "updated");
+  assert.ok(updatedDelivery.prompt.includes('"replacesVersionId"'));
+  assert.ok(updatedDelivery.attachment.content.includes("بعد التعديل"));
+
+  // A different ChatGPT conversation must receive its own attachment even
+  // when the Word text is unchanged.
+  conversationUrl = "https://chatgpt.com/c/word-thread-2";
+  answers.push(
+    "<TOOL_CALL>{\"name\":\"prepare_document_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
+    JSON.stringify({
+      status: "ready",
+      paragraphs: [{ paragraphId: "p00001", text: "صياغة في محادثة جديدة." }],
+      deletedParagraphIds: []
+    })
+  );
+  await tools.assist("راجع المستند في المحادثة الجديدة.", { wordChatId: "word-chat-reuse-1" });
+  const newThreadDelivery = revisionCalls[2].options.contextDelivery;
+  assert.equal(newThreadDelivery.delivery, "attached");
+  assert.ok(newThreadDelivery.attachment);
+  assert.notEqual(newThreadDelivery.conversationUrl, updatedDelivery.conversationUrl);
+
+  // A simple knowledge question does not capture or attach a Word document.
+  const beforeKnowledgeCalls = bridgeCalls.length;
+  answers.push("<FINAL>لا يحتاج هذا السؤال إلى قراءة المستند.</FINAL>");
   const knowledge = await tools.assist("ما المقصود بالاستصحاب؟", {
-    wordChatId: "word-chat-independent-3"
+    wordChatId: "word-chat-independent-knowledge"
   });
   assert.equal(knowledge.answer, "لا يحتاج هذا السؤال إلى قراءة المستند.");
   assert.equal(knowledge.documentRevision, null);
-  assert.equal(revisionCalls.length, 2);
+  assert.equal(bridgeCalls.length, beforeKnowledgeCalls + 1);
 
-  process.stdout.write("Independent ChatGPT Word tool routing tests passed.\n");
+  process.stdout.write("Persistent Word document context reuse tests passed.\n");
 }
 
 main().catch(error => {
