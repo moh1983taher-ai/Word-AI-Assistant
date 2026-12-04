@@ -11,6 +11,8 @@ global.localStorage = {
 
 let currentText = "مادة خام من المستند.";
 let conversationUrl = "https://chatgpt.com/c/word-thread-1";
+let replyConversationUrl = "";
+let autoSelection = false;
 const captureCalls = [];
 const revisionCalls = [];
 const bridgeCalls = [];
@@ -35,7 +37,7 @@ global.ChatGPTWordWorkspace = {
     return {
       engine: "chatgpt-word-workspace-v1",
       id: "independent-capture-" + captureCalls.length,
-      targetType: options.scope === "selection" ? "selection" : "document",
+      targetType: options.scope === "selection" || (options.scope === "auto" && autoSelection) ? "selection" : "document",
       targetStartIndex: 0,
       targetCount: 1,
       originalText: currentText,
@@ -44,7 +46,7 @@ global.ChatGPTWordWorkspace = {
     };
   },
   buildDocumentContext: async captured => {
-    const versionId = "version-" + captured.originalText.length + "-" +
+    const versionId = "version-" + captured.targetType + "-" + captured.originalText.length + "-" +
       Buffer.from(captured.originalText).toString("hex").slice(0, 16);
     const fileName = "word-document-context-" + versionId + ".txt";
     const content = "<WORD_DOCUMENT_CONTEXT>\n" + JSON.stringify({
@@ -105,7 +107,7 @@ global.ChatGPTWordBridge = {
     bridgeCalls.push({ prompt, options });
     const answer = answers.shift();
     if (answer === undefined) throw new Error("Unexpected ChatGPT request.");
-    return { ready: true, answer, conversationUrl };
+    return { ready: true, answer, conversationUrl: replyConversationUrl || conversationUrl };
   }
 };
 
@@ -282,9 +284,56 @@ async function main() {
   assert.equal(bridgeCalls[callsBeforeRetry + 1].options.attachment, null);
   assert.ok(bridgeCalls[callsBeforeRetry + 1].prompt.includes("<WORD_DOCUMENT_CONTEXT>"));
 
-  answers.push(directPlan.replace(cached.versionId, "wrong-version"));
+  // A direct plan remains valid even when no current-turn reference was sent.
+  const beforeLostCache = bridgeCalls.length;
+  storage.delete("RESEARCHTOOLS_WORD_CONTEXT_CACHE_V1");
+  answers.push(directPlan);
+  const withoutCache = await tools.assist("حرر النص من السياق السابق.", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(withoutCache.answer, "معاينة مباشرة");
+  assert.equal(bridgeCalls.length, beforeLostCache + 1);
+  assert.equal(bridgeCalls[beforeLostCache].prompt, "حرر النص من السياق السابق.");
+
+  // Word can retain a selection after applying the previous editing plan.
+  // The earlier whole-document hash determines the intended scope.
+  autoSelection = true;
+  const beforeSelection = bridgeCalls.length;
+  answers.push(directPlan);
+  const afterSelection = await tools.assist("حرر المستند مرة أخرى.", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(afterSelection.answer, "معاينة مباشرة");
+  assert.equal(bridgeCalls.length, beforeSelection + 1);
+  assert.equal(captureCalls[captureCalls.length - 1].scope, "document");
+  autoSelection = false;
+
+  // After applying the first plan, the document version changes. ChatGPT
+  // may immediately respond from its old context without requesting a tool.
+  currentText = "النص الحالي بعد تنفيذ الخطة الأولى.";
+  const liveCapture = await global.ChatGPTWordWorkspace.capture({ scope: "document" });
+  const liveContext = await global.ChatGPTWordWorkspace.buildDocumentContext(liveCapture);
+  const updatedPlan = directPlan.replace(cached.versionId, liveContext.versionId);
+  const beforeStale = bridgeCalls.length;
+  answers.push(directPlan, updatedPlan);
+  const afterApply = await tools.assist("أضف تعديلًا آخر.", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(afterApply.answer, "معاينة مباشرة");
+  assert.equal(bridgeCalls.length, beforeStale + 2);
+  assert.equal(bridgeCalls[beforeStale].prompt, "أضف تعديلًا آخر.");
+  assert.ok(bridgeCalls[beforeStale + 1].prompt.includes("أضف تعديلًا آخر."));
+  assert.ok(bridgeCalls[beforeStale + 1].prompt.includes(currentText));
+  assert.ok(bridgeCalls[beforeStale + 1].prompt.includes(liveContext.versionId));
+  assert.ok(bridgeCalls[beforeStale + 1].prompt.includes('"delivery":"updated"'));
+  assert.equal(bridgeCalls[beforeStale + 1].options.attachment, null);
+
+  // The refreshed plan must match the new version, not an arbitrary hash.
+  answers.push(updatedPlan.replace(liveContext.versionId, "wrong-version"),
+    updatedPlan.replace(liveContext.versionId, "wrong-version"));
   await assert.rejects(() => tools.assist("اختبر نسخة قديمة.", { wordChatId: "word-chat-reuse-1" }),
-    /لا تطابق نسخة المستند والمحادثة/);
+    /لم تطابق خطة التحرير المباشرة نسخة المستند الحالية/);
+
+  // No plan may be accepted from a different conversation.
+  replyConversationUrl = "https://chatgpt.com/c/unrelated-thread";
+  answers.push(updatedPlan);
+  await assert.rejects(() => tools.assist("اختبر المحادثة.", { wordChatId: "word-chat-reuse-1" }),
+    /محادثة/);
+  replyConversationUrl = "";
 
   // A changed document must not be sent automatically in a knowledge request,
   // nor be represented by the old cached version reference.

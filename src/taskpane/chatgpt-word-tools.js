@@ -341,6 +341,7 @@
     let prompt = initialResearcherPrompt(text);
     let pendingContextDelivery = null;
     let contextRecoveryRequested = false;
+    let directPlanRecoveryRequested = false;
 
     // For an already delivered, unchanged document, send only the version
     // reference with the researcher's question. The model still chooses
@@ -405,22 +406,88 @@
         }
       }
       if (decision.type === "revision_plan") {
-        if (!pendingContextDelivery || !session.capture ||
-            decision.versionId !== pendingContextDelivery.context.versionId ||
-            (pendingContextDelivery.conversationUrl &&
-              pendingContextDelivery.conversationUrl !== outcome.conversationUrl)) {
-          throw new Error("خطة التحرير المباشرة لا تطابق نسخة المستند والمحادثة المؤكدتين؛ لم يُعدّ أي تعديل.");
+        // A direct editing plan is itself a request to prepare a Word preview.
+        // It need not follow a tool call or a reference sent in THIS turn.
+        // Independently confirm the bridge conversation and the live snapshot.
+        const actualUrl = String(outcome && outcome.conversationUrl || "").trim();
+        if (!actualUrl) {
+          throw new Error("لم يؤكد الموصل محادثة خطة التحرير المباشرة.");
         }
-        // Capture again only for a direct plan to prevent a user edit during
-        // generation from becoming the basis of an outdated preview.
-        const fresh = await services.workspace.capture({ scope: session.capture.targetType });
-        const freshContext = await services.workspace.buildDocumentContext(fresh);
-        if (freshContext.versionId !== decision.versionId) {
-          throw new Error("تغير المستند أثناء إعداد الخطة؛ أعد طلب التحرير على النسخة الحالية.");
+        const linkedSession = await services.bridge.getSession(wordChatId);
+        const linkedUrl = String(linkedSession && linkedSession.conversationUrl || "").trim();
+        if (!linkedUrl || linkedUrl !== actualUrl ||
+            (pendingContextDelivery && pendingContextDelivery.conversationUrl &&
+              pendingContextDelivery.conversationUrl !== actualUrl)) {
+          throw new Error("خطة التحرير المباشرة لا تطابق محادثة Word المرتبطة؛ لم يُعدّ أي تعديل.");
         }
-        const prepared = services.workspace.prepareRevisionFromAnswer(text, fresh, decision.answer, decision.versionId);
-        await confirmContextDelivery(pendingContextDelivery, outcome, wordChatId, services.bridge);
-        return prepared;
+
+        // If the model refers to an earlier delivered version, its scope
+        // belongs to that version, not to the incidental selection left in
+        // Word after the previous application. Never apply against old text.
+        const cached = readContextCache()[wordChatId];
+        const sameCachedChat = cached && cached.conversationUrl === actualUrl;
+        const scope = pendingContextDelivery && pendingContextDelivery.context.versionId === decision.versionId
+          ? pendingContextDelivery.context.scope
+          : sameCachedChat && cached.versionId === decision.versionId
+            ? cached.scope
+            : session.capture ? session.capture.targetType
+              : pendingContextDelivery ? pendingContextDelivery.context.scope : "auto";
+
+        let fresh = await services.workspace.capture({ scope: safeScope(scope) });
+        let freshContext = await services.workspace.buildDocumentContext(fresh);
+
+        // A missing reference cache is not proof of stale content. If auto
+        // selected a subset, also check whether the direct plan genuinely
+        // identifies the current whole document; a matching hash is required.
+        if (freshContext.versionId !== decision.versionId &&
+            safeScope(scope) === "auto" && fresh.targetType === "selection") {
+          const whole = await services.workspace.capture({ scope: "document" });
+          const wholeContext = await services.workspace.buildDocumentContext(whole);
+          if (wholeContext.versionId === decision.versionId) {
+            fresh = whole;
+            freshContext = wholeContext;
+          }
+        }
+
+        if (freshContext.versionId === decision.versionId) {
+          const prepared = services.workspace.prepareRevisionFromAnswer(
+            text, fresh, decision.answer, freshContext.versionId
+          );
+          // Rebuild a reference from the actual current snapshot, even if the
+          // earlier cache was absent or the initial request sent no reference.
+          const verifiedDelivery = await prepareContextDelivery(
+            fresh, wordChatId, services.bridge, services.workspace
+          );
+          if (verifiedDelivery.conversationUrl !== actualUrl) {
+            throw new Error("تغيرت المحادثة أثناء إعداد معاينة التحرير المباشرة.");
+          }
+          await confirmContextDelivery(verifiedDelivery, outcome, wordChatId, services.bridge);
+          return prepared;
+        }
+
+        // The plan was generated for another version (commonly after applying
+        // the first plan). Refresh the context on this same conversation and
+        // preserve the researcher's current instruction, without requiring
+        // a new TOOL_CALL. Never substitute the new hash into the old plan.
+        if (directPlanRecoveryRequested) {
+          throw new Error("لم تطابق خطة التحرير المباشرة نسخة المستند الحالية بعد إعادة إرسالها؛ لم يُعدّ أي تعديل.");
+        }
+        directPlanRecoveryRequested = true;
+        report(settings, "تغيرت نسخة المستند؛ يستقبل ChatGPT السياق الحالي لإعادة إعداد الخطة...");
+        const currentDelivery = await prepareContextDelivery(
+          fresh, wordChatId, services.bridge, services.workspace
+        );
+        if (currentDelivery.conversationUrl !== actualUrl) {
+          throw new Error("تغيرت المحادثة قبل تحديث سياق المستند؛ لم يُعدّ أي تعديل.");
+        }
+        pendingContextDelivery = currentDelivery.delivery === "reused"
+          ? forceContextText(currentDelivery, services.workspace) : currentDelivery;
+        session.capture = fresh;
+        prompt = text + "\n\n" +
+          "خطة التحرير السابقة لا تطابق بصمة المستند الحالي. اعتمد السياق النصي التالي، ونفّذ الطلب الأخير بإرجاع خطة التحرير مباشرة بمعرّف النسخة الوارد فيه." +
+          "\n" + pendingContextDelivery.prompt;
+        pendingContextDelivery.retryPrompt = prompt;
+        continue;
       }
       if (pendingContextDelivery) {
         if (!pendingContextDelivery.initialReference || decision.type !== "tool_call") {
