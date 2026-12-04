@@ -266,6 +266,9 @@ function makeApplyParagraph(value, state, extra) {
         load() { return this; },
         getOoxml() {
           let markup = wrappedXml(paragraph.currentText, paragraph.extra);
+          if (paragraph.paragraphProperties) {
+            markup = markup.replace("<w:p>", "<w:p>" + paragraph.paragraphProperties);
+          }
           if (state && state.snapshotRsid) {
             markup = markup.replace(
               "<w:p>",
@@ -619,7 +622,7 @@ async function testSnapshotComparisonUsesStableWordMarkup() {
     formattingCapture,
     { wordChatId: "snapshot-real-format-change-test" }
   );
-  formattingState.items[0].extra = '<w:pPr><w:jc w:val="center"/></w:pPr>';
+  formattingState.items[0].paragraphProperties = '<w:pPr><w:jc w:val="center"/></w:pPr>';
   await assert.rejects(
     () => workspace.applyRevision(formattingPrepared.documentRevision),
     /تغير تنسيق أو بنية الفقرة p00001/
