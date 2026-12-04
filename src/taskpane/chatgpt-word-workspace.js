@@ -11,6 +11,37 @@
   function error(message) { throw new Error(message); }
   function text(value) { return String(value == null ? "" : value).replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
   function rangeText(value) { return String(value || "").replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
+
+  // Map paragraph records against Word's full-range text in document order.
+  // Paragraph identity therefore does not depend on OOXML fragment parsing.
+  function mapParagraphPositions(fullText, paragraphs) {
+    const source = rangeText(fullText);
+    let cursor = 0;
+    return paragraphs.map(paragraph => {
+      const paragraphText = text(paragraph && paragraph.text);
+      let start = cursor;
+      let end = cursor;
+      let positionVerified = true;
+      if (paragraphText) {
+        start = source.indexOf(paragraphText, cursor);
+        if (start < 0) {
+          positionVerified = false;
+          start = cursor;
+        } else {
+          end = start + paragraphText.length;
+        }
+      }
+      const separatorMatch = source.slice(end).match(/^\n/);
+      const separator = separatorMatch ? separatorMatch[0] : "";
+      cursor = end + separator.length;
+      return Object.assign({}, paragraph, {
+        startOffset: start,
+        endOffset: end,
+        separator: separator,
+        positionVerified: positionVerified
+      });
+    });
+  }
   function requireWord() {
     if (typeof Word === "undefined" || !Word.run) error("اتصال Word غير متاح؛ افتح المستند ثم أعد المحاولة.");
     if (typeof Office !== "undefined" && Office.context && Office.context.requirements &&
@@ -156,7 +187,7 @@
     return [paragraphOpen.replace(/>$/, declarations + ">") + selected.slice(paragraphOpen.length)];
   }
 
-  function locks(xml, tableLevel, paragraphText) {
+  function locks(xml, tableLevel, paragraphText, hasStableParagraphXml, positionVerified) {
     const tracked = /<w:(?:ins|del|moveFrom|moveTo)\b/i.test(xml);
     const table = Number(tableLevel) > 0;
     const bookmark = /<w:bookmark(?:Start|End)\b/i.test(xml);
@@ -167,7 +198,10 @@
     const embedded = /<w:(?:drawing|pict|object|customXml|smartTag)\b|\br:(?:id|embed|link)=/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
     const emptyParagraph = !String(paragraphText || "").trim();
-    const locked = tracked || table || bookmark || comments || footnote || field || fixedBlock || emptyParagraph;
+    const structureUnavailable = hasStableParagraphXml === false;
+    const positionUnavailable = positionVerified === false;
+    const locked = tracked || table || bookmark || comments || footnote || field ||
+      fixedBlock || emptyParagraph || structureUnavailable || positionUnavailable;
     const reason = [
       tracked ? "تغييرات متعقبة سابقة" : "",
       table ? "فقرة داخل جدول" : "",
@@ -177,6 +211,8 @@
       field ? "حقل أو فاصل Word" : "",
       fixedBlock ? "بنية موضعية محمية" : "",
       emptyParagraph ? "فقرة فارغة محفوظة الموضع" : "",
+      structureUnavailable ? "تعذر تثبيت بنية الفقرة بصيغة Word" : "",
+      positionUnavailable ? "تعذر ربط الفقرة بموضعها في نص المستند" : "",
       embedded ? "عنصر مضمّن" : "",
       hyperlink ? "رابط تشعبي" : ""
     ].filter(Boolean).join("؛ ");
@@ -187,36 +223,85 @@
       lockReason: reason
     };
   }
-  async function readParagraphs(context, collection, label) {
+  async function readParagraphs(context, collection, label, reference) {
     if (!collection || typeof collection.load !== "function") error("لا يدعم Word قراءة " + label + " على هيئة فقرات.");
     collection.load("items");
     await context.sync();
     const items = Array.from(collection.items || []);
-    if (!items.every(p => p && typeof p.load === "function" &&
-        typeof p.getRange === "function" && typeof p.getRange().getOoxml === "function")) {
-      error("تعذر التقاط OOXML لجميع فقرات " + label + "؛ أوقفنا التحرير حمايةً للتنسيق.");
+    if (!items.every(p => p && typeof p.load === "function")) {
+      error("تعذر قراءة نص جميع فقرات " + label + " من Word.");
     }
-    const xmlResults = items.map(p => {
+
+    // Text and paragraph order are the primary capture. OOXML is supplementary:
+    // an ambiguous fragment protects that paragraph but never discards its text.
+    const xmlResults = items.map(() => null);
+    items.forEach((p, index) => {
       p.load("text,tableNestingLevel");
-      return p.getRange().getOoxml();
-    });
-    await context.sync();
-    return items.map((p, i) => {
-      const rawXml = String(xmlResults[i] && xmlResults[i].value || "");
-      if (!rawXml) error("لم يرجع Word بنية OOXML للفقرة " + (i + 1) + ".");
-      const paragraphXml = extractParagraphXml(rawXml, p.text);
-      if (paragraphXml.length !== 1 || !paragraphXml[0]) {
-        error("تعذر استخراج بنية فقرة Word مستقلة للفقرة " + (i + 1) + " (عناصر الفقرات التي أمكن تحليلها: " + String((rawXml.match(/<(?:[A-Za-z_][\w.-]*:)?p\b/gi) || []).length) + ").");
+      try {
+        const range = typeof p.getRange === "function" ? p.getRange() : null;
+        if (range && typeof range.getOoxml === "function") {
+          xmlResults[index] = range.getOoxml();
+        }
+      } catch (_) {
+        xmlResults[index] = null;
       }
-      const level = Number(p.tableNestingLevel) || 0;
-      return Object.assign({
+    });
+
+    try {
+      await context.sync();
+    } catch (_) {
+      // If an OOXML request fails in the batch, retry the text properties alone.
+      // This preserves the readable content while treating the missing structure
+      // as protected data during planning and application.
+      xmlResults.fill(null);
+      items.forEach(p => p.load("text,tableNestingLevel"));
+      try {
+        await context.sync();
+      } catch (textError) {
+        error("تعذر قراءة نص فقرات " + label + " من Word: " +
+          String(textError && textError.message || textError));
+      }
+    }
+
+    const records = items.map((p, i) => {
+      const rawXml = String(xmlResults[i] && xmlResults[i].value || "");
+      const paragraphXml = rawXml ? extractParagraphXml(rawXml, p.text) : [];
+      const hasStableParagraphXml = paragraphXml.length === 1 && Boolean(paragraphXml[0]);
+      return {
         id: "p" + String(i + 1).padStart(5, "0"),
         index: i,
         targetIndex: i,
         text: text(p.text),
-        ooxml: paragraphXml[0],
-        tableNestingLevel: level
-      }, locks(rawXml, level, p.text));
+        ooxml: hasStableParagraphXml ? paragraphXml[0] : "",
+        tableNestingLevel: Number(p.tableNestingLevel) || 0,
+        hasStableParagraphXml: hasStableParagraphXml,
+        rawXml: rawXml
+      };
+    });
+
+    const referenceText = typeof reference === "string"
+      ? rangeText(reference)
+      : reference && typeof reference.text === "string"
+        ? rangeText(reference.text)
+        : null;
+    const positioned = referenceText === null
+      ? records
+      : mapParagraphPositions(referenceText, records);
+
+    return positioned.map(record => {
+      const clean = Object.assign({}, record);
+      const rawXml = clean.rawXml;
+      const hasStableParagraphXml = clean.hasStableParagraphXml;
+      delete clean.rawXml;
+      delete clean.hasStableParagraphXml;
+      clean.rawOoxml = rawXml;
+      return Object.assign(clean, locks(
+        rawXml,
+        record.tableNestingLevel,
+        record.text,
+        hasStableParagraphXml,
+        record.positionVerified
+      ));
     });
   }
   function findSelectionStart(all, selected) {
@@ -225,7 +310,10 @@
     for (let start = 0; start <= all.length - selected.length; start++) {
       let good = true;
       for (let n = 0; n < selected.length; n++) {
-        if (all[start + n].text !== selected[n].text || all[start + n].ooxml !== selected[n].ooxml) {
+        if (all[start + n].text !== selected[n].text ||
+            Number(all[start + n].tableNestingLevel || 0) !== Number(selected[n].tableNestingLevel || 0) ||
+            (all[start + n].ooxml && selected[n].ooxml &&
+             all[start + n].ooxml !== selected[n].ooxml)) {
           good = false; break;
         }
       }
@@ -242,9 +330,11 @@
       ? String(options && options.scope || "auto") : "auto";
     return Word.run(async context => {
       const body = context.document.body;
+      const bodyRange = typeof body.getRange === "function" ? body.getRange() : null;
       const selection = context.document.getSelection();
+      if (bodyRange && typeof bodyRange.load === "function") bodyRange.load("text");
       selection.load("text");
-      const all = await readParagraphs(context, body.paragraphs, "المستند");
+      const all = await readParagraphs(context, body.paragraphs, "المستند", bodyRange);
       const selectedText = String(selection.text || "");
       const useSelection = scope === "selection" ||
         (scope === "auto" && rangeText(selectedText).trim().length > 0);
@@ -253,7 +343,7 @@
       let targetType = "document";
       if (useSelection) {
         if (!rangeText(selectedText).trim()) error("طلبت معالجة النص المحدد، لكن لا يوجد تحديد نشط في Word.");
-        const selected = await readParagraphs(context, selection.paragraphs, "التحديد");
+        const selected = await readParagraphs(context, selection.paragraphs, "التحديد", selectedText);
         if (rangeText(selectedText) !== selected.map(p => p.text).join("\n")) {
           error("لضمان دقة التطبيق، حدّد فقرات كاملة لا جزءًا من فقرة.");
         }
@@ -537,6 +627,7 @@
   function sameSnapshot(live, saved) {
     return Array.isArray(live) && Array.isArray(saved) && live.length === saved.length &&
       live.every((p, i) => p.text === saved[i].text && p.ooxml === saved[i].ooxml &&
+        (saved[i].ooxml || String(p.rawOoxml || "") === String(saved[i].rawOoxml || "")) &&
         p.tableNestingLevel === Number(saved[i].tableNestingLevel || 0));
   }
   function longestCommonSubsequenceIds(leftValues, rightValues) {
@@ -624,7 +715,9 @@
       await Word.run(async context => {
         const body = context.document.body;
         const collection = body.paragraphs;
-        const live = await readParagraphs(context, collection, "المستند قبل التطبيق");
+        const bodyRange = typeof body.getRange === "function" ? body.getRange() : null;
+        if (bodyRange && typeof bodyRange.load === "function") bodyRange.load("text");
+        const live = await readParagraphs(context, collection, "المستند قبل التطبيق", bodyRange);
         if (!sameSnapshot(live, documentSnapshot)) {
           error("تغير نص المستند أو تنسيقه منذ إعداد المعاينة؛ أُوقف التطبيق. أعد التقاط المستند ومراجعته.");
         }
