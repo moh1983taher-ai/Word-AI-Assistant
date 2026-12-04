@@ -255,9 +255,11 @@
       const contextDelivery = await prepareContextDelivery(
         captured, options.wordChatId, services.bridge, workspace
       );
-      const result = name === "read_document"
+      const wrappedResult = name === "read_document"
         ? workspace.buildReadResult(captured)
         : workspace.buildStructureResult(captured);
+      const result = wrappedResult && wrappedResult.result !== undefined
+        ? wrappedResult.result : wrappedResult;
       return { result, contextDelivery };
     }
 
