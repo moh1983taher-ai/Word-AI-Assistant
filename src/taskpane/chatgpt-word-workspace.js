@@ -1015,7 +1015,7 @@
           });
         });
 
-
+        stableRewrites.forEach(item => {
           const record = sourceById.get(item.paragraphId);
           if (record.data.locked || record.data.textLocked) {
             error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
