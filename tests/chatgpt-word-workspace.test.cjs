@@ -140,6 +140,7 @@ async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
   assert.equal(captured.originalText, "الفقرة الأولى.\rالفقرة ذات البنية الملتبسة.\rالفقرة الأخيرة.");
   assert.equal(captured.paragraphs[1].text, "الفقرة ذات البنية الملتبسة.");
   assert.equal(captured.paragraphs[1].ooxml, "");
+  assert.ok(captured.paragraphs[1].rawOoxml.includes("مقطع بنيوي مختلف"));
   assert.equal(captured.paragraphs[1].locked, true);
   assert.equal(captured.paragraphs[1].textLocked, true);
   assert.equal(captured.paragraphs[1].deleteLocked, true);
