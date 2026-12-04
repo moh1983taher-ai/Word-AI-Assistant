@@ -1131,6 +1131,9 @@
       throw new Error("لم يقبل الموصل إلا ملف TXT نصيًا لمحتوى المستند.");
     }
 
+    // A previous attempt may already have left this exact version in the
+    // composer. Reuse it only when the actual filename is verified.
+    if (attachedFileReady(composer, attachment.fileName)) return;
     const input = await ensureTextFileInput(composer);
     if (input.files && input.files.length) {
       throw new Error("يوجد ملف آخر مرفق في مربع ChatGPT. أزله أولًا حتى لا يختلط بمستند Word الحالي.");
@@ -1256,7 +1259,9 @@
         throw new Error("توجد مسودة أخرى في محادثة ChatGPT؛ لم أستبدلها بطلب Word.");
       }
       const before = snapshotAssistantMessages();
-      await fillComposer(composer, prompt);
+      if (normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
+        await fillComposer(composer, prompt);
+      }
       let attachment = null;
       if (job.attachment) {
         showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
@@ -1277,6 +1282,10 @@
       )) throw new Error("تغيرت حالة المرفق قبل الإرسال؛ لم يُرسل الطلب.");
       composer = findComposer() || composer;
       const sendButton = await waitForSendButton(composer, 10000);
+      const liveDraft = normalizedMessage(composerDraft(findComposer() || composer));
+      if (prompt.length <= 20000 && liveDraft !== normalizedMessage(prompt)) {
+        throw new Error("تغير نص السؤال في مربع ChatGPT قبل الإرسال؛ لم أرسل طلبًا مختلفًا.");
+      }
       sendButton.click();
       const submitted = await waitForCondition(
         () => confirmedSubmission(before, composer, prompt), 20000
