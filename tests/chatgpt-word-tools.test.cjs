@@ -175,6 +175,21 @@ async function main() {
   assert.ok(bridgeCalls[3].prompt.includes('"delivery":"reused"'));
   assert.equal(bridgeCalls[3].options.attachment, null);
 
+  // If a reused attachment is no longer available in the active model context,
+  // the bridge retries once with the same version attached again.
+  answers.push(
+    "<TOOL_CALL>{\\"name\\":\\"read_document\\",\\"arguments\\":{\\"scope\\":\\"document\\"}}</TOOL_CALL>",
+    JSON.stringify({ status: "context_missing" }),
+    "<FINAL>استعدت سياق المستند.</FINAL>"
+  );
+  const recovered = await tools.assist("اقرأ المستند مرة أخرى.", {
+    wordChatId: "word-chat-reuse-1"
+  });
+  assert.equal(recovered.answer, "استعدت سياق المستند.");
+  assert.equal(bridgeCalls[5].options.attachment, null);
+  assert.ok(bridgeCalls[6].options.attachment.content.includes("مادة خام من المستند."));
+  assert.ok(bridgeCalls[6].prompt.includes('"delivery":"attached"'));
+
   // A changed Word snapshot produces a new version and explicitly supersedes
   // the previously attached one.
   currentText = "مادة خام من المستند بعد التعديل.";
