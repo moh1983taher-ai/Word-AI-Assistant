@@ -140,20 +140,24 @@ async function testLocksUseOnlyMatchedParagraphXml() {
           '<w:r><w:t>فقرة سليمة</w:t></w:r></w:p>' +
         '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>' +
       '</w:body><w:sectPr/></w:document></pkg:package>';
-  const paragraph = mockParagraphWithXml("فقرة سليمة", fullPackage);
+  const state = { items: [] };
+  const paragraph = makeApplyParagraph("فقرة سليمة", state);
+  paragraph.getOoxml = function () { return { value: fullPackage }; };
+  state.items = [paragraph];
   const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  const body = {
+    get paragraphs() { return collection(state.items); },
+    getRange() {
+      return {
+        get text() { return state.items.map(item => item.text).join("\\r") + "\\r"; },
+        load() { return this; }
+      };
+    }
+  };
   global.Office = { context: { requirements: { isSetSupported: () => true } } };
   global.Word = {
     run: async callback => callback({
-      document: {
-        body: {
-          paragraphs: collection([paragraph]),
-          getRange() {
-            return { text: "فقرة سليمة\\r", load() { return this; } };
-          }
-        },
-        getSelection: () => selection
-      },
+      document: { body, getSelection: () => selection },
       sync: async () => {}
     })
   };
@@ -181,13 +185,14 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     captured,
     { wordChatId: "multi-paragraph-package-guard" }
   );
-  await assert.rejects(
-    () => workspace.applyRevision(packageGuardPrepared.documentRevision),
-    /حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها/
-  );
+  const packageGuardApplied = await workspace.applyRevision(packageGuardPrepared.documentRevision);
+  assert.equal(packageGuardApplied.applied, true);
+  assert.equal(state.items[0].text, "صياغة جديدة.");
+  assert.equal(state.textReplacements.length, 1);
 
   delete global.Word;
   delete global.Office;
+  delete global.ChatGPTWordBridge;
 
   const literalTabXml =
     '<pkg:package><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
