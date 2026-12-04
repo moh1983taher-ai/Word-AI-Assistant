@@ -264,27 +264,177 @@
     return matches;
   }
 
-  function countWordParagraphs(packageXml) {
-    const span = wordDocumentXmlSpan(packageXml);
-    return wordParagraphMatches(span.text).length;
+  function xmlTagEnd(source, start) {
+    let quote = "";
+    for (let index = start; index < source.length; index++) {
+      const character = source[index];
+      if (quote) {
+        if (character === quote) quote = "";
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === ">") {
+        return index + 1;
+      }
+    }
+    return -1;
   }
 
-  function rewriteParagraphPackageOoxml(packageXml, paragraphXml, oldText, newText) {
+  // Parse element boundaries without depending on browser DOMParser support.
+  // The parser is intentionally small: it records names and source offsets,
+  // while rejecting malformed nesting instead of trying to repair Word XML.
+  function parseXmlElementTree(markup) {
+    const source = String(markup || "");
+    const roots = [];
+    const stack = [];
+    let cursor = 0;
+    while (cursor < source.length) {
+      const start = source.indexOf("<", cursor);
+      if (start < 0) break;
+      if (source.startsWith("<!--", start)) {
+        const end = source.indexOf("-->", start + 4);
+        if (end < 0) return null;
+        cursor = end + 3;
+        continue;
+      }
+      if (source.startsWith("<![CDATA[", start)) {
+        const end = source.indexOf("]]>", start + 9);
+        if (end < 0) return null;
+        cursor = end + 3;
+        continue;
+      }
+      if (source.startsWith("<?", start)) {
+        const end = source.indexOf("?>", start + 2);
+        if (end < 0) return null;
+        cursor = end + 2;
+        continue;
+      }
+      if (source.startsWith("<!", start)) {
+        const end = xmlTagEnd(source, start);
+        if (end < 0) return null;
+        cursor = end;
+        continue;
+      }
+      const end = xmlTagEnd(source, start);
+      if (end < 0) return null;
+      const token = source.slice(start, end);
+      if (/^<\//.test(token)) {
+        const closing = token.match(/^<\/\s*([^\s>]+)\s*>$/);
+        if (!closing || !stack.length) return null;
+        const node = stack.pop();
+        if (node.name !== closing[1]) return null;
+        node.closeStart = start;
+        node.end = end;
+      } else {
+        const opening = token.match(/^<\s*([^\s/>]+)/);
+        if (!opening) return null;
+        const node = {
+          name: opening[1],
+          start: start,
+          openEnd: end,
+          closeStart: end,
+          end: end,
+          children: []
+        };
+        if (stack.length) stack[stack.length - 1].children.push(node);
+        else roots.push(node);
+        if (!/\/\s*>$/.test(token)) stack.push(node);
+      }
+      cursor = end;
+    }
+    if (stack.length) return null;
+    return roots;
+  }
+
+  function xmlLocalName(qualifiedName) {
+    const parts = String(qualifiedName || "").split(":");
+    return parts[parts.length - 1];
+  }
+
+  function findXmlDescendant(node, localName) {
+    if (!node) return null;
+    for (const child of node.children || []) {
+      if (xmlLocalName(child.name) === localName) return child;
+      const nested = findXmlDescendant(child, localName);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  // Build a real OOXML package for insertOoxml. Only the selected direct
+  // body paragraph is retained in document.xml; every other package part
+  // (relationships, styles, numbering, media, notes, themes and content
+  // types) is kept byte-for-byte so relationship IDs and dependent parts
+  // remain available to Word during import.
+  function buildParagraphInsertionPackage(packageXml, paragraphXml, expectedText) {
     const source = String(packageXml || "");
+    const expected = normalizeParagraphText(expectedText);
     if (!/<(?:[A-Za-z_][\w.-]*:)?package\b/i.test(source) ||
-        !source.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
-      error("لم يُرجع Word حزمة OOXML كاملة صالحة لإدراج الفقرة؛ أُوقف التطبيق قبل تغيير المستند.");
+        !source.includes("http://schemas.microsoft.com/office/2006/xmlPackage") ||
+        !/(?:[\w.-]+:)?name\s*=\s*["']\/word\/document\.xml["']/i.test(source)) {
+      error("لم يُرجع Word حزمة OOXML تحتوي جزء المستند المطلوب لإدراج الفقرة.");
     }
+    if (!paragraphXml || paragraphTextFromXml(paragraphXml) !== expected) {
+      error("لا تطابق بنية الفقرة المستخرجة نص الفقرة الأصلية؛ أُوقف النقل حمايةً للمحتوى.");
+    }
+
     const span = wordDocumentXmlSpan(source);
-    const matches = wordParagraphMatches(span.text);
-    if (matches.length !== 1 ||
-        paragraphTextFromXml(matches[0] && matches[0].markup) !== normalizeParagraphText(oldText)) {
-      error("تعذر تثبيت فقرة واحدة داخل حزمة OOXML الأصلية؛ أُوقف الإدراج حمايةً لبنية المستند.");
+    if (!span || span.start < 0 || span.end <= span.start) {
+      error("تعذر تحديد جزء word/document.xml داخل حزمة Word.");
     }
-    const rewrittenParagraph = rewriteParagraphOoxml(paragraphXml, oldText, newText);
-    return source.slice(0, span.start + matches[0].index) +
-      rewrittenParagraph +
-      source.slice(span.start + matches[0].end);
+    const roots = parseXmlElementTree(span.text);
+    const documentRoot = (roots || []).find(node => xmlLocalName(node.name) === "document");
+    const body = documentRoot && findXmlDescendant(documentRoot, "body");
+    if (!body || body.end <= body.openEnd || body.closeStart < body.openEnd) {
+      error("تعذر تحليل بنية document.xml دون فقد عناصره.");
+    }
+
+    const directParagraphs = (body.children || []).filter(node =>
+      xmlLocalName(node.name) === "p"
+    );
+    const matches = directParagraphs.filter(node =>
+      paragraphTextFromXml(span.text.slice(node.start, node.end)) === expected
+    );
+    if (matches.length !== 1) {
+      error("لم يمكن تحديد فقرة مباشرة واحدة مطابقة للنص داخل document.xml؛ أُوقف النقل دون تغيير المستند.");
+    }
+
+    const selected = matches[0];
+    const selectedMarkup = span.text.slice(selected.start, selected.end);
+
+    // Body-level sectPr describes the source document's section, not the
+    // paragraph being moved. Keep the document/body envelopes and their
+    // namespace declarations, but do not import document-level layout state.
+    const isolatedDocumentXml =
+      span.text.slice(documentRoot.start, documentRoot.openEnd) +
+      span.text.slice(body.start, body.openEnd) +
+      selectedMarkup +
+      span.text.slice(body.closeStart, body.end) +
+      span.text.slice(documentRoot.closeStart, documentRoot.end);
+    const isolatedPackage =
+      source.slice(0, span.start) +
+      isolatedDocumentXml +
+      source.slice(span.end);
+
+    // Validate the package we are about to hand to Word, not just the source
+    // fragment. This guards against malformed boundaries and accidental
+    // retention of adjacent body paragraphs.
+    const isolatedSpan = wordDocumentXmlSpan(isolatedPackage);
+    const isolatedRoots = parseXmlElementTree(isolatedSpan.text);
+    const isolatedDocument = (isolatedRoots || []).find(node =>
+      xmlLocalName(node.name) === "document"
+    );
+    const isolatedBody = isolatedDocument && findXmlDescendant(isolatedDocument, "body");
+    const isolatedParagraphs = (isolatedBody && isolatedBody.children || []).filter(node =>
+      xmlLocalName(node.name) === "p"
+    );
+    if (!isolatedBody || (isolatedBody.children || []).length !== 1 ||
+        isolatedParagraphs.length !== 1 ||
+        paragraphTextFromXml(isolatedSpan.text.slice(
+          isolatedParagraphs[0].start, isolatedParagraphs[0].end
+        )) !== expected) {
+      error("فشل التحقق من حزمة الفقرة المستقلة؛ لم يُجر أي تغيير في المستند.");
+    }
+    return isolatedPackage;
   }
 
   function locks(xml, tableLevel, paragraphText, hasStableParagraphXml, positionVerified) {
@@ -378,9 +528,10 @@
     const records = items.map((p, i) => {
       const rawXml = String(xmlResults[i] && xmlResults[i].value || "");
       const paragraphXml = rawXml ? extractParagraphXml(rawXml, p.text) : [];
-      // insertOoxml requires the full OOXML package. A single isolated
-      // paragraph is not enough: the document.xml part must contain exactly
-      // one Word paragraph so moving it cannot duplicate surrounding content.
+      // Keep the extracted paragraph separately from the original package.
+      // A multi-paragraph source package is acceptable when exactly one
+      // direct body paragraph matches this paragraph's text; the apply stage
+      // will build and validate an isolated insertion package.
       const hasStableParagraphXml = paragraphXml.length === 1 && Boolean(paragraphXml[0]);
       return {
         id: "p" + String(i + 1).padStart(5, "0"),
@@ -984,6 +1135,7 @@
           item.text !== sourceById.get(item.paragraphId).data.text
         );
         const insertedObjects = [];
+        const insertionPackages = new Map();
 
         // Check every operation's capability before queuing the first write.
         gaps.forEach(gap => {
@@ -996,11 +1148,16 @@
               }
             } else {
               const original = sourceById.get(item.paragraphId);
-              if (!original || !original.data.ooxml || !original.data.rawOoxml ||
-                  countWordParagraphs(original.data.rawOoxml) !== 1) {
+              if (!original || !original.data.ooxml || !original.data.rawOoxml) {
                 error("تعذر نقل الفقرة " + item.paragraphId +
-                  " لأن Word لم يوفر حزمة OOXML مستقرة تحتوي الفقرة وحدها؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
+                  " لأن Word لم يوفر بنية OOXML فريدة يمكن تثبيتها؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
               }
+              const insertionPackage = buildParagraphInsertionPackage(
+                original.data.rawOoxml,
+                original.data.ooxml,
+                original.data.text
+              );
+              insertionPackages.set(item.paragraphId, insertionPackage);
               const anchorRange = anchorRecord.paragraph.getRange &&
                 anchorRecord.paragraph.getRange();
               if (!anchorRange ||
@@ -1027,8 +1184,11 @@
             if (item.isNew) {
               inserted = anchor.insertParagraph(item.text, gap.location);
             } else {
+              inserted = anchor.getRange().insertOoxml(
+                insertionPackages.get(item.paragraphId),
+                gap.location
+              );
               const original = sourceById.get(item.paragraphId).data;
-              inserted = anchor.getRange().insertOoxml(original.rawOoxml, gap.location);
               if (item.text !== original.text) {
                 inserted = inserted.insertText(item.text, "Replace");
               }
@@ -1157,6 +1317,7 @@
     engine: ENGINE, capture: capture, extractParagraphXml: extractParagraphXml, buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
     validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
+    buildParagraphInsertionPackage: buildParagraphInsertionPackage,
     applyRevision: applyRevision
   });
   root.ChatGPTWordWorkspace = api;
