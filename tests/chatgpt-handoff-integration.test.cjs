@@ -128,11 +128,11 @@ has(bridge, "لم أرسل السؤال ولم أضعه في قائمة الان
 has(bridge, 'target="_blank" rel="noopener noreferrer"');
 const sessionCheckBlock = bridge.slice(
   bridge.indexOf("async function preparePrompt"),
-  bridge.indexOf('const accepted = await request("/v1/jobs"')
+  bridge.indexOf("const started = Date.now()")
 );
 assert.ok(
   sessionCheckBlock.indexOf("await getStatus()") >= 0 &&
-    sessionCheckBlock.indexOf("await getStatus()") < sessionCheckBlock.indexOf('"/v1/jobs"'),
+    sessionCheckBlock.indexOf("await getStatus()") < sessionCheckBlock.indexOf('await request("/v1/jobs"'),
   "ChatGPT presence must be verified before creating a relay job."
 );
 has(taskpane, "function formatAIMessage");
