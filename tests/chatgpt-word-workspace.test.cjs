@@ -1050,8 +1050,8 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
 async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
   const state = { items: [] };
   state.items = [
-    makeApplyParagraph("المقدمة.", state),
     makeApplyParagraph("فقرة رابط قابلة للنقل.", state),
+    makeApplyParagraph("المقدمة.", state),
     makeApplyParagraph("الخاتمة.", state)
   ];
 
@@ -1091,7 +1091,7 @@ async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
       '</pkg:part>' +
     '</pkg:package>';
 
-  const movingParagraph = state.items[1];
+  const movingParagraph = state.items[0];
   movingParagraph.getOoxml = function () {
     return { value: targetPackage };
   };
@@ -1120,11 +1120,11 @@ async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
   };
 
   const captured = await workspace.capture({ scope: "document" });
-  assert.equal(captured.paragraphs[1].text, "فقرة رابط قابلة للنقل.");
-  assert.ok(captured.paragraphs[1].ooxml.includes("rIdLink"));
-  assert.equal(captured.paragraphs[1].locked, false);
-  assert.equal(captured.paragraphs[1].textLocked, true);
-  assert.equal(captured.paragraphs[1].deleteLocked, true);
+  assert.equal(captured.paragraphs[0].text, "فقرة رابط قابلة للنقل.");
+  assert.ok(captured.paragraphs[0].ooxml.includes("rIdLink"));
+  assert.equal(captured.paragraphs[0].locked, false);
+  assert.equal(captured.paragraphs[0].textLocked, true);
+  assert.equal(captured.paragraphs[0].deleteLocked, true);
 
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
@@ -1147,8 +1147,8 @@ async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
   const applied = await workspace.applyRevision(prepared.documentRevision);
   assert.equal(applied.applied, true);
   assert.deepEqual(state.items.map(item => item.text), [
-    "فقرة رابط قابلة للنقل.",
     "المقدمة.",
+    "فقرة رابط قابلة للنقل.",
     "الخاتمة."
   ]);
 
