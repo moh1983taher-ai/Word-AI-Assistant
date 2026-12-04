@@ -84,7 +84,9 @@
     const secret = await token();
     const baseUrl = savedBaseUrl();
     if (!baseUrl) throw new Error("أدخل عنوان Cloudflare Worker في نافذة الربط.");
-    const response = await fetch(baseUrl + path, {
+    let response;
+    try {
+      response = await fetch(baseUrl + path, {
       method: "GET",
       mode: "cors",
       credentials: "omit",
@@ -96,8 +98,17 @@
         ...(init && init.body ? { "Content-Type": "application/json" } : {})
       }
     });
+    } catch (error) {
+      const failure = new Error("تعذر الاتصال بموصل ChatGPT: " + String(error && error.message || error));
+      failure.transient = true;
+      throw failure;
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || ("موصل ChatGPT HTTP " + response.status));
+    if (!response.ok) {
+      const failure = new Error(data.error || ("موصل ChatGPT HTTP " + response.status));
+      failure.transient = response.status === 408 || response.status === 429 || response.status >= 500;
+      throw failure;
+    }
     return data;
   }
 
@@ -204,12 +215,35 @@
     let lastPartialAnswer = "";
     let lastProgress = "";
     let lastState = "";
+    let consecutiveFailures = 0;
     while (Date.now() - started < MAX_WAIT_MS) {
-      await sleep(POLL_INTERVAL_MS);
-      const job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
+      await sleep(consecutiveFailures
+        ? Math.min(8000, POLL_INTERVAL_MS * Math.pow(2, consecutiveFailures))
+        : POLL_INTERVAL_MS);
+      let job;
+      try {
+        job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
+        consecutiveFailures = 0;
+      } catch (error) {
+        if (!error.transient) throw error;
+        consecutiveFailures += 1;
+        if (onProgress && consecutiveFailures === 1) onProgress({
+          state: "reconnecting",
+          progress: "انقطع الاتصال مؤقتًا؛ يستأنف الموصل استقبال الطلب نفسه دون إعادة إرساله.",
+          answer: lastPartialAnswer
+        });
+        // Keep polling this job until its original deadline, not a new job.
+        continue;
+      }
       const partialAnswer = String(job.partialAnswer || "");
-      const progress = String(job.progress || "ChatGPT ينشئ الإجابة...");
       const state = String(job.state || "running");
+      const defaultProgress = {
+        queued: "ينتظر الطلب استلام موصل Chrome...",
+        delivered: "يجهز الموصل المحادثة والسؤال والمرفق...",
+        prompt_ready: "يتابع الموصل إرسال السؤال واستقبال الإجابة..."
+      };
+      const progress = String(job.progress && job.progress !== "ChatGPT ينشئ الإجابة..."
+        ? job.progress : (defaultProgress[state] || "ChatGPT ينشئ الإجابة..."));
 
       if (onProgress &&
           (partialAnswer !== lastPartialAnswer || progress !== lastProgress || state !== lastState)) {
@@ -220,7 +254,7 @@
       }
 
       if (state === "completed") {
-        const answer = String(job.answer || partialAnswer || "").trim();
+        const answer = String(job.answer || "").trim();
         if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
         if (onProgress) onProgress({ state, progress: "اكتملت إجابة ChatGPT.", answer });
         return {
