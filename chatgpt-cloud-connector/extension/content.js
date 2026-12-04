@@ -43,6 +43,15 @@
   let heartbeatBusy = false;
   let lastReportedError = "";
   let navigationPending = false;
+  let lastHeartbeatAt = 0;
+  let lastBackgroundWakeAt = 0;
+  const backgroundChecks = new Set();
+
+  function wakePendingChecks() {
+    for (const check of Array.from(backgroundChecks)) {
+      try { check(); } catch (_) {}
+    }
+  }
 
   function isVisible(element) {
     if (!element) return false;
@@ -129,7 +138,6 @@
   }
 
   function insertComposerText(element, prompt) {
-    element.focus();
     if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
       const prototype = element instanceof HTMLTextAreaElement
         ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -139,10 +147,20 @@
       }
       descriptor.set.call(element, prompt);
     } else {
-      try {
-        document.execCommand("selectAll", false, null);
-        document.execCommand("insertText", false, prompt);
-      } catch (_) {}
+      // execCommand depends on the active editor selection. Never select
+      // the entire page or depend on the browser window having OS focus.
+      // In an unfocused renderer use the targeted DOM/input fallback.
+      if (document.hasFocus()) {
+        try {
+          element.focus({ preventScroll: true });
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand("insertText", false, prompt);
+        } catch (_) {}
+      }
       if (normalizedMessage(composerDraft(element)) !== normalizedMessage(prompt)) {
         element.replaceChildren(document.createTextNode(prompt));
       }
@@ -174,8 +192,12 @@
     // Use the actual text-paste pathway for Word context and long prompts.
     // Dispatching a synthetic paste does not perform the browser's default
     // insertion, so retain direct text insertion only if the page ignores it.
-    if (prompt.includes("<WORD_DOCUMENT_CONTEXT>") || prompt.length > 10000) {
-      element.focus();
+    const backgroundPage = typeof document !== "undefined" &&
+      (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()));
+    if (prompt.includes("<WORD_DOCUMENT_CONTEXT>") || prompt.length > 10000 || backgroundPage) {
+      // DOM focus is local to this page; never call window.focus or activate
+      // the tab/window. A synthetic text paste avoids the OS clipboard.
+      element.focus({ preventScroll: true });
       const clipboard = new DataTransfer();
       clipboard.setData("text/plain", prompt);
       const event = new ClipboardEvent("paste", {
@@ -213,20 +235,12 @@
     return null;
   }
 
-  function waitForSendButton(composer, timeoutMs) {
-    const started = Date.now();
-    return new Promise((resolve, reject) => {
-      const timer = setInterval(() => {
-        const button = findSendButton(composer);
-        if (button) {
-          clearInterval(timer);
-          resolve(button);
-        } else if (Date.now() - started > timeoutMs) {
-          clearInterval(timer);
-          reject(new Error("لم يظهر زر إرسال ChatGPT بعد إدراج السؤال."));
-        }
-      }, 250);
-    });
+  async function waitForSendButton(composer, timeoutMs) {
+    let button = null;
+    if (await waitForCondition(() => Boolean(button = findSendButton(composer)), timeoutMs)) {
+      return button;
+    }
+    throw new Error("لم يظهر زر إرسال ChatGPT بعد إدراج السؤال.");
   }
 
   function hasReasoningUiMarker(node) {
@@ -620,6 +634,7 @@
 
       const cleanup = () => {
         observer.disconnect();
+        backgroundChecks.delete(check);
         clearInterval(fallbackTimer);
         clearTimeout(timeoutTimer);
       };
@@ -685,6 +700,7 @@
       const observer = new MutationObserver(check);
       observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
       const fallbackTimer = setInterval(check, 500);
+      backgroundChecks.add(check);
       const timeoutTimer = setTimeout(() => {
         const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         const detail = latest
@@ -756,6 +772,11 @@
       "اتصال Cloudflare Worker: " + (report.workerReachable ? "نجح" : "فشل"),
       "الإضافة معروفة لدى العامل: " + (report.extensionSeen ? "نعم" : "لا"),
       "مربع كتابة ChatGPT: " + (report.composerReady ? "جاهز" : "غير مكتشف"),
+      "حالة الصفحة: " + document.visibilityState,
+      "تركيز نافذة ChatGPT: " + (document.hasFocus() ? "نعم" : "لا"),
+      "آخر تنبيه مستقل من الموصل: " + (lastBackgroundWakeAt
+        ? Math.round((Date.now() - lastBackgroundWakeAt) / 1000) + " ثانية مضت"
+        : "لم يصل بعد"),
       report.workerError ? "تفصيل الاتصال: " + report.workerError : ""
     ].filter(Boolean).join("\n");
 
@@ -927,6 +948,7 @@
   async function heartbeat() {
     // Keep the relay presence fresh even while this ChatGPT tab is in the background.
     if (heartbeatBusy) return;
+    if (Date.now() - lastHeartbeatAt < 10000) return;
     heartbeatBusy = true;
     try {
       const composer = findComposer();
@@ -934,6 +956,7 @@
         type: "CHATGPT_HANDOFF_HEARTBEAT",
         composerReady: Boolean(composer)
       });
+      lastHeartbeatAt = Date.now();
       if (composer) lastReportedError = "";
     } catch (error) {
       reportError(error);
@@ -986,17 +1009,34 @@
   function waitForCondition(predicate, timeoutMs) {
     return new Promise(resolve => {
       const started = Date.now();
-      const timer = setInterval(() => {
+      let settled = false;
+      let lastCheckAt = 0;
+      const finish = ready => {
+        if (settled) return;
+        settled = true;
+        observer.disconnect();
+        backgroundChecks.delete(check);
+        clearInterval(timer);
+        resolve(ready);
+      };
+      const check = () => {
+        if (settled) return;
+        const now = Date.now();
+        if (now - lastCheckAt < 100) return;
+        lastCheckAt = now;
         let ready = false;
         try { ready = Boolean(predicate()); } catch (_) {}
-        if (ready) {
-          clearInterval(timer);
-          resolve(true);
-        } else if (Date.now() - started >= timeoutMs) {
-          clearInterval(timer);
-          resolve(false);
-        }
-      }, 250);
+        if (ready || now - started >= timeoutMs) finish(ready);
+      };
+      // DOM updates, background messages and a fallback timer can all make
+      // progress; no phase depends solely on a throttled renderer interval.
+      const observer = new MutationObserver(check);
+      observer.observe(document.documentElement, {
+        subtree: true, childList: true, characterData: true, attributes: true
+      });
+      const timer = setInterval(check, 250);
+      backgroundChecks.add(check);
+      check();
     });
   }
 
@@ -1297,7 +1337,7 @@
       }
 
       // The conversation is not in the sidebar, so perform a full navigation.
-      // Requeue only for this case; hidden tabs are also prevented from polling.
+      // Requeue only for this case; the existing claim lock covers background wake-ups.
       await requeueJobForNavigation(jobId);
       navigationPending = true;
       window.location.assign(savedUrl);
@@ -1473,13 +1513,34 @@
   // A visible one-click test confirms DOM capture separately from job delivery.
   installCaptureDiagnosticButton();
 
-  // Refresh presence immediately on activation; background tabs may also poll.
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") {
-      heartbeat();
-      poll();
-    }
+  // The service worker can wake an unfocused/hidden renderer independently
+  // of its timers. Acknowledge immediately; the DOM work continues under
+  // the existing per-tab busy flag and per-origin lock.
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== "CHATGPT_HANDOFF_BACKGROUND_WAKE") return;
+    lastBackgroundWakeAt = Date.now();
+    const composer = findComposer();
+    sendResponse({
+      received: true,
+      composerReady: Boolean(composer),
+      busy: busy || navigationPending,
+      visibility: document.visibilityState,
+      focused: document.hasFocus()
+    });
+    wakePendingChecks();
+    heartbeat();
+    poll();
   });
+
+  // Refresh presence and pending checks after a visibility change or resume.
+  function resumeHandoff() {
+    wakePendingChecks();
+    heartbeat();
+    poll();
+  }
+  document.addEventListener("visibilitychange", resumeHandoff);
+  document.addEventListener("resume", resumeHandoff);
+  window.addEventListener("pageshow", resumeHandoff);
   setInterval(heartbeat, 12000);
   setInterval(poll, 1800);
   heartbeat();
