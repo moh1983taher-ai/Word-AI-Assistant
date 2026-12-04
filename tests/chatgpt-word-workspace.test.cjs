@@ -416,11 +416,6 @@ async function testApplyAroundFixedFootnoteAnchor() {
   const applied = await workspace.applyRevision(prepared.documentRevision);
   assert.equal(applied.applied, true);
   assert.equal(state.collectionTracked, true);
-  assert.ok(state.insertedOoxml && state.insertedOoxml.length > 0);
-  state.insertedOoxml.forEach(markup => {
-    assert.match(markup, /^<pkg:package\b/);
-    assert.match(markup, /pkg:name="\/word\/document\.xml"/);
-  });
   assert.deepEqual(state.items.map(item => item.text), [
     "الفقرة الأولى.",
     "فقرة ذات حاشية.",
@@ -474,6 +469,11 @@ async function testApplyAroundFixedFootnoteAnchor() {
   const protectedMoveApplied = await workspace.applyRevision(protectedMovePrepared.documentRevision);
   assert.equal(protectedMoveApplied.applied, true);
   assert.equal(protectedMoveState.collectionTracked, true);
+  assert.ok(protectedMoveState.insertedOoxml && protectedMoveState.insertedOoxml.length > 0);
+  protectedMoveState.insertedOoxml.forEach(markup => {
+    assert.match(markup, /^<pkg:package\b/);
+    assert.match(markup, /pkg:name="\/word\/document\.xml"/);
+  });
   assert.deepEqual(protectedMoveState.items.map(item => item.text), [
     "الفقرة الأخيرة.",
     "فقرة ذات حاشية.",
