@@ -46,7 +46,7 @@
         typeof workspace.buildStructureResult !== "function") {
       throw new Error("محرك مساحة عمل Word المستقل غير محمّل؛ أعد تحميل أدوات الباحث.");
     }
-    if (!bridge || typeof bridge.preparePrompt !== "function") {
+    if (!bridge || typeof bridge.preparePrompt !== "function" || typeof bridge.getSession !== "function") {
       throw new Error("موصل ChatGPT غير جاهز؛ تحقق من اتصال الإضافة.");
     }
     return { workspace: workspace, bridge: bridge };
@@ -94,6 +94,9 @@
           !Array.isArray(parsed.arguments)) {
         return { type: "tool_call", name: String(parsed.name), arguments: parsed.arguments };
       }
+      if (parsed && String(parsed.status || "").toLowerCase() === "context_missing") {
+        return { type: "context_missing" };
+      }
       if (parsed && parsed.type === "final" && typeof parsed.answer === "string") {
         return { type: "final", answer: parsed.answer.trim() };
       }
@@ -109,18 +112,137 @@
     return String(instruction || "").trim();
   }
 
-  function resultPrompt(toolName, toolResult) {
-    // The Word chat is persistent. Return only the tool result; continuation
-    // rules and the original request remain available in the project context.
-    return [
+  const WORD_CONTEXT_CACHE_KEY = "RESEARCHTOOLS_WORD_CONTEXT_CACHE_V1";
+
+  function contextStorage() {
+    try { return root.localStorage || null; } catch (_) { return null; }
+  }
+
+  function readContextCache() {
+    const storage = contextStorage();
+    if (!storage) return {};
+    try {
+      const parsed = JSON.parse(storage.getItem(WORD_CONTEXT_CACHE_KEY) || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) { return {}; }
+  }
+
+  function writeContextCache(cache) {
+    const storage = contextStorage();
+    if (!storage) return false;
+    try {
+      const entries = Object.entries(cache || {})
+        .sort((left, right) => Number(right[1] && right[1].updatedAt || 0) -
+          Number(left[1] && left[1].updatedAt || 0))
+        .slice(0, 40);
+      const retained = {};
+      entries.forEach(entry => { retained[entry[0]] = entry[1]; });
+      storage.setItem(WORD_CONTEXT_CACHE_KEY, JSON.stringify(retained));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  async function prepareContextDelivery(captured, wordChatId, bridge, workspace) {
+    const context = await workspace.buildDocumentContext(captured);
+    const session = await bridge.getSession(wordChatId);
+    const conversationUrl = String(session && session.conversationUrl || "").trim();
+    const cache = readContextCache();
+    const previous = cache[wordChatId] || null;
+    const sameConversation = Boolean(conversationUrl && previous &&
+      String(previous.conversationUrl || "") === conversationUrl);
+    const reusable = Boolean(sameConversation && previous.versionId === context.versionId);
+    const delivery = reusable ? "reused" :
+      (sameConversation && previous.versionId ? "updated" : "attached");
+    const replacesVersionId = delivery === "updated" ? String(previous.versionId) : "";
+    const prompt = workspace.buildDocumentContextReference(
+      context, delivery, replacesVersionId
+    );
+    return {
+      context,
+      conversationUrl,
+      delivery,
+      prompt,
+      attachment: reusable ? null : {
+        fileName: context.fileName,
+        mimeType: context.mimeType,
+        content: context.content
+      },
+      cacheRecord: {
+        versionId: context.versionId,
+        fileName: context.fileName,
+        scope: context.scope,
+        paragraphCount: context.paragraphCount
+      }
+    };
+  }
+
+  function forceContextAttachment(delivery, workspace) {
+    if (!delivery || !delivery.context) {
+      throw new Error("لا يمكن إعادة إرفاق سياق مستند Word؛ بيانات النسخة الحالية غير متاحة.");
+    }
+    const context = delivery.context;
+    return Object.assign({}, delivery, {
+      delivery: "attached",
+      prompt: workspace.buildDocumentContextReference(context, "attached"),
+      attachment: {
+        fileName: context.fileName,
+        mimeType: context.mimeType,
+        content: context.content
+      }
+    });
+  }
+
+  async function confirmContextDelivery(delivery, response, wordChatId, bridge) {
+    if (!delivery || !delivery.cacheRecord) return false;
+    let conversationUrl = String(response && response.conversationUrl || "").trim();
+    if (!conversationUrl) {
+      const session = await bridge.getSession(wordChatId);
+      conversationUrl = String(session && session.conversationUrl || "").trim();
+    }
+    // Without a confirmed conversation URL, never mark a file as reusable.
+    if (!conversationUrl) return false;
+    const cache = readContextCache();
+    cache[wordChatId] = Object.assign({}, delivery.cacheRecord, {
+      conversationUrl,
+      updatedAt: Date.now()
+    });
+    return writeContextCache(cache);
+  }
+
+  function compactToolResult(toolName, toolResult) {
+    const result = toolResult && toolResult.result && typeof toolResult.result === "object"
+      ? toolResult.result : {};
+    if (toolName === "read_document") {
+      return {
+        ok: result.ok === true,
+        scope: result.scope || "",
+        paragraphCount: Number(result.paragraphCount) || 0,
+        characters: Number(result.characters) || 0
+      };
+    }
+    if (toolName === "inspect_structure") {
+      return {
+        ok: result.ok === true,
+        scope: result.scope || "document",
+        paragraphCount: Array.isArray(result.paragraphs) ? result.paragraphs.length : 0
+      };
+    }
+    return result;
+  }
+
+  function resultPrompt(toolName, toolResult, contextDelivery) {
+    const result = {
+      type: "word_tool_result",
+      tool: String(toolName || ""),
+      result: compactToolResult(toolName, toolResult)
+    };
+    const parts = [
       "<WORD_TOOL_RESULT>",
-      JSON.stringify({
-        type: "word_tool_result",
-        tool: String(toolName || ""),
-        result: toolResult && toolResult.result !== undefined ? toolResult.result : null
-      }),
-      "</WORD_TOOL_RESULT>"
-    ].join("\n");
+      JSON.stringify(result)
+    ];
+    if (contextDelivery && contextDelivery.prompt) parts.push(contextDelivery.prompt);
+    parts.push("</WORD_TOOL_RESULT>");
+    return parts.join("\n");
   }
 
   async function executeTool(name, args, instruction, session, services) {
@@ -128,16 +250,19 @@
     const options = session.options;
     const scope = safeScope(args && args.scope);
 
-    if (name === "read_document") {
-      const captured = await workspace.capture({ scope: scope });
+    if (name === "read_document" || name === "inspect_structure") {
+      const captureScope = name === "inspect_structure" ? "document" : scope;
+      const captured = await workspace.capture({ scope: captureScope });
       session.capture = captured;
-      return workspace.buildReadResult(captured);
-    }
-
-    if (name === "inspect_structure") {
-      const captured = await workspace.capture({ scope: "document" });
-      session.capture = captured;
-      return workspace.buildStructureResult(captured);
+      const contextDelivery = await prepareContextDelivery(
+        captured, options.wordChatId, services.bridge, workspace
+      );
+      const wrappedResult = name === "read_document"
+        ? workspace.buildReadResult(captured)
+        : workspace.buildStructureResult(captured);
+      const result = wrappedResult && wrappedResult.result !== undefined
+        ? wrappedResult.result : wrappedResult;
+      return { result, contextDelivery };
     }
 
     if (name === "prepare_document_revision") {
@@ -148,12 +273,20 @@
         captured = await workspace.capture({ scope: scope });
         session.capture = captured;
       }
+      const contextDelivery = await prepareContextDelivery(
+        captured, options.wordChatId, services.bridge, workspace
+      );
       report(options, "يعد ChatGPT خطة التحرير الموحدة قبل أي تغيير في المستند...");
       return {
         terminal: true,
         revision: await workspace.prepareRevision(instruction, captured, {
           wordChatId: options.wordChatId,
-          onProgress: options.onProgress
+          onProgress: options.onProgress,
+          contextDelivery,
+          onContextConfirmed: (delivery, response) =>
+            confirmContextDelivery(delivery, response, options.wordChatId, services.bridge),
+          onContextMissing: delivery =>
+            forceContextAttachment(delivery, workspace)
         })
       };
     }
@@ -175,19 +308,48 @@
     };
     const executed = new Set();
     let prompt = initialResearcherPrompt(text);
+    let pendingContextDelivery = null;
 
     for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
       report(settings, step === 0
         ? "يفهم ChatGPT الطلب ويختار أدوات Word اللازمة..."
         : "يفحص ChatGPT نتيجة أداة Word ويقرر الخطوة التالية...");
-      const outcome = await services.bridge.preparePrompt(prompt, {
+      let outcome = await services.bridge.preparePrompt(prompt, {
         wordChatId: wordChatId,
-        onProgress: settings.onProgress
+        onProgress: settings.onProgress,
+        attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null
       });
-      const answer = String(outcome && outcome.answer || "").trim();
+      let answer = String(outcome && outcome.answer || "").trim();
+      let decision = parseAgentResponse(answer);
+      if (decision.type === "context_missing") {
+        if (!pendingContextDelivery || pendingContextDelivery.delivery !== "reused") {
+          throw new Error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
+        }
+        const previousDelivery = pendingContextDelivery;
+        const refreshedDelivery = forceContextAttachment(previousDelivery, services.workspace);
+        const retryPrompt = previousDelivery.retryPrompt &&
+          previousDelivery.retryPrompt.includes(previousDelivery.prompt)
+          ? previousDelivery.retryPrompt.replace(previousDelivery.prompt, refreshedDelivery.prompt)
+          : refreshedDelivery.prompt;
+        pendingContextDelivery = Object.assign({}, refreshedDelivery, { retryPrompt });
+        outcome = await services.bridge.preparePrompt(retryPrompt, {
+          wordChatId: wordChatId,
+          onProgress: settings.onProgress,
+          attachment: pendingContextDelivery.attachment
+        });
+        answer = String(outcome && outcome.answer || "").trim();
+        decision = parseAgentResponse(answer);
+        if (decision.type === "context_missing") {
+          throw new Error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+        }
+      }
+      if (pendingContextDelivery) {
+        await confirmContextDelivery(
+          pendingContextDelivery, outcome, wordChatId, services.bridge
+        );
+        pendingContextDelivery = null;
+      }
       if (!answer) throw new Error("لم يرجع ChatGPT نتيجة لاختيار أدوات Word.");
-
-      const decision = parseAgentResponse(answer);
       if (decision.type === "final") {
         return {
           ready: true,
@@ -210,7 +372,9 @@
         toolName, decision.arguments || {}, text, session, services
       );
       if (toolResult.terminal) return toolResult.revision;
-      prompt = resultPrompt(toolName, toolResult);
+      pendingContextDelivery = toolResult.contextDelivery || null;
+      prompt = resultPrompt(toolName, toolResult, pendingContextDelivery);
+      if (pendingContextDelivery) pendingContextDelivery.retryPrompt = prompt;
     }
 
     throw new Error("بلغ اختيار أدوات Word الحد الآمن للخطوات دون إكمال المهمة؛ لم تُجر أي تغييرات.");

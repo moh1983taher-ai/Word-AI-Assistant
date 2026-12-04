@@ -58,6 +58,25 @@ function installFetch(handler) {
 }
 
 async function main() {
+  const sessionCalls = installFetch(call => {
+    assert.equal(call.path, "/v1/sessions/word-chat-session");
+    return response({
+      wordChatId: "word-chat-session",
+      conversationUrl: "https://chatgpt.com/c/saved-thread",
+      updatedAt: 123
+    });
+  });
+  const savedSession = await bridge.getSession("word-chat-session");
+  assert.equal(savedSession.wordChatId, "word-chat-session");
+  assert.equal(savedSession.conversationUrl, "https://chatgpt.com/c/saved-thread");
+  assert.equal(sessionCalls.length, 1);
+
+  const legacySessionCalls = installFetch(() => response({ error: "Not found" }, false));
+  const legacySession = await bridge.getSession("word-chat-legacy-worker");
+  assert.equal(legacySession.conversationUrl, "",
+    "an older Worker must force safe re-attachment rather than fail Word tools");
+  assert.equal(legacySessionCalls.length, 1);
+
   // A missing ChatGPT tab is detected before a job is enqueued.
   const offlineCalls = installFetch(call => {
     assert.equal(call.path, "/v1/status");
@@ -112,7 +131,7 @@ async function main() {
       return response({ jobId: "job-ready-1", wordChatId: "word-chat-ready" });
     }
     if (call.path === "/v1/jobs/job-ready-1") {
-      return response({ state: "completed", answer: "وصلت الإجابة بنجاح." });
+      return response({ state: "completed", answer: "وصلت الإجابة بنجاح.", conversationUrl: "https://chatgpt.com/c/word-chat-ready" });
     }
     throw new Error("Unexpected request: " + call.method + " " + call.path);
   });
@@ -124,6 +143,7 @@ async function main() {
   });
   assert.equal(result.ready, true);
   assert.equal(result.answer, "وصلت الإجابة بنجاح.");
+  assert.equal(result.conversationUrl, "https://chatgpt.com/c/word-chat-ready");
   assert.equal(readyCalls[0].path, "/v1/status");
   assert.equal(readyCalls[1].path, "/v1/jobs");
   assert.ok(progress.some(update => update.state === "completed"));

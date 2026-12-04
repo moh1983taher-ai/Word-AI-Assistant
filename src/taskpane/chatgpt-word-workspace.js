@@ -639,6 +639,73 @@
       tableNestingLevel: p.tableNestingLevel
     }));
   }
+  async function buildDocumentContext(captured) {
+    if (!captured || captured.engine !== ENGINE ||
+        !Array.isArray(captured.paragraphs) || !captured.paragraphs.length) {
+      error("لا يمكن إنشاء ملف سياق من مستند Word غير ملتقط.");
+    }
+    const payload = {
+      format: "researchtools-word-context-v1",
+      scope: captured.targetType,
+      paragraphCount: captured.paragraphs.length,
+      paragraphs: exposedParagraphs(captured).map(p => ({
+        paragraphId: p.paragraphId,
+        index: p.index,
+        text: p.text,
+        locked: Boolean(p.locked),
+        textLocked: Boolean(p.textLocked),
+        deleteLocked: Boolean(p.deleteLocked),
+        lockReason: String(p.lockReason || ""),
+        tableNestingLevel: Number(p.tableNestingLevel) || 0
+      }))
+    };
+    const canonical = JSON.stringify(payload);
+    const cryptoApi = root.crypto || (typeof crypto !== "undefined" ? crypto : null);
+    const Encoder = root.TextEncoder || (typeof TextEncoder !== "undefined" ? TextEncoder : null);
+    if (!cryptoApi || !cryptoApi.subtle || !Encoder) {
+      error("لا تتوفر آلية التحقق من بصمة ملف سياق Word؛ أوقف الإرسال لتجنب إعادة استخدام نسخة غير مؤكدة.");
+    }
+    const digest = await cryptoApi.subtle.digest("SHA-256", new Encoder().encode(canonical));
+    const versionId = Array.from(new Uint8Array(digest))
+      .map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const documentPayload = Object.assign({}, payload, { versionId });
+    const fileName = "word-document-context-" + versionId.slice(0, 24) + ".txt";
+    const fileContent = "<WORD_DOCUMENT_CONTEXT>\n" +
+      JSON.stringify(documentPayload, null, 2) +
+      "\n</WORD_DOCUMENT_CONTEXT>";
+    const fileBytes = new Encoder().encode(fileContent).byteLength;
+    if (fileBytes > 1900000) {
+      error("تجاوز ملف سياق Word الحد الآمن للإرسال (1.9 ميغابايت)؛ حدّد نطاقًا أصغر.");
+    }
+    return {
+      format: payload.format,
+      versionId,
+      fileName,
+      mimeType: "text/plain",
+      content: fileContent,
+      scope: payload.scope,
+      paragraphCount: payload.paragraphCount
+    };
+  }
+
+  function buildDocumentContextReference(context, delivery, replacesVersionId) {
+    if (!context || !context.versionId || !context.fileName) {
+      error("بيانات مرجع سياق مستند Word غير مكتملة.");
+    }
+    const reference = {
+      format: context.format || "researchtools-word-context-v1",
+      versionId: context.versionId,
+      fileName: context.fileName,
+      scope: context.scope,
+      paragraphCount: context.paragraphCount,
+      delivery: delivery || "attached"
+    };
+    if (replacesVersionId) reference.replacesVersionId = String(replacesVersionId);
+    return "<WORD_DOCUMENT_CONTEXT_REF>\n" +
+      JSON.stringify(reference) +
+      "\n</WORD_DOCUMENT_CONTEXT_REF>";
+  }
+
   function readResult(captured) {
     return { result: { ok: true, engine: ENGINE, scope: captured.targetType,
       paragraphCount: captured.paragraphs.length, characters: captured.originalText.length,
@@ -781,22 +848,6 @@
     parts.forEach((p, i) => { out += source.slice(cursor, p.start) + p.open + escapeXml(values[i]) + p.close; cursor = p.end; });
     return out + source.slice(cursor);
   }
-  function promptFor(captured) {
-    const input = {
-      format: ENGINE,
-      scope: captured.targetType,
-      paragraphCount: captured.paragraphs.length,
-      paragraphs: exposedParagraphs(captured)
-    };
-    // The project instructions hold the permanent editing and response contract.
-    // This message carries only the live Word data for the already-selected task.
-    return [
-      "<WORD_WORKSPACE_DATA>",
-      JSON.stringify(input),
-      "</WORD_WORKSPACE_DATA>"
-    ].join("\n");
-  }
-
   function makeRevision(captured, plan, instruction) {
     const workspace = {
       engine: ENGINE,
@@ -850,17 +901,50 @@
     }
     if (!bridge || typeof bridge.preparePrompt !== "function") error("موصل ChatGPT غير جاهز.");
     if (!String(settings.wordChatId || "").trim()) error("تعذر تحديد محادثة Word المرتبطة بطلب التحرير.");
-    const prompt = promptFor(captured);
-    if (typeof TextEncoder !== "undefined" && new TextEncoder().encode(prompt).byteLength > 1990000) {
-      error("تجاوزت بيانات المستند الحد الآمن للوسيط؛ لم يُقتطع النص ولم يُرسل.");
+    let delivery = settings.contextDelivery || null;
+    if (!delivery) {
+      const context = await buildDocumentContext(captured);
+      delivery = {
+        context,
+        prompt: buildDocumentContextReference(context, "attached"),
+        attachment: { fileName: context.fileName, mimeType: context.mimeType, content: context.content }
+      };
     }
-    if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT المستند كاملًا ويعد خطة تحرير موحدة..." });
-    const response = await bridge.preparePrompt(prompt, {
-      wordChatId: String(settings.wordChatId), onProgress: settings.onProgress
+    const prompt = String(delivery.prompt || "");
+    if (!prompt) error("لم تُنشأ رسالة مرجع سياق مستند Word.");
+    if (typeof TextEncoder !== "undefined" && new TextEncoder().encode(prompt).byteLength > 1990000) {
+      error("تجاوزت رسالة مرجع سياق المستند الحد الآمن للوسيط.");
+    }
+    if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT سياق المستند ويعد خطة تحرير موحدة..." });
+    let response = await bridge.preparePrompt(prompt, {
+      wordChatId: String(settings.wordChatId),
+      onProgress: settings.onProgress,
+      attachment: delivery.attachment || null
     });
-    const answer = String(response && response.answer || "").trim();
+    let answer = String(response && response.answer || "").trim();
     if (!answer) error("لم يرجع ChatGPT خطة تحرير قابلة للتحقق.");
+    let responseData = parseJson(answer);
+    if (String(responseData.status || "").toLowerCase() === "context_missing") {
+      if (delivery.delivery !== "reused" || typeof settings.onContextMissing !== "function") {
+        error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المرفق؛ لم تُعتمد أي خطة.");
+      }
+      delivery = await settings.onContextMissing(delivery);
+      response = await bridge.preparePrompt(delivery.prompt, {
+        wordChatId: String(settings.wordChatId),
+        onProgress: settings.onProgress,
+        attachment: delivery.attachment
+      });
+      answer = String(response && response.answer || "").trim();
+      if (!answer) error("لم يرجع ChatGPT خطة بعد إعادة إرفاق سياق Word.");
+      responseData = parseJson(answer);
+      if (String(responseData.status || "").toLowerCase() === "context_missing") {
+        error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+      }
+    }
     const plan = validatePlan(answer, captured);
+    if (typeof settings.onContextConfirmed === "function") {
+      await settings.onContextConfirmed(delivery, response);
+    }
     if (plan.status === "clarify") return { ready: true, answer: plan.question, documentRevision: null, clarified: true };
     const revision = makeRevision(captured, plan, instruction);
     const protectedCount = captured.paragraphs.filter(p => p.locked || p.textLocked || p.deleteLocked).length;
@@ -1302,7 +1386,10 @@
     };
   }
   const api = Object.freeze({
-    engine: ENGINE, capture: capture, extractParagraphXml: extractParagraphXml, buildReadResult: readResult,
+    engine: ENGINE, capture: capture, extractParagraphXml: extractParagraphXml,
+    buildDocumentContext: buildDocumentContext,
+    buildDocumentContextReference: buildDocumentContextReference,
+    buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
     validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
     buildParagraphInsertionPackage: buildParagraphInsertionPackage,

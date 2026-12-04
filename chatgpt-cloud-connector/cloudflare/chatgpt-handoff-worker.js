@@ -200,6 +200,25 @@ export default {
     const path = url.pathname;
     const now = Date.now();
 
+    const sessionMatch = path.match(/^\/v1\/sessions\/([^/]+)$/);
+    if (request.method === "GET" && sessionMatch) {
+      let wordChatId = "";
+      try { wordChatId = decodeURIComponent(sessionMatch[1]).trim(); }
+      catch (_) { return json({ error: "Invalid Word chat ID" }, 400, origin); }
+      if (!wordChatId || wordChatId.length > 128) {
+        return json({ error: "Invalid Word chat ID" }, 400, origin);
+      }
+      await ensureSessionTables(env.DB);
+      const row = await env.DB.prepare(
+        "SELECT conversation_url,updated_at FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
+      ).bind(wordChatId).first();
+      return json({
+        wordChatId,
+        conversationUrl: String(row && row.conversation_url || ""),
+        updatedAt: Number(row && row.updated_at || 0)
+      }, 200, origin);
+    }
+
     if (request.method === "GET" && path === "/v1/status") {
       await ensurePresenceTable(env.DB);
       const row = await env.DB.prepare(
@@ -520,7 +539,21 @@ export default {
           "SELECT answer FROM chatgpt_handoff_results WHERE id=?"
         ).bind(jobMatch[1]).first();
         const answer = String(result && result.answer || partialAnswer);
-        return json({ ...job, answer, partialAnswer: answer, progress: "اكتملت إجابة ChatGPT." }, 200, origin);
+        await ensureSessionTables(env.DB);
+        const context = await env.DB.prepare(
+          "SELECT word_chat_id FROM chatgpt_handoff_job_context WHERE job_id=?"
+        ).bind(jobMatch[1]).first();
+        const wordChatId = String(context && context.word_chat_id || "");
+        const session = wordChatId ? await env.DB.prepare(
+          "SELECT conversation_url FROM chatgpt_handoff_sessions WHERE word_chat_id=?"
+        ).bind(wordChatId).first() : null;
+        return json({
+          ...job,
+          answer,
+          partialAnswer: answer,
+          progress: "اكتملت إجابة ChatGPT.",
+          conversationUrl: String(session && session.conversation_url || "")
+        }, 200, origin);
       }
       return json({ ...job, partialAnswer, progress }, 200, origin);
     }

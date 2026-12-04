@@ -103,6 +103,26 @@
 
   function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
+  async function getSession(wordChatId) {
+    const id = String(wordChatId || "").trim();
+    if (!id || id.length > 128) throw new Error("معرّف محادثة Word غير صالح للتحقق من سياق المستند.");
+    try {
+      const session = await request("/v1/sessions/" + encodeURIComponent(id));
+      return {
+        wordChatId: id,
+        conversationUrl: String(session && session.conversationUrl || "")
+      };
+    } catch (error) {
+      // Older Worker deployments do not expose the session lookup endpoint.
+      // In that case, return an unknown session so callers re-attach the file
+      // rather than risk reusing stale context.
+      if (/not found|http 404/i.test(String(error && error.message || error))) {
+        return { wordChatId: id, conversationUrl: "" };
+      }
+      throw error;
+    }
+  }
+
   async function getStatus() {
     let status = null;
     // Give a newly opened ChatGPT tab time to send its first heartbeat.
@@ -203,7 +223,12 @@
         const answer = String(job.answer || partialAnswer || "").trim();
         if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
         if (onProgress) onProgress({ state, progress: "اكتملت إجابة ChatGPT.", answer });
-        return { ready: true, jobId: accepted.jobId, answer };
+        return {
+          ready: true,
+          jobId: accepted.jobId,
+          answer,
+          conversationUrl: String(job.conversationUrl || "")
+        };
       }
       if (state === "failed") {
         const error = new Error(job.error || "تعذر إرسال السؤال أو استلام إجابة ChatGPT.");
@@ -218,5 +243,5 @@
     throw error;
   }
 
-  root.ChatGPTWordBridge = Object.freeze({ getStatus, preparePrompt });
+  root.ChatGPTWordBridge = Object.freeze({ getStatus, getSession, preparePrompt });
 })(typeof window !== "undefined" ? window : globalThis);
