@@ -236,6 +236,48 @@ async function main() {
   assert.equal(knowledge.documentRevision, null);
   assert.equal(bridgeCalls.length, beforeKnowledgeCalls + 1);
 
+  // New project instructions may return a version-bound plan directly from
+  // a verified reference, without an extra prepare tool round trip.
+  global.ChatGPTWordWorkspace.prepareRevisionFromAnswer = (instruction, captured, answer, versionId) => {
+    const plan = JSON.parse(answer);
+    assert.equal(plan.versionId, versionId);
+    return { ready: true, answer: "معاينة مباشرة", documentRevision: { engine: captured.engine, status: "ready" } };
+  };
+  const cached = JSON.parse(storage.get("RESEARCHTOOLS_WORD_CONTEXT_CACHE_V1"))["word-chat-reuse-1"];
+  const directPlan = JSON.stringify({
+    status: "ready", versionId: cached.versionId,
+    paragraphs: [{ paragraphId: "p00001", text: "تحرير مباشر" }], deletedParagraphIds: []
+  });
+  const callsBeforeDirect = bridgeCalls.length;
+  answers.push(directPlan);
+  const direct = await tools.assist("حرر النص مباشرة.", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(direct.answer, "معاينة مباشرة");
+  assert.equal(bridgeCalls.length, callsBeforeDirect + 1);
+  assert.ok(bridgeCalls[callsBeforeDirect].prompt.includes('"delivery":"reused"'));
+  assert.equal(bridgeCalls[callsBeforeDirect].options.attachment, null);
+
+  // The missing-context response reattaches the file once, retaining the question.
+  const callsBeforeRetry = bridgeCalls.length;
+  answers.push(JSON.stringify({ status: "context_missing" }), directPlan);
+  const directRecovered = await tools.assist("حرر النص مجددًا.", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(directRecovered.answer, "معاينة مباشرة");
+  assert.equal(bridgeCalls.length, callsBeforeRetry + 2);
+  assert.ok(bridgeCalls[callsBeforeRetry + 1].prompt.includes("حرر النص مجددًا."));
+  assert.ok(bridgeCalls[callsBeforeRetry + 1].options.attachment);
+
+  answers.push(directPlan.replace(cached.versionId, "wrong-version"));
+  await assert.rejects(() => tools.assist("اختبر نسخة قديمة.", { wordChatId: "word-chat-reuse-1" }),
+    /لا تطابق نسخة المستند والمحادثة/);
+
+  // A changed document must not be sent automatically in a knowledge request,
+  // nor be represented by the old cached version reference.
+  currentText = "مستند تغير بعد آخر طلب.";
+  answers.push("<FINAL>إجابة معرفية.</FINAL>");
+  const beforeChanged = bridgeCalls.length;
+  await tools.assist("ما معنى الاستصحاب؟", { wordChatId: "word-chat-reuse-1" });
+  assert.equal(bridgeCalls[beforeChanged].prompt, "ما معنى الاستصحاب؟");
+  assert.equal(bridgeCalls[beforeChanged].options.attachment, null);
+
   process.stdout.write("Persistent Word document context reuse tests passed.\n");
 }
 
