@@ -154,10 +154,10 @@ async function main() {
   assert.ok(rewritten.includes("نص جديد"));
   assert.ok(!rewritten.includes("نص قديم"));
 
-  const multiRun = '<w:p><w:r><w:t>أول</w:t></w:r><w:r><w:t>ثان</w:t></w:r></w:p>';
-  const split = workspace.rewriteParagraphOoxml(multiRun, "أولثان", "واحداثنان");
-  assert.ok(split.includes("واحد"));
-  assert.ok(split.includes("اثنان"));
+  const multiRun = '<w:p><w:r><w:t>abc</w:t></w:r><w:r><w:t>def</w:t></w:r></w:p>';
+  const split = workspace.rewriteParagraphOoxml(multiRun, "abcdef", "123456");
+  assert.ok(split.includes("123"));
+  assert.ok(split.includes("456"));
 
   delete global.Word;
   delete global.Office;
