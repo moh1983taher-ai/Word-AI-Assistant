@@ -189,6 +189,8 @@ async function main() {
   assert.equal(bridgeCalls[5].options.attachment, null);
   assert.ok(bridgeCalls[6].options.attachment.content.includes("مادة خام من المستند."));
   assert.ok(bridgeCalls[6].prompt.includes('"delivery":"attached"'));
+  assert.ok(bridgeCalls[6].prompt.includes("<WORD_TOOL_RESULT>"));
+  assert.ok(bridgeCalls[6].prompt.includes('"tool":"read_document"'));
 
   // A changed Word snapshot produces a new version and explicitly supersedes
   // the previously attached one.
