@@ -21964,7 +21964,7 @@ function renderChat() {
                     const revisionNotice = document.createElement("div");
                     revisionNotice.className = "document-revision-protection-note";
                     revisionNotice.textContent = "استُثنيت " + protectedParagraphCount +
-                        " فقرة تحتوي على تغييرات متعقبة سابقة من التدقيق حفاظًا عليها.";
+                        " فقرة أو عنصرًا محميًا حفاظًا على سلامة بنيته.";
                     revisionNotice.style.marginTop = "8px";
                     revisionNotice.style.fontSize = "12px";
                     revisionNotice.style.lineHeight = "1.6";
@@ -22288,7 +22288,9 @@ function renderChat() {
                     applyButton.disabled = true;
                     applyButton.textContent = "جارٍ تطبيق التعديلات...";
                     try {
-                        const result = await window.DocumentRevision.applyWorkspace(msg.documentRevision);
+                        const result = msg.documentRevision.engine === "chatgpt-word-workspace-v1"
+                            ? await window.ChatGPTWordWorkspace.applyRevision(msg.documentRevision)
+                            : await window.DocumentRevision.applyWorkspace(msg.documentRevision);
                         if (!result || result.applied !== true || Number(result.changedParts) < 1) {
                             applyButton.disabled = true;
                             applyButton.textContent = "لم تُنفذ تغييرات في المستند";
@@ -23449,15 +23451,19 @@ chats.forEach(
                         }
 
                         if (message.documentRevision && typeof message.documentRevision === "object") {
-                            normalizedMessage.documentRevision = {
-                                id: String(message.documentRevision.id || ""),
-                                targetType: message.documentRevision.targetType === "selection" ? "selection" : "document",
-                                originalText: String(message.documentRevision.originalText || ""),
-                                text: String(message.documentRevision.text || ""),
-                                mode: String(message.documentRevision.mode || "combined"),
-                                status: message.documentRevision.status === "ready" ? "ready" : "",
-                                applied: Boolean(message.documentRevision.applied)
-                            };
+                            if (message.documentRevision.engine === "chatgpt-word-workspace-v1") {
+                                normalizedMessage.documentRevision = JSON.parse(JSON.stringify(message.documentRevision));
+                            } else {
+                                normalizedMessage.documentRevision = {
+                                    id: String(message.documentRevision.id || ""),
+                                    targetType: message.documentRevision.targetType === "selection" ? "selection" : "document",
+                                    originalText: String(message.documentRevision.originalText || ""),
+                                    text: String(message.documentRevision.text || ""),
+                                    mode: String(message.documentRevision.mode || "combined"),
+                                    status: message.documentRevision.status === "ready" ? "ready" : "",
+                                    applied: Boolean(message.documentRevision.applied)
+                                };
+                            }
                         }
 
                         // =================================================

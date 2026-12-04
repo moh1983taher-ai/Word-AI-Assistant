@@ -1,0 +1,406 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const workspace = require(path.join(__dirname, "..", "src", "taskpane", "chatgpt-word-workspace.js"));
+
+function xml(textValue, extra) {
+  return '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    '<w:r><w:t>' + String(textValue).replace(/&/g, "&amp;").replace(/</g, "&lt;") +
+    '</w:t></w:r>' + (extra || "") + '</w:p>';
+}
+
+function wrappedXml(value, extra) {
+  return '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<w:body><w:p><w:r><w:t>' + String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;") +
+    '</w:t></w:r>' + (extra || "") + '</w:p></w:body></w:document>';
+}
+
+function mockParagraph(value, extra) {
+  const item = {
+    text: value,
+    tableNestingLevel: 0,
+    load() { return this; },
+    getRange() {
+      return {
+        getOoxml() { return { value: wrappedXml(value, extra) }; },
+        insertOoxml() {},
+        insertText() {}
+      };
+    },
+    delete() {},
+    insertParagraph() {}
+  };
+  return item;
+}
+
+function collection(items) {
+  return { items: items, load() { return this; } };
+}
+
+async function testCapture() {
+  const paragraphs = [
+    mockParagraph("عنوان البحث"),
+    mockParagraph("الفقرة الأولى."),
+    mockParagraph("الفقرة الثانية.")
+  ];
+  const selectionParagraphs = paragraphs.slice(1, 3);
+  const selection = {
+    text: "الفقرة الأولى.\rالفقرة الثانية.\r",
+    paragraphs: collection(selectionParagraphs),
+    load() { return this; }
+  };
+  global.Office = {
+    context: {
+      requirements: { isSetSupported: () => true }
+    }
+  };
+  global.Word = {
+    run: async callback => callback({
+      document: {
+        body: { paragraphs: collection(paragraphs) },
+        getSelection: () => selection
+      },
+      sync: async () => {}
+    })
+  };
+
+  const whole = await workspace.capture({ scope: "document" });
+  assert.equal(whole.engine, "chatgpt-word-workspace-v1");
+  assert.equal(whole.targetType, "document");
+  assert.equal(whole.paragraphs.length, 3);
+  assert.ok(whole.paragraphs[0].ooxml.startsWith("<w:p"));
+  assert.ok(whole.paragraphs[0].ooxml.includes("xmlns:w"));
+  assert.equal(whole.originalText, "عنوان البحث\rالفقرة الأولى.\rالفقرة الثانية.");
+
+  const selected = await workspace.capture({ scope: "selection" });
+  assert.equal(selected.targetType, "selection");
+  assert.equal(selected.targetStartIndex, 1);
+  assert.equal(selected.paragraphs.length, 2);
+  assert.equal(selected.paragraphs[0].id, "p00002");
+}
+
+function sampleCapture() {
+  const p1 = { id: "p00001", targetIndex: 0, text: "عنوان", ooxml: xml("عنوان"), locked: false, textLocked: false, deleteLocked: false, lockReason: "", tableNestingLevel: 0 };
+  const p2 = { id: "p00002", targetIndex: 1, text: "فقرة أصلية", ooxml: xml("فقرة أصلية"), locked: false, textLocked: false, deleteLocked: false, lockReason: "", tableNestingLevel: 0 };
+  const p3 = { id: "p00003", targetIndex: 2, text: "نص مكرر", ooxml: xml("نص مكرر"), locked: false, textLocked: false, deleteLocked: false, lockReason: "", tableNestingLevel: 0 };
+  return {
+    engine: "chatgpt-word-workspace-v1",
+    targetType: "document",
+    paragraphs: [p1, p2, p3],
+    documentParagraphs: [p1, p2, p3],
+    originalText: "عنوان\rفقرة أصلية\rنص مكرر",
+    targetStartIndex: 0,
+    targetCount: 3
+  };
+}
+
+function makeApplyParagraph(value, state, extra) {
+  const paragraph = {
+    currentText: value,
+    extra: extra || "",
+    tableNestingLevel: 0,
+    load() { return this; },
+    track() { return this; },
+    getRange() {
+      const range = {
+        load() { return this; },
+        getOoxml() { return { value: wrappedXml(paragraph.currentText, paragraph.extra) }; },
+        insertOoxml(markup, location) {
+          const found = Array.from(String(markup).matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+            .map(match => match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
+            .join("");
+          if (location === "Replace") {
+            paragraph.currentText = found;
+            paragraph.extra = "";
+            return paragraph.getRange();
+          }
+          const inserted = makeApplyParagraph(found, state);
+          const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
+          state.items.splice(position, 0, inserted);
+          return inserted.getRange();
+        },
+        delete() {
+          const index = state.items.indexOf(paragraph);
+          if (index >= 0) state.items.splice(index, 1);
+        }
+      };
+      Object.defineProperty(range, "text", { get() { return paragraph.currentText; } });
+      return range;
+    },
+    insertParagraph(nextText, location) {
+      const inserted = makeApplyParagraph(nextText, state);
+      const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
+      state.items.splice(position, 0, inserted);
+      return inserted;
+    },
+    delete() {
+      const index = state.items.indexOf(paragraph);
+      if (index >= 0) state.items.splice(index, 1);
+    }
+  };
+  Object.defineProperty(paragraph, "text", { get() { return paragraph.currentText; } });
+  return paragraph;
+}
+
+async function testApplyAroundFixedFootnoteAnchor() {
+  const state = { items: [] };
+  state.items = [
+    makeApplyParagraph("الفقرة الأولى.", state),
+    makeApplyParagraph("فقرة ذات حاشية.", state, '<w:r><w:footnoteReference w:id="1"/></w:r>'),
+    makeApplyParagraph("الفقرة الأخيرة.", state)
+  ];
+  const body = {};
+  Object.defineProperty(body, "paragraphs", {
+    get() {
+      return {
+        get items() { return state.items; },
+        load() { return this; }
+      };
+    }
+  });
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: { body: body, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs[1].locked, true);
+  assert.equal(captured.paragraphs[1].textLocked, true);
+  assert.equal(captured.paragraphs[1].deleteLocked, true);
+
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[0].id },
+          { paragraphId: captured.paragraphs[1].id },
+          { newParagraphId: "new-after-footnote", text: "فقرة أضيفت بعد موضع الحاشية." },
+          { paragraphId: captured.paragraphs[2].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "أضف فقرة توضيحية بعد الفقرة ذات الحاشية.",
+    captured,
+    { wordChatId: "workspace-apply-test" }
+  );
+  assert.equal(prepared.documentRevision.engine, "chatgpt-word-workspace-v1");
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(state.items.map(item => item.text), [
+    "الفقرة الأولى.",
+    "فقرة ذات حاشية.",
+    "فقرة أضيفت بعد موضع الحاشية.",
+    "الفقرة الأخيرة."
+  ]);
+
+  const moveState = { items: [] };
+  moveState.items = [
+    makeApplyParagraph("المقدمة.", moveState),
+    makeApplyParagraph("فقرة ستُحذف.", moveState),
+    makeApplyParagraph("الخاتمة.", moveState)
+  ];
+  const moveBody = {};
+  Object.defineProperty(moveBody, "paragraphs", {
+    get() {
+      return {
+        get items() { return moveState.items; },
+        load() { return this; }
+      };
+    }
+  });
+  global.Word = {
+    run: async callback => callback({
+      document: { body: moveBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const moveCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: moveCapture.paragraphs[2].id },
+          { paragraphId: moveCapture.paragraphs[0].id }
+        ],
+        deletedParagraphIds: [moveCapture.paragraphs[1].id]
+      })
+    })
+  };
+  const movePrepared = await workspace.prepareRevision(
+    "قدّم الخاتمة واحذف الفقرة المكررة.",
+    moveCapture,
+    { wordChatId: "workspace-move-test" }
+  );
+  assert.equal(movePrepared.documentRevision.movedParagraphCount, 1);
+  assert.equal(movePrepared.documentRevision.deletedParagraphCount, 1);
+  const moveApplied = await workspace.applyRevision(movePrepared.documentRevision);
+  assert.equal(moveApplied.applied, true);
+  assert.deepEqual(moveState.items.map(item => item.text), ["الخاتمة.", "المقدمة."]);
+
+  const deleteState = { items: [] };
+  deleteState.items = [
+    makeApplyParagraph("تبقى الأولى.", deleteState),
+    makeApplyParagraph("تحذف الثانية.", deleteState),
+    makeApplyParagraph("تبقى الثالثة.", deleteState)
+  ];
+  const deleteBody = {};
+  Object.defineProperty(deleteBody, "paragraphs", {
+    get() {
+      return {
+        get items() { return deleteState.items; },
+        load() { return this; }
+      };
+    }
+  });
+  global.Word = {
+    run: async callback => callback({
+      document: { body: deleteBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const deleteCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: deleteCapture.paragraphs[0].id },
+          { paragraphId: deleteCapture.paragraphs[2].id }
+        ],
+        deletedParagraphIds: [deleteCapture.paragraphs[1].id]
+      })
+    })
+  };
+  const deletePrepared = await workspace.prepareRevision(
+    "احذف الفقرة الثانية وحدها.",
+    deleteCapture,
+    { wordChatId: "workspace-delete-test" }
+  );
+  const deleteApplied = await workspace.applyRevision(deletePrepared.documentRevision);
+  assert.equal(deleteApplied.applied, true);
+  assert.deepEqual(deleteState.items.map(item => item.text), ["تبقى الأولى.", "تبقى الثالثة."]);
+
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
+async function main() {
+  await testCapture();
+  await testApplyAroundFixedFootnoteAnchor();
+
+  const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
+  const standalone = workspace.extractParagraphXml(wrapped);
+  assert.equal(standalone.length, 1);
+  assert.ok(standalone[0].startsWith("<w:p"));
+  assert.ok(standalone[0].includes('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'));
+  assert.ok(standalone[0].includes('xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'));
+
+  const capture = sampleCapture();
+  const plan = {
+    status: "ready",
+    paragraphs: [
+      { paragraphId: "p00001", text: "عنوان محرر" },
+      { newParagraphId: "new-intro", text: "مقدمة مضافة." },
+      { paragraphId: "p00002" }
+    ],
+    deletedParagraphIds: ["p00003"]
+  };
+  const validated = workspace.validatePlan(JSON.stringify(plan), capture);
+  assert.equal(validated.structureChanged, true);
+  assert.equal(validated.insertedParagraphCount, 1);
+  assert.equal(validated.deletedParagraphCount, 1);
+  assert.equal(validated.textChangedParagraphCount, 1);
+  assert.equal(validated.paragraphs[1].isNew, true);
+  assert.deepEqual(validated.deletedParagraphs.map(x => x.paragraphId), ["p00003"]);
+
+  const clarification = workspace.validatePlan(
+    JSON.stringify({ status: "clarify", question: "أي القسمين تقصد؟" }),
+    capture
+  );
+  assert.equal(clarification.status, "clarify");
+
+  const fixedAnchorCapture = sampleCapture();
+  fixedAnchorCapture.paragraphs[1].locked = true;
+  fixedAnchorCapture.paragraphs[1].textLocked = true;
+  fixedAnchorCapture.paragraphs[1].deleteLocked = true;
+  const insertedAfterFixedAnchor = workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [
+      { paragraphId: "p00001" },
+      { paragraphId: "p00002" },
+      { newParagraphId: "new-after-protected", text: "فقرة مضافة بعد الموضع المحمي." },
+      { paragraphId: "p00003" }
+    ],
+    deletedParagraphIds: []
+  }), fixedAnchorCapture);
+  assert.equal(insertedAfterFixedAnchor.status, "ready");
+  assert.equal(insertedAfterFixedAnchor.structureChanged, true);
+  assert.equal(insertedAfterFixedAnchor.movedParagraphCount, 0);
+  assert.equal(insertedAfterFixedAnchor.paragraphs[1].paragraphId, "p00002");
+
+
+  assert.throws(() => workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [{ paragraphId: "p00001" }, { paragraphId: "p00001" }, { paragraphId: "p00003" }],
+    deletedParagraphIds: ["p00002"]
+  }), capture), /تكرر معرّف الفقرة/);
+
+  const lockedCapture = sampleCapture();
+  lockedCapture.paragraphs[1].locked = true;
+  assert.throws(() => workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [{ paragraphId: "p00002" }, { paragraphId: "p00001" }, { paragraphId: "p00003" }],
+    deletedParagraphIds: []
+  }), lockedCapture), /فقرة ثابتة الحماية/);
+
+  const deleteLockedCapture = sampleCapture();
+  deleteLockedCapture.paragraphs[2].deleteLocked = true;
+  assert.throws(() => workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [{ paragraphId: "p00001" }, { paragraphId: "p00002" }],
+    deletedParagraphIds: ["p00003"]
+  }), deleteLockedCapture), /لا يجوز حذف الفقرة المقيدة/);
+
+  const textLockedCapture = sampleCapture();
+  textLockedCapture.paragraphs[1].textLocked = true;
+  assert.throws(() => workspace.validatePlan(JSON.stringify({
+    status: "ready",
+    paragraphs: [
+      { paragraphId: "p00001" },
+      { paragraphId: "p00002", text: "صياغة مختلفة" },
+      { paragraphId: "p00003" }
+    ],
+    deletedParagraphIds: []
+  }), textLockedCapture), /فقرة محمية/);
+
+  const xmlSource = xml("نص قديم");
+  const rewritten = workspace.rewriteParagraphOoxml(xmlSource, "نص قديم", "نص جديد");
+  assert.ok(rewritten.includes("نص جديد"));
+  assert.ok(!rewritten.includes("نص قديم"));
+
+  const multiRun = '<w:p><w:r><w:t>abc</w:t></w:r><w:r><w:t>def</w:t></w:r></w:p>';
+  const split = workspace.rewriteParagraphOoxml(multiRun, "abcdef", "123456");
+  assert.ok(split.includes("123"));
+  assert.ok(split.includes("456"));
+
+  delete global.Word;
+  delete global.Office;
+  process.stdout.write("Independent ChatGPT Word workspace tests passed.\n");
+}
+
+main().catch(error => {
+  process.stderr.write(String(error && error.stack || error) + "\n");
+  process.exitCode = 1;
+});
