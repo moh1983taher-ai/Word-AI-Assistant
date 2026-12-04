@@ -17,6 +17,30 @@ function wrappedXml(value, extra) {
     '</w:t></w:r>' + (extra || "") + '</w:p></w:body></w:document>';
 }
 
+function officePackageXml(value, extra, paragraphProperties, state) {
+  const text = String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let paragraphOpen = "<w:p";
+  if (state && state.snapshotRsid) {
+    paragraphOpen += ' w:rsidR="' + state.snapshotRsid +
+      '" w14:paraId="' + String(state.snapshotParaId || state.snapshotRsid) +
+      '" xmlns:w14="urn:word14"';
+  }
+  paragraphOpen += ">";
+  const paragraph = paragraphOpen + (paragraphProperties || "") +
+    "<w:r><w:t>" + text + "</w:t></w:r>" + (extra || "") + "</w:p>";
+  return '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+    '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">' +
+      '<pkg:xmlData><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships></pkg:xmlData>' +
+    '</pkg:part>' +
+    '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">' +
+      '<pkg:xmlData><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+        '<w:body>' + paragraph + '</w:body></w:document></pkg:xmlData>' +
+    '</pkg:part>' +
+  '</pkg:package>';
+}
+
 function mockParagraph(value, extra) {
   const item = {
     text: value,
@@ -265,30 +289,30 @@ function makeApplyParagraph(value, state, extra) {
       const range = {
         load() { return this; },
         getOoxml() {
-          let markup = wrappedXml(paragraph.currentText, paragraph.extra);
-          if (paragraph.paragraphProperties) {
-            markup = markup.replace("<w:p>", "<w:p>" + paragraph.paragraphProperties);
-          }
-          if (state && state.snapshotRsid) {
-            markup = markup.replace(
-              "<w:p>",
-              '<w:p w:rsidR="' + state.snapshotRsid +
-                '" w14:paraId="' + String(state.snapshotParaId || state.snapshotRsid) +
-                '" xmlns:w14="urn:word14">'
-            );
-          }
-          return { value: markup };
+          return {
+            value: officePackageXml(
+              paragraph.currentText,
+              paragraph.extra,
+              paragraph.paragraphProperties,
+              state
+            )
+          };
         },
         insertOoxml(markup, location) {
-          const found = Array.from(String(markup).matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+          const packageText = String(markup || "");
+          if (state) {
+            state.insertedOoxml = state.insertedOoxml || [];
+            state.insertedOoxml.push(packageText);
+          }
+          const found = Array.from(packageText.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
             .map(match => match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
             .join("");
           if (location === "Replace") {
             paragraph.currentText = found;
-            paragraph.extra = "";
+            paragraph.extra = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
             return paragraph.getRange();
           }
-          const preservedFootnotes = (String(markup).match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
+          const preservedFootnotes = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
           const inserted = makeApplyParagraph(found, state, preservedFootnotes);
           const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
           state.items.splice(position, 0, inserted);
