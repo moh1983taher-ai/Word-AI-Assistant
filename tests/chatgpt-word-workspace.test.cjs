@@ -395,6 +395,11 @@ async function testApplyAroundFixedFootnoteAnchor() {
   const applied = await workspace.applyRevision(prepared.documentRevision);
   assert.equal(applied.applied, true);
   assert.equal(state.collectionTracked, true);
+  assert.ok(state.insertedOoxml && state.insertedOoxml.length > 0);
+  state.insertedOoxml.forEach(markup => {
+    assert.match(markup, /^<pkg:package\b/);
+    assert.match(markup, /pkg:name="\/word\/document\.xml"/);
+  });
   assert.deepEqual(state.items.map(item => item.text), [
     "الفقرة الأولى.",
     "فقرة ذات حاشية.",
@@ -649,6 +654,9 @@ async function testSnapshotComparisonUsesStableWordMarkup() {
   const proofingApplied = await workspace.applyRevision(proofingPrepared.documentRevision);
   assert.equal(proofingApplied.applied, true);
   assert.equal(proofingState.items[1].text, "فقرة ثانية معدلة.");
+  assert.equal(proofingState.insertedOoxml.length, 1);
+  assert.match(proofingState.insertedOoxml[0], /^<pkg:package\b/);
+  assert.match(proofingState.insertedOoxml[0], /<w:document\b[\s\S]*?<w:p\b/);
 
   const formattingState = { items: [] };
   formattingState.items = [
