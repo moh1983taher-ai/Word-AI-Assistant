@@ -24,6 +24,21 @@
     return contentRange.insertText(String(value == null ? "" : value), "Replace");
   }
 
+  // Apply revision highlighting only to the text content, never to the
+  // paragraph mark or to unchanged paragraphs.
+  const REVISION_TEXT_COLOR = "#FF0000";
+  function setParagraphContentColor(paragraph, color) {
+    if (!paragraph || typeof paragraph.getRange !== "function") {
+      error("لا يستطيع Word الوصول إلى النص المعدّل لتنسيقه.");
+    }
+    const contentRange = paragraph.getRange("Content");
+    if (!contentRange || !contentRange.font) {
+      error("لا يدعم Word تنسيق النص المعدّل دون تغيير بقية المستند.");
+    }
+    contentRange.font.color = color;
+    return contentRange;
+  }
+
   function text(value) { return String(value == null ? "" : value).replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
   function rangeText(value) { return String(value || "").replace(/\r\n?/g, "\n").replace(/\n+$/g, ""); }
 
@@ -930,6 +945,16 @@
             failure.changedParts = changedParts;
             throw failure;
           }
+          try {
+            updates.forEach(item => setParagraphContentColor(item.paragraph, REVISION_TEXT_COLOR));
+            await context.sync();
+          } catch (formatError) {
+            const failure = new Error("طُبقت إعادة الصياغة، لكن تعذر تلوين النص المعدّل بالأحمر: " +
+              String(formatError && formatError.message || formatError));
+            failure.partialApply = true;
+            failure.changedParts = changedParts;
+            throw failure;
+          }
           return;
         }
 
@@ -1083,6 +1108,32 @@
           failure.partialApply = true;
           failure.changedParts = changedParts;
           throw failure;
+        }
+
+        // Mark only genuinely new or rewritten paragraph contents in red.
+        // Unchanged paragraphs retain their original formatting, including
+        // paragraphs moved through OOXML.
+        const changedFinalIndexes = [];
+        final.forEach((item, index) => {
+          const original = item.isNew ? null : sourceById.get(item.paragraphId).data;
+          if (item.isNew || !original || item.text !== original.text) {
+            changedFinalIndexes.push(index);
+          }
+        });
+        if (changedFinalIndexes.length) {
+          try {
+            changedFinalIndexes.forEach(index => {
+              const paragraph = verifyItems[start + index];
+              setParagraphContentColor(paragraph, REVISION_TEXT_COLOR);
+            });
+            await context.sync();
+          } catch (formatError) {
+            const failure = new Error("اكتمل إدراج النصوص والتحقق منها، لكن تعذر تلوين النصوص الجديدة أو المعاد صياغتها بالأحمر: " +
+              String(formatError && formatError.message || formatError));
+            failure.partialApply = true;
+            failure.changedParts = changedParts;
+            throw failure;
+          }
         }
       });
     } catch (failure) {
