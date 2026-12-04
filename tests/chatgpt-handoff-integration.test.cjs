@@ -34,7 +34,18 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.13");
+assert.equal(manifest.version, "0.4.14");
+assert.ok(manifest.permissions.includes("alarms"));
+assert.ok(!manifest.permissions.includes("debugger"));
+assert.ok(!manifest.permissions.includes("clipboardWrite"));
+has(background, 'periodInMinutes: 0.5');
+has(background, 'autoDiscardable: false');
+has(background, "CHATGPT_HANDOFF_BACKGROUND_WAKE");
+has(contentScript, "CHATGPT_HANDOFF_BACKGROUND_WAKE");
+has(contentScript, "backgroundChecks.add(check)");
+lacks(background, "chrome.windows.update(");
+lacks(background, "active: true");
+lacks(contentScript, 'document.execCommand("selectAll"');
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -548,6 +559,7 @@ async function testNativeTextPaste() {
   }
   const context = {
     DataTransfer, ClipboardEvent,
+    document: { hidden: true, hasFocus: () => false },
     findComposer: () => editor,
     composerDraft: () => draft,
     composerTextAttachmentLabels: () => labels,
@@ -564,6 +576,10 @@ async function testNativeTextPaste() {
   assert.equal(pasted.getData("text/plain"), prompt);
   assert.equal(pasted.files.length, 0);
   assert.equal(fallbackCalls, 0);
+  // Even a short prompt uses text paste in an unfocused page.
+  draft = "";
+  assert.equal((await context.fill(editor, "سؤال قصير")).mode, "text");
+  assert.equal(pasted.getData("text/plain"), "سؤال قصير");
   behavior = "card"; draft = ""; labels = [];
   assert.equal((await context.fill(editor, prompt)).mode, "native_text");
   assert.equal(fallbackCalls, 0);
@@ -575,7 +591,133 @@ async function testNativeTextPaste() {
   assert.equal(fallbackCalls, 1);
 }
 
-testNativeTextPaste().then(testResultAcknowledgement).then(() => {
+async function testBackgroundScheduler() {
+  const vm = require("node:vm");
+  const calls = [], saved = {}, listeners = {};
+  const tabs = [
+    { id: 1, url: "https://chatgpt.com/g/g-p-test/project", active: false, autoDiscardable: true },
+    { id: 2, url: "https://chatgpt.com/c/frozen", frozen: true, autoDiscardable: true },
+    { id: 3, url: "https://example.com/", active: true, autoDiscardable: true },
+    { id: 4, url: "https://chatgpt.com/c/discarded", discarded: true, autoDiscardable: true },
+    { id: 5, url: "https://chatgpt.com/c/other", autoDiscardable: false }
+  ];
+  let alarm = null, fastTimer = null;
+  const event = name => ({ addListener: fn => { listeners[name] = fn; } });
+  const sandbox = {
+    URL, setTimeout, clearTimeout,
+    setInterval(fn, ms) { assert.equal(ms, 5000); fastTimer = fn; return 123; },
+    clearInterval() { fastTimer = null; },
+    console: { info() {}, warn() {} },
+    chrome: {
+      storage: {
+        local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) },
+        session: {
+          get: async key => ({ [key]: saved[key] }),
+          set: async obj => Object.assign(saved, obj)
+        },
+        onChanged: event("storage")
+      },
+      runtime: { onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup") },
+      alarms: {
+        get: async () => alarm,
+        create: async (name, info) => { alarm = { name, ...info }; },
+        onAlarm: event("alarm")
+      },
+      tabs: {
+        query: async () => tabs,
+        get: async id => tabs.find(tab => tab.id === id),
+        sendMessage: async (id, message, options) => {
+          assert.equal(message.type, "CHATGPT_HANDOFF_BACKGROUND_WAKE");
+          assert.equal(options.frameId, 0);
+          calls.push({ type: "wake", id });
+          return { received: true, composerReady: true, visibility: "hidden", focused: false };
+        },
+        update: async (id, options) => {
+          calls.push({ type: "update", id, options });
+          assert.deepEqual(Object.keys(options), ["autoDiscardable"]);
+          Object.assign(tabs.find(tab => tab.id === id), options);
+        },
+        onUpdated: event("updated"), onRemoved: event("removed")
+      }
+    }
+  };
+  vm.runInNewContext(background + "\nthis.waiting = () => wakeInFlight; this.protection = () => protectionQueue;", sandbox);
+  async function drain() {
+    for (let i = 0; i < 100 && sandbox.waiting(); i++) await new Promise(resolve => setImmediate(resolve));
+    await sandbox.protection();
+    assert.equal(sandbox.waiting(), false);
+  }
+  await drain();
+  assert.equal(alarm.periodInMinutes, 0.5);
+  assert.ok(fastTimer);
+  assert.deepEqual(calls.filter(c => c.type === "wake").map(c => c.id), [1, 5]);
+  assert.equal(tabs[0].autoDiscardable, false);
+  assert.equal(tabs[4].autoDiscardable, false, "Respect existing user setting");
+  assert.deepEqual(calls.filter(c => c.type === "update").map(c => c.id), [1]);
+  // Alarm wakes the hidden page even if its own interval has stopped.
+  calls.length = 0;
+  listeners.alarm(alarm);
+  await drain();
+  assert.deepEqual(calls.filter(c => c.type === "wake").map(c => c.id), [1, 5]);
+  assert.equal(calls.filter(c => c.type === "update").length, 0);
+  // No activation, focus, reload or discard. Restore only our own change
+  // when the user navigates the protected tab away from ChatGPT.
+  tabs[0].url = "https://example.com/next";
+  listeners.updated(1, { url: tabs[0].url }, tabs[0]);
+  await drain();
+  assert.equal(tabs[0].autoDiscardable, true);
+  assert.equal(tabs[4].autoDiscardable, false);
+}
+
+function testHiddenPageWakeAndWait() {
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {"),
+    contentScript.indexOf("  // Refresh presence and pending checks after a visibility change or resume."));
+  let listener, heartbeatCalls = 0, polls = 0, checks = 0, reply;
+  const sandbox = {
+    chrome: { runtime: { onMessage: { addListener: fn => { listener = fn; } } } },
+    document: { visibilityState: "hidden", hasFocus: () => false },
+    Date, lastBackgroundWakeAt: 0, busy: false, navigationPending: false,
+    findComposer: () => ({}), wakePendingChecks: () => { checks++; },
+    heartbeat: () => { heartbeatCalls++; }, poll: () => { polls++; }
+  };
+  vm.runInNewContext(source, sandbox);
+  listener({ type: "CHATGPT_HANDOFF_BACKGROUND_WAKE" }, {}, data => { reply = data; });
+  assert.equal(reply.received, true);
+  assert.equal(reply.composerReady, true);
+  assert.equal(reply.focused, false);
+  assert.equal(reply.visibility, "hidden");
+  assert.equal(heartbeatCalls, 1);
+  assert.equal(polls, 1);
+  assert.equal(checks, 1);
+
+  const waitSource = contentScript.slice(contentScript.indexOf("  function waitForCondition("),
+    contentScript.indexOf("  async function downloadTextAttachment("));
+  const pending = new Set();
+  let time = 1000, ready = false, cleaned = false;
+  const waitSandbox = {
+    Date: { now: () => time },
+    MutationObserver: class { observe() {} disconnect() { cleaned = true; } },
+    document: { documentElement: {} },
+    backgroundChecks: pending,
+    setInterval: () => 1,
+    clearInterval: () => {}
+  };
+  vm.runInNewContext(waitSource + "\nthis.wait = waitForCondition;", waitSandbox);
+  const waiting = waitSandbox.wait(() => ready, 10000);
+  assert.equal(pending.size, 1);
+  // No renderer timer fires; an incoming background message drives the check.
+  time += 5000;
+  ready = true;
+  pending.forEach(check => check());
+  return waiting.then(result => {
+    assert.equal(result, true);
+    assert.equal(pending.size, 0);
+    assert.equal(cleaned, true);
+  });
+}
+
+testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundScheduler).then(testHiddenPageWakeAndWait).then(() => {
   console.log("ChatGPT automatic send-and-reply integration tests passed.");
 }).catch(error => {
   console.error(error);
