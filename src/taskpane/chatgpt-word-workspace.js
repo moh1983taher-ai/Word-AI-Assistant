@@ -687,7 +687,7 @@
           changedParts += 1;
         });
 
-        if (changedParts < 1) error("لا توجد تغييرات جديدة لإدراجها.");
+        if (changedParts < 1 && originalIdsToRemove.size < 1) error("لا توجد تغييرات جديدة لإدراجها.");
         mutationStarted = true;
         await context.sync();
 
