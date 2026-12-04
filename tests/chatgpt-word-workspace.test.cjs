@@ -1276,12 +1276,12 @@ async function testReattachesMissingCachedContextOnce() {
     versionId: "context-version-1",
     fileName: "word-document-context-context-version-1.txt",
     mimeType: "text/plain",
-    content: "<WORD_DOCUMENT_CONTEXT>\\n{}\\n</WORD_DOCUMENT_CONTEXT>"
+    content: "<WORD_DOCUMENT_CONTEXT>\n{}\n</WORD_DOCUMENT_CONTEXT>"
   };
   const reused = {
     context,
     delivery: "reused",
-    prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n{}\\n</WORD_DOCUMENT_CONTEXT_REF>",
+    prompt: "<WORD_DOCUMENT_CONTEXT_REF>\n{}\n</WORD_DOCUMENT_CONTEXT_REF>",
     attachment: null
   };
   const result = await workspace.prepareRevision(
@@ -1292,9 +1292,9 @@ async function testReattachesMissingCachedContextOnce() {
       contextDelivery: reused,
       onContextMissing: async delivery => Object.assign({}, delivery, {
         delivery: "attached",
-        prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n" +
+        prompt: "<WORD_DOCUMENT_CONTEXT_REF>\n" +
           JSON.stringify({ delivery: "attached" }) +
-          "\\n</WORD_DOCUMENT_CONTEXT_REF>",
+          "\n</WORD_DOCUMENT_CONTEXT_REF>",
         attachment: {
           fileName: context.fileName,
           mimeType: context.mimeType,
