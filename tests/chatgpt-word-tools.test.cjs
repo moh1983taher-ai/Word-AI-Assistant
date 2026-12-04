@@ -123,6 +123,22 @@ async function main() {
 
   const normal = tools.parseAgentResponse("<FINAL>هذا سؤال معرفي عادي.</FINAL>");
   assert.deepEqual(normal, { type: "final", answer: "هذا سؤال معرفي عادي." });
+  // A real-world reply may contain a prose introduction before its control object.
+  const mixedMissing = 'سأعيد صياغة المستند كاملًا بأسلوب أكاديمي رصين.\n\n{"status":"context_missing"}';
+  assert.deepEqual(tools.parseAgentResponse(mixedMissing), { type: "context_missing" });
+  assert.deepEqual(tools.parseAgentResponse('أحتاج الملف مجددًا.\n' + '~~~json\n{"status":"context_missing"}\n~~~'), { type: "context_missing" });
+  const quotedExample = 'يعني الرمز {"status":"context_missing"} أن السياق غير متاح.';
+  assert.equal(tools.parseAgentResponse(quotedExample).answer, quotedExample);
+  const wrappedExample = '<FINAL>مثال:\n{"status":"context_missing"}\n</FINAL>';
+  assert.equal(tools.parseAgentResponse(wrappedExample).type, "final");
+  assert.deepEqual(tools.parseAgentResponse('أحتاج تحديد النطاق.\n{"status":"clarify","question":"أي فصل تقصد؟"}'),
+    { type: "final", answer: "أي فصل تقصد؟" });
+  const embeddedPlan = JSON.stringify({ status: "ready", versionId: "version-test",
+    paragraphs: [{ paragraphId: "p00001", text: 'نص يحتوي على {قوس} و"اقتباس".' }], deletedParagraphIds: [] }, null, 2);
+  const parsedPlan = tools.parseAgentResponse("أعددت خطة التحرير.\n\n" + embeddedPlan);
+  assert.equal(parsedPlan.type, "revision_plan");
+  assert.equal(parsedPlan.versionId, "version-test");
+  assert.deepEqual(JSON.parse(parsedPlan.answer), JSON.parse(embeddedPlan));
   const initialMessage = tools.initialResearcherPrompt("أعد صياغة المستند");
   assert.equal(initialMessage, "أعد صياغة المستند");
   assert.ok(!initialMessage.includes("prepare_document_revision"));
@@ -258,7 +274,7 @@ async function main() {
 
   // The missing-context response reattaches the file once, retaining the question.
   const callsBeforeRetry = bridgeCalls.length;
-  answers.push(JSON.stringify({ status: "context_missing" }), directPlan);
+  answers.push(mixedMissing, "أعددت الصياغة المطلوبة.\n\n" + directPlan);
   const directRecovered = await tools.assist("حرر النص مجددًا.", { wordChatId: "word-chat-reuse-1" });
   assert.equal(directRecovered.answer, "معاينة مباشرة");
   assert.equal(bridgeCalls.length, callsBeforeRetry + 2);
@@ -278,6 +294,22 @@ async function main() {
   assert.equal(bridgeCalls[beforeChanged].prompt, "ما معنى الاستصحاب؟");
   assert.equal(bridgeCalls[beforeChanged].options.attachment, null);
 
+  // If the model requests missing context before any current reference,
+  // recover by asking it to select a tool, rather than attaching silently.
+  const beforeNoRef = bridgeCalls.length;
+  answers.push(mixedMissing,
+    '<TOOL_CALL>{"name":"read_document","arguments":{"scope":"document"}}</TOOL_CALL>',
+    "<FINAL>قرأت المستند الحالي.</FINAL>");
+  const noRef = await tools.assist("اقرأ المستند.", { wordChatId: "word-chat-new-context" });
+  assert.equal(noRef.answer, "قرأت المستند الحالي.");
+  assert.equal(bridgeCalls.length, beforeNoRef + 3);
+  assert.equal(bridgeCalls[beforeNoRef + 1].options.attachment, null);
+  assert.match(bridgeCalls[beforeNoRef + 1].prompt, /استدعِ أداة Word المناسبة/);
+  assert.ok(bridgeCalls[beforeNoRef + 2].options.attachment.content.includes(currentText));
+
+  answers.push(mixedMissing, mixedMissing);
+  await assert.rejects(() => tools.assist("راجع المستند.", { wordChatId: "word-chat-missing-twice" }),
+    /دون تحديد أداة Word/);
   process.stdout.write("Persistent Word document context reuse tests passed.\n");
 }
 
