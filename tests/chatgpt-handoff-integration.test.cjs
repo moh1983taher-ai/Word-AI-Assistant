@@ -249,6 +249,19 @@ has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
+has(bridge, "async function getSession(wordChatId)");
+has(bridge, "conversationUrl: String(job.conversationUrl || \"\")");
+has(worker, 'const sessionMatch = path.match(/^\\/v1\\/sessions\\/([^/]+)$/)');
+has(worker, "conversationUrl: String(session && session.conversation_url || \"\")");
+has(workspace, 'format: "researchtools-word-context-v1"');
+has(workspace, "async function buildDocumentContext(captured)");
+has(workspace, "function buildDocumentContextReference(context, delivery, replacesVersionId)");
+has(wordTools, "WORD_CONTEXT_CACHE_KEY");
+has(wordTools, "prepareContextDelivery");
+has(wordTools, "confirmContextDelivery");
+has(wordTools, 'attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null');
+has(wordTools, '"delivery":"reused"');
+
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
 has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
 has(bridge, "accepted.wordChatId");
