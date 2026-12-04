@@ -252,6 +252,7 @@
       if (used.has(p.id) === deleted.has(p.id)) error("لم تحدد الخطة مصير الفقرة " + p.id + " مرة واحدة بالضبط.");
       if (deleted.has(p.id) && p.deleteLocked) error("لا يجوز حذف الفقرة المقيدة " + p.id + ".");
     });
+    if (!final.length) error("لا يمكن أن يصبح نطاق التحرير خاليًا من الفقرات.");
     final.forEach((p, index) => {
       if (!p.isNew && p.locked && p.sourceIndex !== index) error("تغيّر موضع فقرة ثابتة الحماية " + p.paragraphId + ".");
     });
@@ -427,6 +428,61 @@
       live.every((p, i) => p.text === saved[i].text && p.ooxml === saved[i].ooxml &&
         p.tableNestingLevel === Number(saved[i].tableNestingLevel || 0));
   }
+  function longestCommonSubsequenceIds(leftValues, rightValues) {
+    const left = Array.isArray(leftValues) ? leftValues : [];
+    const right = Array.isArray(rightValues) ? rightValues : [];
+    if (!left.length || !right.length) return [];
+    const positions = new Map();
+    right.forEach((id, index) => positions.set(id, index));
+    const candidates = [];
+    left.forEach(id => {
+      if (positions.has(id)) candidates.push({ id: id, position: positions.get(id) });
+    });
+    const tails = [], tailIndexes = [], previous = new Array(candidates.length).fill(-1);
+    candidates.forEach((candidate, index) => {
+      let low = 0, high = tails.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (tails[middle] < candidate.position) low = middle + 1;
+        else high = middle;
+      }
+      if (low > 0) previous[index] = tailIndexes[low - 1];
+      tails[low] = candidate.position;
+      tailIndexes[low] = index;
+    });
+    const result = [];
+    let cursor = tailIndexes[tails.length - 1];
+    while (cursor >= 0) {
+      result.push(candidates[cursor].id);
+      cursor = previous[cursor];
+    }
+    return result.reverse();
+  }
+
+  function buildInsertionGaps(finalParagraphs, stableIds, fallbackAnchorId) {
+    const stable = new Set(stableIds);
+    const gaps = [];
+    let pending = [];
+    finalParagraphs.forEach(item => {
+      if (!item.isNew && stable.has(item.paragraphId)) {
+        if (pending.length) {
+          gaps.push({ items: pending, anchorId: item.paragraphId, location: "Before" });
+          pending = [];
+        }
+      } else {
+        pending.push(item);
+      }
+    });
+    if (pending.length) {
+      gaps.push({
+        items: pending,
+        anchorId: stableIds.length ? stableIds[stableIds.length - 1] : fallbackAnchorId,
+        location: stableIds.length ? "After" : "Before"
+      });
+    }
+    return gaps;
+  }
+
   async function applyRevision(revision) {
     if (!revision || revision.engine !== ENGINE || !revision.workspace ||
         revision.workspace.engine !== ENGINE || revision.status !== "ready") {
@@ -434,91 +490,236 @@
     }
     if (revision.applied) return { applied: true, changedParts: 0 };
     requireWord();
+
     const saved = revision.workspace;
-    const docSnapshot = saved.documentParagraphs || [];
-    const source = saved.sourceParagraphs || [];
-    const final = saved.finalParagraphs || [];
-    const start = Number(saved.targetStartIndex), count = Number(saved.targetCount);
-    if (!docSnapshot.length || !source.length || !final.length ||
-        !Number.isInteger(start) || start < 0 || !Number.isInteger(count) || count !== source.length) {
+    const documentSnapshot = Array.isArray(saved.documentParagraphs) ? saved.documentParagraphs : [];
+    const source = Array.isArray(saved.sourceParagraphs) ? saved.sourceParagraphs : [];
+    const final = Array.isArray(saved.finalParagraphs) ? saved.finalParagraphs : [];
+    const start = Number(saved.targetStartIndex);
+    const count = Number(saved.targetCount);
+    if (!documentSnapshot.length || !source.length || !final.length ||
+        !Number.isInteger(start) || start < 0 ||
+        !Number.isInteger(count) || count !== source.length) {
       error("بيانات المعاينة غير مكتملة؛ أعد التقاط المستند ومراجعته.");
     }
-    const expected = docSnapshot.slice(0, start).map(p => p.text)
+
+    const expectedDocumentTexts = documentSnapshot.slice(0, start).map(p => p.text)
       .concat(final.map(p => p.text))
-      .concat(docSnapshot.slice(start + count).map(p => p.text));
-    let changedParts = 0, mutationStarted = false;
+      .concat(documentSnapshot.slice(start + count).map(p => p.text));
+    let changedParts = 0;
+    let mutationStarted = false;
+
     try {
       await Word.run(async context => {
-        const body = context.document.body, collection = body.paragraphs;
+        const body = context.document.body;
+        const collection = body.paragraphs;
         const live = await readParagraphs(context, collection, "المستند قبل التطبيق");
-        if (!sameSnapshot(live, docSnapshot)) error("تغير نص المستند أو تنسيقه منذ إعداد المعاينة؛ أُوقف التطبيق. أعد مراجعته.");
-        const target = Array.from(collection.items || []).slice(start, start + count);
+        if (!sameSnapshot(live, documentSnapshot)) {
+          error("تغير نص المستند أو تنسيقه منذ إعداد المعاينة؛ أُوقف التطبيق. أعد التقاط المستند ومراجعته.");
+        }
+
+        const allParagraphObjects = Array.from(collection.items || []);
+        const target = allParagraphObjects.slice(start, start + count);
         if (target.length !== source.length) error("تغير عدد فقرات نطاق التحرير؛ أوقف التطبيق.");
-        const byId = new Map(source.map(p => [p.id, p]));
+        const sourceById = new Map();
+        source.forEach((item, index) => sourceById.set(item.id, {
+          data: item,
+          paragraph: target[index],
+          sourceIndex: index
+        }));
+
         if (!revision.structureChanged) {
           if (final.length !== target.length) error("لا تتطابق خطة النص مع فقرات Word.");
-          final.forEach((item, i) => {
-            const original = source[i];
-            if (item.paragraphId !== original.id || item.isNew) error("تغير ترتيب الفقرات في خطة نصية؛ أوقف التطبيق.");
+          const updates = [];
+          final.forEach((item, index) => {
+            const original = source[index];
+            if (item.paragraphId !== original.id || item.isNew) {
+              error("تغير ترتيب الفقرات في خطة نصية؛ أوقف التطبيق.");
+            }
             if (item.text !== original.text) {
               if (original.locked || original.textLocked) error("تستهدف الخطة فقرة محمية.");
-              target[i].getRange().insertOoxml(rewriteParagraphOoxml(original.ooxml, original.text, item.text), "Replace");
-              changedParts++;
+              const paragraph = target[index];
+              if (!paragraph || !paragraph.getRange ||
+                  typeof paragraph.getRange().insertOoxml !== "function") {
+                error("لا يدعم Word تحديث OOXML للفقرة المستهدفة بأمان.");
+              }
+              paragraph.getRange().insertOoxml(
+                rewriteParagraphOoxml(original.ooxml, original.text, item.text),
+                "Replace"
+              );
+              paragraph.load("text");
+              updates.push({ paragraph: paragraph, expectedText: item.text });
+              changedParts += 1;
             }
           });
-        } else {
-          if (source.some(p => p.locked || p.textLocked || p.deleteLocked || p.tableNestingLevel > 0)) error("يتضمن النطاق فقرات ثابتة أو حواشي أو حقولًا أو عناصر داخل جدول؛ لا يمكن إعادة ترتيبه بأمان.");
-          const anchor = target[0], first = final[0];
-          if (!anchor || !anchor.getRange) error("تعذر تثبيت موضع بداية النطاق.");
-          if (first.isNew) {
-            anchor.getRange().insertText(first.text, "Replace");
-          } else {
-            const original = byId.get(first.paragraphId);
-            if (!original) error("تعذر استعادة الفقرة الأولى في الخطة.");
-            const xml = first.text === original.text ? original.ooxml :
-              rewriteParagraphOoxml(original.ooxml, original.text, first.text);
-            anchor.getRange().insertOoxml(xml, "Replace");
+          if (!updates.length) error("لا توجد تغييرات جديدة لإدراجها.");
+          mutationStarted = true;
+          await context.sync();
+          const mismatch = updates.find(item => text(item.paragraph.text) !== item.expectedText);
+          if (mismatch) {
+            const failure = new Error("لم يطابق نص إحدى الفقرات ما ورد في المعاينة؛ راجع المستند قبل المتابعة.");
+            failure.partialApply = true;
+            failure.changedParts = changedParts;
+            throw failure;
           }
-          changedParts++;
-          for (let i = final.length - 1; i >= 1; i--) {
-            const item = final[i];
-            if (item.isNew) anchor.insertParagraph(item.text, "After");
-            else {
-              const original = byId.get(item.paragraphId);
-              if (!original) error("تعذر استعادة OOXML لإحدى الفقرات.");
-              const xml = item.text === original.text ? original.ooxml :
-                rewriteParagraphOoxml(original.ooxml, original.text, item.text);
-              anchor.getRange().insertOoxml(xml, "After");
-            }
-            changedParts++;
-          }
-          for (let i = target.length - 1; i >= 1; i--) {
-            if (typeof target[i].delete !== "function") error("لا يدعم Word حذف إحدى الفقرات بعد نقلها.");
-            target[i].delete(); changedParts++;
-          }
+          return;
         }
+
+        // Keep original paragraph objects alive while inserting/moving OOXML
+        // fragments around stable anchors. The original objects are deleted
+        // only after every inserted paragraph has been verified.
+        const canTrack = target.every(p => p && typeof p.track === "function");
+        if (!canTrack) error("لا يدعم إصدار Word تثبيت مراجع الفقرات أثناء إعادة ترتيبها؛ لم يُجر أي تغيير.");
+        target.forEach(p => p.track());
+        await context.sync();
+
+        const deletedIds = new Set((revision.deletedParagraphIds || []).map(String));
+        const rewrittenIds = new Set((revision.textChangedParagraphIds || []).map(String));
+        const originalIds = source.map(p => p.id);
+        const finalExistingIds = final.filter(p => !p.isNew).map(p => p.paragraphId);
+        const stableIds = longestCommonSubsequenceIds(originalIds.filter(id => !deletedIds.has(id)), finalExistingIds);
+        const stableSet = new Set(stableIds);
+        const movedIds = new Set(finalExistingIds.filter(id => !stableSet.has(id)));
+        const originalIdsToRemove = new Set(Array.from(deletedIds).concat(Array.from(movedIds)));
+        const gaps = buildInsertionGaps(final, stableIds, source[0].id);
+        const insertedObjects = [];
+
+        // Check every operation's capability before queuing the first write.
+        gaps.forEach(gap => {
+          const anchorRecord = sourceById.get(gap.anchorId);
+          if (!anchorRecord || !anchorRecord.paragraph) error("تعذر تثبيت مرساة الفقرات قبل التطبيق.");
+          gap.items.forEach(item => {
+            if (item.isNew) {
+              if (typeof anchorRecord.paragraph.insertParagraph !== "function") {
+                error("لا يدعم Word إدراج إحدى الفقرات الجديدة في موضعها.");
+              }
+            } else {
+              const original = sourceById.get(item.paragraphId);
+              if (!original || !original.data.ooxml ||
+                  !anchorRecord.paragraph.getRange ||
+                  typeof anchorRecord.paragraph.getRange().insertOoxml !== "function") {
+                error("لا يدعم Word نقل إحدى الفقرات مع الحفاظ على OOXML.");
+              }
+            }
+          });
+        });
+        originalIdsToRemove.forEach(id => {
+          const record = sourceById.get(id);
+          if (!record || typeof record.paragraph.delete !== "function") {
+            error("لا يدعم Word حذف أو نقل إحدى الفقرات الأصلية بأمان.");
+          }
+        });
+
+        // Copy each changed/moved/new paragraph into its final gap.
+        gaps.forEach(gap => {
+          const anchor = sourceById.get(gap.anchorId).paragraph;
+          const items = gap.location === "After" ? gap.items.slice().reverse() : gap.items;
+          items.forEach(item => {
+            let inserted;
+            if (item.isNew) {
+              inserted = anchor.insertParagraph(item.text, gap.location);
+            } else {
+              const original = sourceById.get(item.paragraphId).data;
+              const xml = item.text === original.text
+                ? original.ooxml
+                : rewriteParagraphOoxml(original.ooxml, original.text, item.text);
+              inserted = anchor.getRange().insertOoxml(xml, gap.location);
+            }
+            if (!inserted || typeof inserted.load !== "function") {
+              error("لم يرجع Word مرجعًا يمكن التحقق منه لإحدى الفقرات المدرجة.");
+            }
+            inserted.load("text");
+            insertedObjects.push({ object: inserted, expectedText: item.text });
+            changedParts += 1;
+          });
+        });
+
+        const stableRewrites = final.filter(item =>
+          !item.isNew && stableSet.has(item.paragraphId) &&
+          item.text !== sourceById.get(item.paragraphId).data.text
+        );
+        stableRewrites.forEach(item => {
+          const record = sourceById.get(item.paragraphId);
+          if (record.data.locked || record.data.textLocked) {
+            error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
+          }
+          record.paragraph.getRange().insertOoxml(
+            rewriteParagraphOoxml(record.data.ooxml, record.data.text, item.text),
+            "Replace"
+          );
+          record.paragraph.load("text");
+          changedParts += 1;
+        });
+
         if (changedParts < 1) error("لا توجد تغييرات جديدة لإدراجها.");
         mutationStarted = true;
         await context.sync();
-        const verify = body.paragraphs;
-        verify.load("items"); await context.sync();
-        const items = Array.from(verify.items || []);
-        items.forEach(p => p.load("text"));
+
+        const invalidInsertion = insertedObjects.find(item =>
+          text(item.object.text) !== item.expectedText
+        );
+        const invalidRewrite = stableRewrites.find(item =>
+          text(sourceById.get(item.paragraphId).paragraph.text) !== item.text
+        );
+
+        if (invalidInsertion || invalidRewrite) {
+          try {
+            stableRewrites.forEach(item => {
+              const record = sourceById.get(item.paragraphId);
+              record.paragraph.getRange().insertOoxml(record.data.ooxml, "Replace");
+            });
+            insertedObjects.forEach(item => {
+              if (item.object && typeof item.object.delete === "function") item.object.delete();
+            });
+            await context.sync();
+            mutationStarted = false;
+            changedParts = 0;
+          } catch (rollbackError) {
+            const failure = new Error("لم يجتز أحد التغييرات التحقق، وتعذر التراجع عن جميع الإضافات. افحص المستند قبل أي محاولة أخرى. " +
+              String(rollbackError && rollbackError.message || rollbackError));
+            failure.partialApply = true;
+            failure.changedParts = changedParts;
+            throw failure;
+          }
+          error("لم يطابق أحد العناصر المدرجة أو المعاد صياغتها المعاينة؛ أُلغيت الإضافات وأُعيدت النصوص الأصلية.");
+        }
+
+        // Remove old instances only after the new copies and in-place rewrites
+        // have passed their first verification.
+        const removalRecords = Array.from(originalIdsToRemove).map(id => sourceById.get(id))
+          .sort((a, b) => b.sourceIndex - a.sourceIndex);
+        removalRecords.forEach(record => {
+          record.paragraph.delete();
+          changedParts += 1;
+        });
         await context.sync();
-        const actual = items.map(p => text(p.text));
-        if (actual.length !== expected.length || actual.some((p, i) => p !== expected[i])) {
-          const e = new Error("لم يطابق المستند الناتج خطة المعاينة كاملة؛ تحقق من المستند قبل أي محاولة أخرى.");
-          e.partialApply = true; e.changedParts = changedParts; throw e;
+
+        const verify = body.paragraphs;
+        verify.load("items");
+        await context.sync();
+        const verifyItems = Array.from(verify.items || []);
+        verifyItems.forEach(p => p.load("text"));
+        await context.sync();
+        const actual = verifyItems.map(p => text(p.text));
+        if (actual.length !== expectedDocumentTexts.length ||
+            actual.some((value, index) => value !== expectedDocumentTexts[index])) {
+          const failure = new Error("لم يطابق المستند الناتج خطة المعاينة كاملة؛ تحقق من المستند قبل أي محاولة أخرى.");
+          failure.partialApply = true;
+          failure.changedParts = changedParts;
+          throw failure;
         }
       });
-    } catch (e) {
-      if (mutationStarted && e.partialApply !== true) {
-        e.partialApply = true; e.changedParts = changedParts;
+    } catch (failure) {
+      if (mutationStarted && failure.partialApply !== true) {
+        failure.partialApply = true;
+        failure.changedParts = changedParts;
       }
-      throw e;
+      throw failure;
     }
+
     return {
-      applied: true, changedParts: changedParts,
+      applied: true,
+      changedParts: changedParts,
       insertedParagraphs: Number(revision.insertedParagraphCount) || 0,
       deletedParagraphs: Number(revision.deletedParagraphCount) || 0,
       movedParagraphs: Number(revision.movedParagraphCount) || 0,
