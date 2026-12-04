@@ -58,23 +58,25 @@
     const comments = /<w:commentRange(?:Start|End)\b|<w:commentReference\b/i.test(xml);
     const footnote = /<w:footnoteReference\b|<w:endnoteReference\b/i.test(xml);
     const field = /<w:fldChar\b|<w:instrText\b|<w:tab\b|<w:br\b/i.test(xml);
-    const embedded = /<w:(?:drawing|pict|object|altChunk|sdt)\b/i.test(xml);
+    const fixedBlock = /<w:(?:sdt|altChunk|sectPr|permStart|permEnd|subDoc)\b/i.test(xml);
+    const embedded = /<w:(?:drawing|pict|object|customXml|smartTag)\b|\br:(?:id|embed|link)=/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
-    const locked = tracked || table || bookmark || comments;
+    const locked = tracked || table || bookmark || comments || footnote || field || fixedBlock;
     const reason = [
       tracked ? "تغييرات متعقبة سابقة" : "",
       table ? "فقرة داخل جدول" : "",
       bookmark ? "علامة مرجعية موضعية" : "",
       comments ? "تعليق أو نطاق تعليق" : "",
       footnote ? "إحالة حاشية" : "",
-      field ? "حقل Word" : "",
+      field ? "حقل أو فاصل Word" : "",
+      fixedBlock ? "بنية موضعية محمية" : "",
       embedded ? "عنصر مضمّن" : "",
       hyperlink ? "رابط تشعبي" : ""
     ].filter(Boolean).join("؛ ");
     return {
       locked: locked,
-      textLocked: locked || footnote || field || embedded || hyperlink,
-      deleteLocked: locked || footnote || field || embedded,
+      textLocked: locked || embedded || hyperlink,
+      deleteLocked: locked || embedded || hyperlink,
       lockReason: reason
     };
   }
@@ -256,9 +258,6 @@
     const oldIds = source.map(p => p.id);
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
       deleted.size > 0 || final.length !== source.length;
-    if (structureChanged && source.some(p => p.locked || p.textLocked || p.deleteLocked || p.tableNestingLevel > 0)) {
-      error("يتضمن النطاق فقرات ذات تغييرات متعقبة أو حواشٍ أو حقول أو عناصر داخل جداول؛ أوقفنا النقل والحذف والإضافة حمايةً للمستند.");
-    }
     const textChangedParagraphIds = final.filter(p => !p.isNew && p.text !== p.originalText).map(p => p.paragraphId);
     const movedParagraphIds = final.filter((p, i) => !p.isNew && p.sourceIndex !== i).map(p => p.paragraphId);
     const deletedParagraphs = source.filter(p => deleted.has(p.id)).map(p => ({
