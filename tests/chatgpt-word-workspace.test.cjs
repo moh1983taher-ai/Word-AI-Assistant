@@ -80,7 +80,7 @@ async function testCapture() {
           paragraphs: collection(paragraphs),
           getRange() {
             return {
-              text: "عنوان البحث\\rالفقرة الأولى.\\rالفقرة الثانية.\\r",
+              text: "عنوان البحث\rالفقرة الأولى.\rالفقرة الثانية.\r",
               load() { return this; }
             };
           }
@@ -118,7 +118,7 @@ async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
   const last = mockParagraph("الفقرة الأخيرة.");
   const paragraphs = [first, ambiguous, last];
   const selection = { text: "", paragraphs: collection([]), load() { return this; } };
-  const bodyText = paragraphs.map(p => p.text).join("\\r") + "\\r";
+  const bodyText = paragraphs.map(p => p.text).join("\r") + "\r";
   global.Office = { context: { requirements: { isSetSupported: () => true } } };
   global.Word = {
     run: async callback => callback({
@@ -137,7 +137,7 @@ async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
 
   const captured = await workspace.capture({ scope: "document" });
   assert.equal(captured.paragraphs.length, 3);
-  assert.equal(captured.originalText, "الفقرة الأولى.\\rالفقرة ذات البنية الملتبسة.\\rالفقرة الأخيرة.");
+  assert.equal(captured.originalText, "الفقرة الأولى.\rالفقرة ذات البنية الملتبسة.\rالفقرة الأخيرة.");
   assert.equal(captured.paragraphs[1].text, "الفقرة ذات البنية الملتبسة.");
   assert.equal(captured.paragraphs[1].ooxml, "");
   assert.equal(captured.paragraphs[1].locked, true);
