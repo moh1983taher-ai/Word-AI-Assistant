@@ -94,6 +94,9 @@
           !Array.isArray(parsed.arguments)) {
         return { type: "tool_call", name: String(parsed.name), arguments: parsed.arguments };
       }
+      if (parsed && String(parsed.status || "").toLowerCase() === "context_missing") {
+        return { type: "context_missing" };
+      }
       if (parsed && parsed.type === "final" && typeof parsed.answer === "string") {
         return { type: "final", answer: parsed.answer.trim() };
       }
@@ -169,6 +172,22 @@
         paragraphCount: context.paragraphCount
       }
     };
+  }
+
+  function forceContextAttachment(delivery, workspace) {
+    if (!delivery || !delivery.context) {
+      throw new Error("لا يمكن إعادة إرفاق سياق مستند Word؛ بيانات النسخة الحالية غير متاحة.");
+    }
+    const context = delivery.context;
+    return Object.assign({}, delivery, {
+      delivery: "attached",
+      prompt: workspace.buildDocumentContextReference(context, "attached"),
+      attachment: {
+        fileName: context.fileName,
+        mimeType: context.mimeType,
+        content: context.content
+      }
+    });
   }
 
   async function confirmContextDelivery(delivery, response, wordChatId, bridge) {
@@ -261,7 +280,9 @@
           onProgress: options.onProgress,
           contextDelivery,
           onContextConfirmed: (delivery, response) =>
-            confirmContextDelivery(delivery, response, options.wordChatId, services.bridge)
+            confirmContextDelivery(delivery, response, options.wordChatId, services.bridge),
+          onContextMissing: delivery =>
+            forceContextAttachment(delivery, workspace)
         })
       };
     }
@@ -289,21 +310,36 @@
       report(settings, step === 0
         ? "يفهم ChatGPT الطلب ويختار أدوات Word اللازمة..."
         : "يفحص ChatGPT نتيجة أداة Word ويقرر الخطوة التالية...");
-      const outcome = await services.bridge.preparePrompt(prompt, {
+      let outcome = await services.bridge.preparePrompt(prompt, {
         wordChatId: wordChatId,
         onProgress: settings.onProgress,
         attachment: pendingContextDelivery ? pendingContextDelivery.attachment : null
       });
+      let answer = String(outcome && outcome.answer || "").trim();
+      let decision = parseAgentResponse(answer);
+      if (decision.type === "context_missing") {
+        if (!pendingContextDelivery || pendingContextDelivery.delivery !== "reused") {
+          throw new Error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
+        }
+        pendingContextDelivery = forceContextAttachment(pendingContextDelivery, services.workspace);
+        outcome = await services.bridge.preparePrompt(pendingContextDelivery.prompt, {
+          wordChatId: wordChatId,
+          onProgress: settings.onProgress,
+          attachment: pendingContextDelivery.attachment
+        });
+        answer = String(outcome && outcome.answer || "").trim();
+        decision = parseAgentResponse(answer);
+        if (decision.type === "context_missing") {
+          throw new Error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+        }
+      }
       if (pendingContextDelivery) {
         await confirmContextDelivery(
           pendingContextDelivery, outcome, wordChatId, services.bridge
         );
         pendingContextDelivery = null;
       }
-      const answer = String(outcome && outcome.answer || "").trim();
       if (!answer) throw new Error("لم يرجع ChatGPT نتيجة لاختيار أدوات Word.");
-
-      const decision = parseAgentResponse(answer);
       if (decision.type === "final") {
         return {
           ready: true,
