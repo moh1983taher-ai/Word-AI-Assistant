@@ -781,34 +781,22 @@
     parts.forEach((p, i) => { out += source.slice(cursor, p.start) + p.open + escapeXml(values[i]) + p.close; cursor = p.end; });
     return out + source.slice(cursor);
   }
-  function promptFor(instruction, captured) {
+  function promptFor(captured) {
     const input = {
-      format: ENGINE, scope: captured.targetType, paragraphCount: captured.paragraphs.length,
+      format: ENGINE,
+      scope: captured.targetType,
+      paragraphCount: captured.paragraphs.length,
       paragraphs: exposedParagraphs(captured)
     };
+    // The project instructions hold the permanent editing and response contract.
+    // This message carries only the live Word data for the already-selected task.
     return [
-      "نفّذ طلب الباحث على مستند Word بوصفك محررًا أكاديميًا يفهم المهمة كاملة ويختار ما يلزمها.",
-      "هذا مسار مستقل للتحرير: يمكنك تصحيح النص وإعادة صياغته وإضافة الفقرات وحذف المكرر ونقل الفقرات وإعادة ترتيبها في خطة واحدة عندما يتطلب الطلب ذلك.",
-      "لا تفترض أن المطلوب إعادة صياغة كل فقرة، ولا تحافظ على ترتيب الفقرات إذا طلب الباحث إعادة التنظيم. ولا تغيّر البنية إذا لم يطلب ذلك.",
-      "حافظ على المعنى العلمي والاقتباسات وأسماء الأعلام والأرقام والتوثيقات والإحالات. لا تخترع مصادر أو بيانات ولا تختصر مادة علمية لمجرد تقليل الحجم.",
-      "locked=true: لا تغيّر نص الفقرة ولا تستبعدها من الناتج. لا يمنع ذلك نقلها إذا اقتضى طلب الباحث إعادة الترتيب؛ انقلها بالمعرّف نفسه مع بنيتها الأصلية كاملة دون تعديل. textLocked=true: لا تغيّر نصها. deleteLocked=true: يجب أن تبقى الفقرة في الناتج، ويُسمح بنقلها؛ فالنقل ليس حذفًا لمحتواها.",
-      "أخرج الترتيب النهائي في paragraphs. للفقرة الأصلية استخدم paragraphId. أرسل text فقط إذا تغير النص واتركه محذوفًا إن بقي كما هو. للفقرة الجديدة أنشئ newParagraphId فريدًا مع text.",
-      "ضع معرّفات الفقرات المحذوفة في deletedParagraphIds. يجب أن يظهر كل معرّف أصلي مرة واحدة فقط في paragraphs أو deletedParagraphIds.",
-      "كل text يجب أن يكون فقرة واحدة بلا فواصل أسطر؛ أنشئ عنصرين مستقلين عند الحاجة إلى فقرتين. أخرج JSON صالحًا فقط دون شرح.",
-      "الهيئة: {\"status\":\"ready\",\"paragraphs\":[{\"paragraphId\":\"p00001\"},{\"paragraphId\":\"p00002\",\"text\":\"النص بعد التحرير\"},{\"newParagraphId\":\"new-1\",\"text\":\"فقرة جديدة\"}],\"deletedParagraphIds\":[]}.",
-      "للاستيضاح فقط: {\"status\":\"clarify\",\"question\":\"سؤال محدد\"}.",
-      "",
-      "بيانات فقرات Word:",
-      "<<<BEGIN_WORD_WORKSPACE>>>",
+      "<WORD_WORKSPACE_DATA>",
       JSON.stringify(input),
-      "<<<END_WORD_WORKSPACE>>>",
-      "",
-      "طلب الباحث:",
-      String(instruction || "").trim(),
-      "",
-      "أعد خطة التحرير النهائية وفق الهيئة المحددة."
+      "</WORD_WORKSPACE_DATA>"
     ].join("\n");
   }
+
   function makeRevision(captured, plan, instruction) {
     const workspace = {
       engine: ENGINE,
@@ -862,7 +850,7 @@
     }
     if (!bridge || typeof bridge.preparePrompt !== "function") error("موصل ChatGPT غير جاهز.");
     if (!String(settings.wordChatId || "").trim()) error("تعذر تحديد محادثة Word المرتبطة بطلب التحرير.");
-    const prompt = promptFor(instruction, captured);
+    const prompt = promptFor(captured);
     if (typeof TextEncoder !== "undefined" && new TextEncoder().encode(prompt).byteLength > 1990000) {
       error("تجاوزت بيانات المستند الحد الآمن للوسيط؛ لم يُقتطع النص ولم يُرسل.");
     }

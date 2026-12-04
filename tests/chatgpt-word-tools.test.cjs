@@ -67,12 +67,10 @@ async function main() {
   const normal = tools.parseAgentResponse("<FINAL>هذا سؤال معرفي عادي.</FINAL>");
   assert.deepEqual(normal, { type: "final", answer: "هذا سؤال معرفي عادي." });
 
-  const bootstrapped = tools.initialAgentPrompt("أعد صياغة المستند");
-  assert.ok(bootstrapped.includes("لا تطلب من الباحث إرسال بروتوكول"));
-  assert.ok(bootstrapped.includes("prepare_document_revision"));
-  assert.ok(bootstrapped.includes('"scope":"document"'));
-  assert.ok(bootstrapped.includes("أعد صياغة المستند"));
-  assert.ok(!bootstrapped.includes("أرسل البروتوكول المناسب إلى أدوات الباحث"));
+  const initialMessage = tools.initialResearcherPrompt("أعد صياغة المستند");
+  assert.equal(initialMessage, "أعد صياغة المستند");
+  assert.ok(!initialMessage.includes("prepare_document_revision"));
+  assert.ok(!initialMessage.includes("محررًا أكاديميًا"));
 
 
   const legacyToolCall = tools.parseAgentResponse(
@@ -95,10 +93,17 @@ async function main() {
   assert.equal(revisionCalls.length, 1);
   assert.equal(revisionCalls[0].instruction, "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.");
   assert.equal(revisionCalls[0].options.wordChatId, "word-chat-independent-1");
-  assert.ok(bridgeCalls[0].prompt.includes("هذه مادة خام؛ أعد صياغتها"));
-  assert.ok(bridgeCalls[0].prompt.includes("لا تطلب من الباحث إرسال بروتوكول"));
-  assert.ok(bridgeCalls[0].prompt.includes("prepare_document_revision"));
+  assert.equal(
+    bridgeCalls[0].prompt,
+    "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.",
+    "the first ChatGPT message must contain only the researcher's original request"
+  );
+  assert.ok(bridgeCalls[1].prompt.startsWith("<WORD_TOOL_RESULT>"));
+  assert.ok(bridgeCalls[1].prompt.includes('"tool":"read_document"'));
   assert.ok(bridgeCalls[1].prompt.includes("مادة خام من المستند."));
+  assert.ok(!bridgeCalls[1].prompt.includes("طلب الباحث الأصلي"));
+  assert.ok(!bridgeCalls[1].prompt.includes("تابع من حيث انتهيت"));
+  assert.ok(!bridgeCalls[1].prompt.includes("أعد صياغتها، واحذف التكرار"));
 
   answers = [
     "<TOOL_CALL>{\"name\":\"prepare_structure_revision\",\"arguments\":{}}</TOOL_CALL>"
