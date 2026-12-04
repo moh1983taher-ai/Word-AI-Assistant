@@ -306,10 +306,22 @@ function makeApplyParagraph(value, state, extra) {
     tableNestingLevel: 0,
     load() { return this; },
     track() { return this; },
+    getOoxml() {
+      if (state) state.paragraphOoxmlCalls = (state.paragraphOoxmlCalls || 0) + 1;
+      return {
+        value: officePackageXml(
+          paragraph.currentText,
+          paragraph.extra,
+          paragraph.paragraphProperties,
+          state
+        )
+      };
+    },
     getRange() {
       const range = {
         load() { return this; },
         getOoxml() {
+          if (state) state.rangeOoxmlCalls = (state.rangeOoxmlCalls || 0) + 1;
           return {
             value: officePackageXml(
               paragraph.currentText,
@@ -754,6 +766,9 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
       };
       return range;
     };
+    ambiguous.getOoxml = function () {
+      return ambiguous.getRange().getOoxml();
+    };
     state.items = [
       ambiguous,
       makeApplyParagraph("فقرة قابلة للتعديل.", state)
@@ -791,6 +806,7 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   const captured = await workspace.capture({ scope: "document" });
   assert.equal(captured.paragraphs[0].ooxml, "");
   assert.equal(captured.paragraphs[0].locked, true);
+  assert.equal(state.paragraphOoxmlCalls, 1);
 
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
@@ -876,6 +892,56 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   delete global.ChatGPTWordBridge;
 }
 
+
+async function testParagraphGetOoxmlIsPreferred() {
+  const state = { items: [], paragraphOoxmlCalls: 0, rangeOoxmlCalls: 0 };
+  const paragraph = makeApplyParagraph("فقرة الهدف.", state);
+  const originalRange = paragraph.getRange.bind(paragraph);
+  paragraph.getRange = function () {
+    const range = originalRange();
+    range.getOoxml = function () {
+      state.rangeOoxmlCalls += 1;
+      return {
+        value: officePackageXml("فقرة مجاورة.", "", "", state).replace(
+          "</w:body>",
+          "<w:p><w:r><w:t>فقرة الهدف.</w:t></w:r></w:p></w:body>"
+        )
+      };
+    };
+    return range;
+  };
+  state.items = [paragraph];
+  const paragraphs = {
+    get items() { return state.items; },
+    load() { return this; }
+  };
+  const body = {
+    paragraphs,
+    getRange() {
+      return {
+        text: "فقرة الهدف.",
+        load() { return this; }
+      };
+    }
+  };
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: { body, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs.length, 1);
+  assert.equal(captured.paragraphs[0].text, "فقرة الهدف.");
+  assert.equal(captured.paragraphs[0].locked, false);
+  assert.equal(state.paragraphOoxmlCalls, 1);
+  assert.equal(state.rangeOoxmlCalls, 0);
+  delete global.Word;
+  delete global.Office;
+}
+
 async function main() {
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
@@ -883,6 +949,7 @@ async function main() {
   await testApplyAroundFixedFootnoteAnchor();
   await testSnapshotComparisonUsesStableWordMarkup();
   await testAmbiguousOoxmlEnvelopeDoesNotBlockApply();
+  await testParagraphGetOoxmlIsPreferred();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
   const standalone = workspace.extractParagraphXml(wrapped);
