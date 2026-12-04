@@ -271,7 +271,7 @@ has(contentScript, "input.files = transfer.files");
 has(contentScript, "pasteFileIntoComposer(composer, transfer)");
 has(contentScript, "input.files[0].name === file.name");
 
-has(readme, "في رسالة واحدة");
+has(readme, "23,000 كلمة لكل رسالة");
 
 
 has(routing, "### إجابة ChatGPT");
