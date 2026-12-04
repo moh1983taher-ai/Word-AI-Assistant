@@ -103,6 +103,20 @@
     return { type: "final", answer: source };
   }
 
+  function initialAgentPrompt(instruction) {
+    return [
+      "أنت تعمل داخل إضافة أدوات الباحث في Word، وسجل أدوات Word متاح لك في هذه المحادثة.",
+      "لا تطلب من الباحث إرسال بروتوكول أو صيغة تقنية، ولا تعرض عليه تعليمات استدعاء الأدوات؛ استدع الأداة بنفسك عندما تتطلب المهمة التعامل مع المستند.",
+      "أدوات Word المتاحة: read_document لقراءة النص، inspect_structure لفحص الفقرات، prepare_document_revision لإعداد معاينة تحرير موحدة.",
+      "عند طلب إعادة صياغة المستند أو مراجعته أو تدقيقه أو تنظيمه، استدع prepare_document_revision بنطاق document. وعند طلب معالجة النص المحدد صراحةً، استخدم النطاق selection.",
+      "صيغة استدعاء الأداة: <TOOL_CALL>{\"name\":\"prepare_document_revision\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>.",
+      "لا تكتفِ بوصف ما ينبغي فعله، ولا تطلب من الباحث كتابة هذا الاستدعاء. إذا لم تتطلب المهمة قراءة المستند أو تعديله، فأجب مباشرة.",
+      "",
+      "طلب الباحث كما كتبه:",
+      String(instruction || "").trim()
+    ].join("\n");
+  }
+
   function resultPrompt(instruction, toolName, toolResult) {
     return [
       "نتيجة تنفيذ أداة Word داخل المضيف، وليست رسالة من المستخدم:",
@@ -170,7 +184,7 @@
       capture: null
     };
     const executed = new Set();
-    let prompt = text;
+    let prompt = initialAgentPrompt(text);
 
     for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
       report(settings, step === 0
@@ -216,6 +230,7 @@
     tools: TOOL_CATALOG,
     aliases: TOOL_ALIASES,
     assist: assist,
+    initialAgentPrompt: initialAgentPrompt,
     parseAgentResponse: parseAgentResponse
   });
   if (typeof module !== "undefined" && module.exports) module.exports = root.ChatGPTWordTools;

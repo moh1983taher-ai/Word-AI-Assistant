@@ -67,6 +67,14 @@ async function main() {
   const normal = tools.parseAgentResponse("<FINAL>هذا سؤال معرفي عادي.</FINAL>");
   assert.deepEqual(normal, { type: "final", answer: "هذا سؤال معرفي عادي." });
 
+  const bootstrapped = tools.initialAgentPrompt("أعد صياغة المستند");
+  assert.ok(bootstrapped.includes("لا تطلب من الباحث إرسال بروتوكول"));
+  assert.ok(bootstrapped.includes("prepare_document_revision"));
+  assert.ok(bootstrapped.includes('"scope":"document"'));
+  assert.ok(bootstrapped.includes("أعد صياغة المستند"));
+  assert.ok(!bootstrapped.includes("أرسل البروتوكول المناسب إلى أدوات الباحث"));
+
+
   const legacyToolCall = tools.parseAgentResponse(
     "<TOOL_CALL>{\"name\":\"prepare_combined_revision\",\"arguments\":{}}</TOOL_CALL>"
   );
@@ -88,6 +96,8 @@ async function main() {
   assert.equal(revisionCalls[0].instruction, "هذه مادة خام؛ أعد صياغتها، واحذف التكرار، وأضف ما يلزم، ورتبها أكاديميًا.");
   assert.equal(revisionCalls[0].options.wordChatId, "word-chat-independent-1");
   assert.ok(bridgeCalls[0].prompt.includes("هذه مادة خام؛ أعد صياغتها"));
+  assert.ok(bridgeCalls[0].prompt.includes("لا تطلب من الباحث إرسال بروتوكول"));
+  assert.ok(bridgeCalls[0].prompt.includes("prepare_document_revision"));
   assert.ok(bridgeCalls[1].prompt.includes("مادة خام من المستند."));
 
   answers = [
