@@ -202,6 +202,52 @@ async function testApplyAroundFixedFootnoteAnchor() {
     "فقرة أضيفت بعد موضع الحاشية.",
     "الفقرة الأخيرة."
   ]);
+
+  const moveState = { items: [] };
+  moveState.items = [
+    makeApplyParagraph("المقدمة.", moveState),
+    makeApplyParagraph("فقرة ستُحذف.", moveState),
+    makeApplyParagraph("الخاتمة.", moveState)
+  ];
+  const moveBody = {};
+  Object.defineProperty(moveBody, "paragraphs", {
+    get() {
+      return {
+        get items() { return moveState.items; },
+        load() { return this; }
+      };
+    }
+  });
+  global.Word = {
+    run: async callback => callback({
+      document: { body: moveBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const moveCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: moveCapture.paragraphs[2].id },
+          { paragraphId: moveCapture.paragraphs[0].id }
+        ],
+        deletedParagraphIds: [moveCapture.paragraphs[1].id]
+      })
+    })
+  };
+  const movePrepared = await workspace.prepareRevision(
+    "قدّم الخاتمة واحذف الفقرة المكررة.",
+    moveCapture,
+    { wordChatId: "workspace-move-test" }
+  );
+  assert.equal(movePrepared.documentRevision.movedParagraphCount, 1);
+  assert.equal(movePrepared.documentRevision.deletedParagraphCount, 1);
+  const moveApplied = await workspace.applyRevision(movePrepared.documentRevision);
+  assert.equal(moveApplied.applied, true);
+  assert.deepEqual(moveState.items.map(item => item.text), ["الخاتمة.", "المقدمة."]);
+
   delete global.Word;
   delete global.Office;
   delete global.ChatGPTWordBridge;
