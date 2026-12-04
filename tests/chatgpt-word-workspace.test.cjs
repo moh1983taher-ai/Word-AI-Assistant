@@ -189,10 +189,10 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     captured,
     { wordChatId: "multi-paragraph-package-guard" }
   );
-  assert.ok(packageGuardPrompt.startsWith("<WORD_WORKSPACE_DATA>\\n"));
-  assert.ok(packageGuardPrompt.endsWith("\\n</WORD_WORKSPACE_DATA>"));
+  assert.ok(packageGuardPrompt.startsWith("<WORD_WORKSPACE_DATA>\n"));
+  assert.ok(packageGuardPrompt.endsWith("\n</WORD_WORKSPACE_DATA>"));
   const workspaceData = JSON.parse(packageGuardPrompt
-    .slice("<WORD_WORKSPACE_DATA>\\n".length, -"\\n</WORD_WORKSPACE_DATA>".length));
+    .slice("<WORD_WORKSPACE_DATA>\n".length, -"\n</WORD_WORKSPACE_DATA>".length));
   assert.equal(workspaceData.format, "chatgpt-word-workspace-v1");
   assert.equal(workspaceData.scope, "document");
   assert.equal(workspaceData.paragraphCount, 1);
