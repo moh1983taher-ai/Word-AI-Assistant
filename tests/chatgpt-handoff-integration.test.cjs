@@ -105,7 +105,7 @@ lacks(revision, 'fileName: "word-document-paragraphs.txt"');
 has(revision, "usesInlineStructureData: true");
 lacks(revision, "capture.paragraphs.length > 220");
 lacks(revision, "totalCharacters > 42000");
-lacks(wordEditor, "attachment: request.attachment || null");
+lacks(workspace, "attachment: request.attachment || null");
 has(bridge, "settings.attachment");
 has(bridge, "attachment = { fileName, mimeType, content }");
 has(worker, "chatgpt_handoff_attachment_meta");
