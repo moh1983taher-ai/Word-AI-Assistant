@@ -323,8 +323,14 @@
         if (!pendingContextDelivery || pendingContextDelivery.delivery !== "reused") {
           throw new Error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المشار إليه؛ لم يُعد استخدام نسخة غير مؤكدة.");
         }
-        pendingContextDelivery = forceContextAttachment(pendingContextDelivery, services.workspace);
-        outcome = await services.bridge.preparePrompt(pendingContextDelivery.prompt, {
+        const previousDelivery = pendingContextDelivery;
+        const refreshedDelivery = forceContextAttachment(previousDelivery, services.workspace);
+        const retryPrompt = previousDelivery.retryPrompt &&
+          previousDelivery.retryPrompt.includes(previousDelivery.prompt)
+          ? previousDelivery.retryPrompt.replace(previousDelivery.prompt, refreshedDelivery.prompt)
+          : refreshedDelivery.prompt;
+        pendingContextDelivery = Object.assign({}, refreshedDelivery, { retryPrompt });
+        outcome = await services.bridge.preparePrompt(retryPrompt, {
           wordChatId: wordChatId,
           onProgress: settings.onProgress,
           attachment: pendingContextDelivery.attachment
@@ -366,6 +372,7 @@
       if (toolResult.terminal) return toolResult.revision;
       pendingContextDelivery = toolResult.contextDelivery || null;
       prompt = resultPrompt(toolName, toolResult, pendingContextDelivery);
+      if (pendingContextDelivery) pendingContextDelivery.retryPrompt = prompt;
     }
 
     throw new Error("بلغ اختيار أدوات Word الحد الآمن للخطوات دون إكمال المهمة؛ لم تُجر أي تغييرات.");
