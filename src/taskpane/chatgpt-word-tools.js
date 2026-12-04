@@ -135,7 +135,9 @@
         .sort((left, right) => Number(right[1] && right[1].updatedAt || 0) -
           Number(left[1] && left[1].updatedAt || 0))
         .slice(0, 40);
-      storage.setItem(WORD_CONTEXT_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+      const retained = {};
+      entries.forEach(entry => { retained[entry[0]] = entry[1]; });
+      storage.setItem(WORD_CONTEXT_CACHE_KEY, JSON.stringify(retained));
       return true;
     } catch (_) { return false; }
   }
