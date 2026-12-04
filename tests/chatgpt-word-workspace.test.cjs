@@ -1160,7 +1160,8 @@ async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
   assert.match(insertedPackage, /rIdLink/);
   assert.match(insertedPackage, /https:\/\/example\.com\/reference/);
   assert.match(insertedPackage, /w:pStyle w:val="Heading2"/);
-  assert.match(insertedPackage, /<w:sectPr>/);
+  assert.doesNotMatch(insertedPackage, /<w:sectPr>/,
+    "document-level section properties must not travel with an ordinary paragraph");
   assert.equal((insertedPackage.match(/<w:p\b/g) || []).length, 1);
   assert.ok(insertedPackage.includes("فقرة رابط قابلة للنقل."));
   assert.ok(!insertedPackage.includes("فقرة سابقة داخل الحزمة."));
