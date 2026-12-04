@@ -15,10 +15,13 @@
     'textarea[placeholder]'
   ];
   const SEND_SELECTORS = [
+    '#composer-submit-button',
     'button[data-testid="send-button"]',
     'button[aria-label="Send prompt"]',
     'button[aria-label="Send message"]',
     'button[aria-label="إرسال"]',
+    'button[aria-label="إرسال الرسالة"]',
+    'button[aria-label="إرسال المطالبة"]',
     'form button[type="submit"]',
     'button[aria-label*="Send"]',
     'button[aria-label*="إرسال"]'
@@ -153,11 +156,15 @@
   }
 
   function findSendButton(composer) {
-    const form = composer && composer.closest("form");
+    composer = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    if (!composer) return null;
+    const form = composer.closest("form");
     for (const selector of SEND_SELECTORS) {
       for (const button of document.querySelectorAll(selector)) {
         if (!isVisible(button) || button.disabled ||
-            button.getAttribute("aria-disabled") === "true") continue;
+            button.getAttribute("aria-disabled") === "true" ||
+            /stop|voice.mode|dictat|microphone|إيقاف|وضع الصوت|إملاء/i.test([button.id, button.getAttribute("data-testid"),
+              button.getAttribute("aria-label")].filter(Boolean).join(" "))) continue;
         if (form && button.closest("form") && button.closest("form") !== form) continue;
         return button;
       }
@@ -418,33 +425,89 @@
     return {
       nodes: new Set(nodes),
       users: new Set(users),
+      userIds: new Set(users.map(node => node.getAttribute("data-message-id")).filter(Boolean)),
+      userCount: users.length,
       textByNode: new Map(nodes.map(node => [node, readAssistantText(node)]))
     };
   }
 
+  function normalizedMessage(value) {
+    return String(value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function submittedUser(snapshot, expectedPrompt) {
+    const users = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+    const expected = normalizedMessage(expectedPrompt);
+    for (let i = users.length - 1; i >= 0; i--) {
+      const node = users[i];
+      const id = node.getAttribute("data-message-id");
+      if (snapshot.users.has(node) || (id && snapshot.userIds && snapshot.userIds.has(id))) continue;
+      // Without a stable ID, require a new position to avoid treating a
+      // rerendered old turn as the newly submitted message.
+      if (!id && i < snapshot.userCount) continue;
+      const actual = normalizedMessage(node.innerText || node.textContent);
+      if (!expected || actual.includes(expected)) return node;
+    }
+    return null;
+  }
+
+  function composerDraft(composer) {
+    return String(composer && (typeof composer.value === "string" ? composer.value :
+      (composer.innerText || composer.textContent)) || "").trim();
+  }
+
+  function confirmedSubmission(snapshot, composer, expectedPrompt) {
+    if (submittedUser(snapshot, expectedPrompt)) return true;
+    // Very long native pasted-text attachments may not expose their text in
+    // the submitted user bubble. Require actual generation and a cleared draft.
+    const current = findComposer();
+    return Boolean(current && !composerDraft(current) && isGenerating(current) &&
+      (String(expectedPrompt || "").length > 20000 ||
+       !document.querySelector('[data-message-author-role="user"]')));
+  }
+
+  function publicStreamingText(node) {
+    if (!node || hasReasoningUiMarker(node)) return "";
+    // Only the explicit assistant answer content, never a fallback turn or
+    // the thinking/tool UI. Final extraction remains more comprehensive.
+    const answerBody = node.matches('.markdown, [data-testid="assistant-message-content"]')
+      ? node : node.querySelector('.markdown, [data-testid="assistant-message-content"]');
+    if (!answerBody || !isVisible(answerBody) || hasReasoningUiMarker(answerBody)) return "";
+    const text = readAssistantText(answerBody);
+    // Hide protocol messages and JSON plans from the user-facing preview.
+    if (!text || /^\s*(?:<\/?(?:TOOL_CALL|WORD_|READY|FINAL)|\{|\[|`{3}|~~~)/i.test(text)) return "";
+    return text;
+  }
+
+  function hasAnswerActions(node) {
+    const turn = node && node.closest(TURN_SELECTOR);
+    return Boolean(turn && Array.from(turn.querySelectorAll(
+      'button[data-testid="copy-turn-action-button"],button[data-testid="good-response-turn-action-button"],button[data-testid="bad-response-turn-action-button"]'
+    )).some(isVisible));
+  }
+
   function latestNewAssistantAnswer(snapshot, expectedPrompt) {
     const users = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
-    let latestSubmittedUser = null;
-    for (let i = users.length - 1; i >= 0; i -= 1) {
-      if (!snapshot.users || !snapshot.users.has(users[i])) {
-        latestSubmittedUser = users[i];
-        break;
-      }
-    }
+    const latestSubmittedUser = submittedUser(snapshot, expectedPrompt);
 
     // Prefer the assistant message that follows the newly submitted user turn.
     // This avoids relying exclusively on whether ChatGPT reuses an existing
     // assistant node or replaces it while streaming.
     if (latestSubmittedUser) {
+      if (users[users.length - 1] !== latestSubmittedUser) return null;
       const allMessages = Array.from(document.querySelectorAll("[data-message-author-role]"));
       const userIndex = allMessages.indexOf(latestSubmittedUser);
       for (let i = allMessages.length - 1; i > userIndex; i -= 1) {
         const node = allMessages[i];
+        if (node.getAttribute("data-message-author-role") === "user") return null;
         if (node.getAttribute("data-message-author-role") !== "assistant" || hasReasoningUiMarker(node)) continue;
         const text = readAssistantText(node);
         if (text) return { node, text };
       }
     }
+
+    // Never fall back to an older assistant turn when the new user is visible.
+    if (latestSubmittedUser || (users.length && String(expectedPrompt || "").length <= 20000)) return null;
 
     // Fallback for layouts without explicit assistant-role markers. Skip the
     // newly submitted user turn itself, then accept the following new turn.
@@ -465,6 +528,7 @@
   }
 
   function isGenerating(composer) {
+    composer = findComposer() || composer;
     const scopes = [];
     const activeForm = composer && composer.closest("form");
     const activeComposer = composer && composer.closest('[data-testid="composer"]');
@@ -510,6 +574,7 @@
       let settled = false;
       let captureNoticeShown = false;
       let generationObserved = false;
+      let lastCheckAt = 0;
       const started = Date.now();
 
       const cleanup = () => {
@@ -525,16 +590,22 @@
         else resolve(answer);
       };
       const check = () => {
+        if (settled || Date.now() - lastCheckAt < 200) return;
+        lastCheckAt = Date.now();
         const generationActive = isGenerating(composer);
+        const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         if (generationActive) {
           generationObserved = true;
-          // Do not publish or accept a stable thought/progress fragment while
-          // ChatGPT is still generating the turn.
+          // Stream only visible answer content, never internal UI or JSON.
+          if (latest && typeof onProgress === "function" &&
+              submittedUser(snapshot, expectedPrompt)) {
+            const visible = publicStreamingText(latest.node);
+            if (visible) onProgress(visible);
+          }
           stableSince = 0;
           return;
         }
 
-        const latest = latestNewAssistantAnswer(snapshot, expectedPrompt);
         if (!latest || hasReasoningUiMarker(latest.node)) return;
 
         if (!captureNoticeShown) {
@@ -553,11 +624,13 @@
         const stableFor = Date.now() - stableSince;
         // A visible stop/streaming signal must disappear before the answer
         // can be accepted. Fast responses use a longer fallback quiet window.
-        const requiredQuietMs = generationObserved ? 2200 : 9000;
+        const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :
+          generationObserved ? 2200 : 9000;
         if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
           if (answer) {
-            if (typeof onProgress === "function") onProgress(answer);
+            const visible = publicStreamingText(latest.node);
+            if (visible && typeof onProgress === "function") onProgress(visible);
             console.info("Research Tools ChatGPT final response captured", {
               characters: answer.length,
               stableFor,
@@ -768,9 +841,11 @@
     let lastSentAnswer = "";
     let timer = null;
     let inFlight = false;
+    let stopped = false;
+    let failures = 0;
     const flush = async () => {
       timer = null;
-      if (inFlight || !latestAnswer || latestAnswer === lastSentAnswer) return;
+      if (stopped || inFlight || !latestAnswer || latestAnswer === lastSentAnswer) return;
       const answer = latestAnswer;
       inFlight = true;
       try {
@@ -778,24 +853,34 @@
           type: "CHATGPT_HANDOFF_PROGRESS",
           jobId,
           partialAnswer: answer,
-          progress: "وصلت إجابة ChatGPT إلى أدوات الباحث..."
+          progress: "يستقبل الموصل نص إجابة ChatGPT..."
         });
         lastSentAnswer = answer;
+        failures = 0;
       } catch (error) {
+        failures++;
         console.warn("Research Tools ChatGPT progress relay:", error);
       } finally {
         inFlight = false;
-        if (latestAnswer && latestAnswer !== lastSentAnswer && !timer) {
-          timer = setTimeout(flush, 650);
+        if (!stopped && latestAnswer && latestAnswer !== lastSentAnswer && !timer && failures < 4) {
+          timer = setTimeout(flush, failures ? 1000 * failures : 650);
         }
       }
     };
-    return function queue(answer) {
+    const queue = function (answer) {
+      if (stopped) return;
       const text = String(answer || "").trim();
       if (!text || text === latestAnswer || text === lastSentAnswer) return;
       latestAnswer = text;
+      failures = 0;
       if (!timer && !inFlight) timer = setTimeout(flush, 650);
     };
+    queue.stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+    return queue;
   }
 
   async function heartbeat() {
@@ -979,6 +1064,64 @@
     return findTextFileInput();
   }
 
+  // React may replace the editor, form and attachment card during upload.
+  // Inspect the live composer, and match the actual filename (including the
+  // shortened suffix used by compact attachment cards), not unrelated controls.
+  function findAttachedTextFile(composer, fileName) {
+    if (!composer) return null;
+    const filename = String(fileName || "").toLowerCase();
+    const suffix = filename.match(/([a-f0-9]{8,})\.txt$/i);
+    const matchesName = value => {
+      const label = String(value || "").toLowerCase();
+      if (label.includes(filename)) return true;
+      if (!suffix) return false;
+      const shortened = label.match(/(?:…|\.{2,}|^|\s)([a-f0-9]{8,})\.txt\b/i);
+      return Boolean(shortened && suffix[1].endsWith(shortened[1]));
+    };
+    const seen = new Set();
+    let scope = composer.closest("form") || composer.closest('[data-testid="composer"]') || composer.parentElement;
+    // The card can be a sibling of the editor's form in the newer layout.
+    // Never scan the conversation history or mistake the protocol text for a card.
+    while (scope && scope !== document.body && scope !== document.documentElement &&
+           !scope.matches("main, [role=main]")) {
+      for (const node of scope.querySelectorAll(
+        '[data-testid*="file" i],[data-testid*="attachment" i],[title],[aria-label],span,div'
+      )) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (node === composer || node.contains(composer) || composer.contains(node) ||
+            node.closest('[data-message-author-role], [contenteditable="true"]') ||
+            node.matches('input, textarea, button') || !isVisible(node)) continue;
+        const label = String(node.innerText || node.textContent || "").trim();
+        if (matchesName(node.getAttribute("title")) ||
+            matchesName(node.getAttribute("aria-label")) ||
+            (label.length <= 180 && matchesName(label))) {
+          return node;
+        }
+      }
+      // Stop at the smallest common composer shell, or before the history.
+      if (scope.querySelector('[data-message-author-role]')) break;
+      scope = scope.parentElement;
+    }
+    return null;
+  }
+
+  function attachedFileReady(composer, fileName) {
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    const card = findAttachedTextFile(current, fileName);
+    if (!card || !findSendButton(current)) return false;
+    const form = current.closest("form") || current.closest('[data-testid="composer"]');
+    const cardScope = card.closest('[data-testid*="attachment" i], [data-testid*="file" i]') || card.parentElement || card;
+    const uploadState = String(cardScope.innerText || "") + " " +
+      String(cardScope.getAttribute("aria-label") || "");
+    if (/uploading|upload in progress|failed to upload|upload failed|جار(?:ٍ|ي) الرفع|جاري الرفع|تعذر رفع الملف|فشل رفع الملف/i.test(uploadState)) return false;
+    const progressSelector = '[role="progressbar"],[data-state="uploading"],[data-status="uploading"]';
+    if (cardScope.matches(progressSelector) ||
+        Array.from(cardScope.querySelectorAll(progressSelector)).some(isVisible)) return false;
+    if (form && Array.from(form.querySelectorAll(progressSelector)).some(isVisible)) return false;
+    return true;
+  }
+
   async function attachTextFile(composer, attachment) {
     if (!attachment || !attachment.content) {
       throw new Error("محتوى ملف TXT المخصص للمستند غير متاح.");
@@ -988,6 +1131,9 @@
       throw new Error("لم يقبل الموصل إلا ملف TXT نصيًا لمحتوى المستند.");
     }
 
+    // A previous attempt may already have left this exact version in the
+    // composer. Reuse it only when the actual filename is verified.
+    if (attachedFileReady(composer, attachment.fileName)) return;
     const input = await ensureTextFileInput(composer);
     if (input.files && input.files.length) {
       throw new Error("يوجد ملف آخر مرفق في مربع ChatGPT. أزله أولًا حتى لا يختلط بمستند Word الحالي.");
@@ -1008,27 +1154,14 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
 
-    const form = composer && composer.closest("form");
     let readySince = 0;
     const ready = await waitForCondition(() => {
-      const visibleText = String(form && form.innerText || "");
-      const preview = form && Array.from(form.querySelectorAll(
-        '[data-testid*="file"],[data-testid*="attachment"],[aria-label*="file" i]'
-      )).some(node => node !== input && isVisible(node));
-      const showsFile = visibleText.includes(attachment.fileName) || Boolean(preview);
-      const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(visibleText);
-      const failed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(visibleText);
-      const progress = form && Array.from(form.querySelectorAll(
-        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
-      )).some(isVisible);
-      const stable = !failed && showsFile && !uploading && !progress &&
-        Boolean(findSendButton(composer));
-      if (!stable) {
+      if (!attachedFileReady(composer, attachment.fileName)) {
         readySince = 0;
         return false;
       }
       if (!readySince) readySince = Date.now();
-      return Date.now() - readySince >= 1000;
+      return Date.now() - readySince >= 750;
     }, 120000);
 
     if (!ready) {
@@ -1108,18 +1241,35 @@
     const jobId = String(job && job.id || "");
     if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
     let shouldFail = true;
+    let reportProgress = null;
     try {
       const prompt = String(job.prompt || "").trim();
       if (!prompt) throw new Error("وصل سؤال فارغ من أدوات الباحث.");
 
       composer = await ensureWordChatConversation(job, composer);
       if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
+      // Wait until the target conversation is idle. Never overwrite another
+      // generation or a draft entered in ChatGPT by the researcher.
+      if (!await waitForCondition(() => Boolean(findComposer()) && !isGenerating(findComposer()), 30000)) {
+        throw new Error("محادثة ChatGPT مشغولة بتوليد إجابة أخرى؛ لم يُرسل الطلب.");
+      }
+      composer = findComposer();
+      const existingDraft = composerDraft(composer);
+      if (existingDraft && normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
+        throw new Error("توجد مسودة أخرى في محادثة ChatGPT؛ لم أستبدلها بطلب Word.");
+      }
       const before = snapshotAssistantMessages();
-      await fillComposer(composer, prompt);
+      if (normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
+        await fillComposer(composer, prompt);
+      }
+      let attachment = null;
       if (job.attachment) {
         showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
-        const attachment = await downloadTextAttachment(job);
+        attachment = await downloadTextAttachment(job);
         await attachTextFile(composer, attachment);
+        composer = findComposer();
+        if (!composer) throw new Error("تعذر العثور على مربع الكتابة بعد إرفاق المستند.");
+        showNotice("تم إرفاق المستند؛ يجري إرسال الطلب…", false);
       }
 
       const ready = await sendRuntimeMessage({
@@ -1127,18 +1277,33 @@
       });
       if (!ready.ready) throw new Error("لم يؤكد العامل السحابي تجهيز الطلب.");
 
+      if (attachment && !await waitForCondition(
+        () => attachedFileReady(composer, attachment.fileName), 10000
+      )) throw new Error("تغيرت حالة المرفق قبل الإرسال؛ لم يُرسل الطلب.");
+      composer = findComposer() || composer;
       const sendButton = await waitForSendButton(composer, 10000);
+      const liveDraft = normalizedMessage(composerDraft(findComposer() || composer));
+      if (prompt.length <= 20000 && liveDraft !== normalizedMessage(prompt)) {
+        throw new Error("تغير نص السؤال في مربع ChatGPT قبل الإرسال؛ لم أرسل طلبًا مختلفًا.");
+      }
       sendButton.click();
+      const submitted = await waitForCondition(
+        () => confirmedSubmission(before, composer, prompt), 20000
+      );
+      if (!submitted) {
+        throw new Error("لم يؤكد ChatGPT ظهور السؤال بعد الضغط على إرسال. لم أكرر الإرسال تفاديًا لتكرار الطلب؛ تحقق من المحادثة.");
+      }
       showNotice("أُرسل السؤال تلقائيًا إلى ChatGPT. أنتظر اكتمال الإجابة…", false);
 
-      const reportProgress = createProgressReporter(jobId);
+      reportProgress = createProgressReporter(jobId);
       const answer = await waitForAssistantResponse(
         before,
         composer,
         reportProgress,
         prompt,
-        prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
+        attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
+      reportProgress.stop();
       const conversationReady = await waitForCondition(
         () => Boolean(currentConversationUrl()),
         45000
@@ -1146,6 +1311,9 @@
       const conversationUrl = currentConversationUrl();
       if (!conversationReady || !conversationUrl) {
         throw new Error("وصلت الإجابة، لكن ChatGPT لم يُظهر رابط المحادثة بعد؛ لم أحفظ الطلب على جلسة غير مؤكدة.");
+      }
+      if (job.conversationUrl && conversationPath(job.conversationUrl) !== conversationPath(conversationUrl)) {
+        throw new Error("تغيرت المحادثة أثناء استقبال الإجابة؛ لم أربطها بمحادثة Word الخاطئة.");
       }
       const stored = await sendRuntimeMessage({
         type: "CHATGPT_HANDOFF_RESULT",
@@ -1168,6 +1336,8 @@
         } catch (_) {}
       }
       throw error;
+    } finally {
+      if (reportProgress) reportProgress.stop();
     }
   }
 
@@ -1175,12 +1345,24 @@
     // Background tabs may process jobs; the Worker atomically allows only one tab to claim each job.
     if (busy || navigationPending) return;
     const composer = findComposer();
-    if (!composer) return;
+    if (!composer || isGenerating(composer)) return;
 
     busy = true;
     try {
-      const response = await sendRuntimeMessage({ type: "CHATGPT_HANDOFF_NEXT" });
-      if (response.job) await processJob(response.job, composer);
+      const claimAndProcess = async () => {
+        const current = findComposer();
+        if (!current || isGenerating(current)) return;
+        const response = await sendRuntimeMessage({ type: "CHATGPT_HANDOFF_NEXT" });
+        if (response.job) await processJob(response.job, current);
+      };
+      // Serialize all ChatGPT tabs of this origin while a job is being handled.
+      // The relay's atomic claim remains the fallback for older browsers.
+      if (navigator.locks && typeof navigator.locks.request === "function") {
+        await navigator.locks.request("researchtools-chatgpt-handoff", { ifAvailable: true },
+          lock => lock ? claimAndProcess() : undefined);
+      } else {
+        await claimAndProcess();
+      }
     } catch (error) {
       reportError(error);
     } finally {
@@ -1191,7 +1373,7 @@
   // A visible one-click test confirms DOM capture separately from job delivery.
   installCaptureDiagnosticButton();
 
-  // Only the visible ChatGPT tab participates in handoff polling.
+  // Refresh presence immediately on activation; background tabs may also poll.
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {
       heartbeat();

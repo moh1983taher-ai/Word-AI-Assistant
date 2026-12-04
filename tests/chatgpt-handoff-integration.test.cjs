@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.10");
+assert.equal(manifest.version, "0.4.11");
 has(contentScript, "TURN_SELECTOR");
 has(contentScript, "FALLBACK_MESSAGE_SELECTORS");
 has(contentScript, "getCaptureSelectorCounts");
@@ -42,7 +42,7 @@ has(contentScript, "latestNewAssistantAnswer(snapshot, expectedPrompt)");
 has(contentScript, "normalizedText === normalizedPrompt");
 has(contentScript, ".replace(/\\s+/g, \" \").trim()");
 has(contentScript, "conversationTurns: count(TURN_SELECTOR)");
-has(contentScript, "prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
+has(contentScript, "attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS");
 has(contentScript, "waitForAssistantResponse(");
 has(contentScript, "اختبار التقاط الرد");
 has(contentScript, "runCaptureDiagnostic");
@@ -54,7 +54,7 @@ has(background, 'relay("/v1/status"');
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية");
-has(contentScript, "requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 
 has(manifest.background.service_worker, "background.js");
@@ -120,6 +120,113 @@ has(background, "CHATGPT_HANDOFF_ATTACHMENT_CHUNK");
 has(background, '/attachment/" + chunkIndex');
 has(contentScript, "downloadTextAttachment(job)");
 has(contentScript, "attachTextFile(composer, attachment)");
+
+has(contentScript, "'#composer-submit-button'");
+has(contentScript, "attachedFileReady(composer, attachment.fileName)");
+// Exercise the live-DOM predicates in isolation with a re-rendered composer,
+// a compact filename card and unrelated busy controls.
+{
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  function findAttachedTextFile("),
+    contentScript.indexOf("  async function attachTextFile("));
+  const filename = "word-document-context-c98398ddcbda90c8aa6c2945.txt";
+  let current, nodes, progress = false, enabled = true;
+  const form = {
+    querySelectorAll(selector) {
+      return selector.includes("progressbar") ? [] : nodes;
+    },
+    querySelector() { return null; },
+    matches() { return false; },
+    parentElement: null
+  };
+  current = {
+    closest(selector) { return selector === "form" ? form : null; },
+    contains() { return false; },
+    isConnected: true
+  };
+  const makeCard = label => ({
+    innerText: label, textContent: label, parentElement: null,
+    getAttribute(name) { return name === "aria-label" ? null : null; },
+    contains() { return false; },
+    closest(selector) { return selector.includes("data-message-author-role") ? null : this; },
+    matches() { return false; },
+    querySelectorAll(selector) {
+      return progress && selector.includes("progressbar") ? [{}] : [];
+    }
+  });
+  const unrelated = makeCard("Add files");
+  const stale = { isConnected: false, closest() { throw Error("Detached composer"); } };
+  const context = {
+    document: { body: {}, documentElement: {} },
+    findComposer: () => current, isVisible: () => true,
+    findSendButton: () => enabled ? {} : null
+  };
+  vm.runInNewContext(source + "\nthis.ready = attachedFileReady;", context);
+  nodes = [unrelated];
+  assert.equal(context.ready(stale, filename), false);
+  nodes.push(makeCard("...8aa6c2945.txt"));
+  assert.equal(context.ready(stale, filename), true);
+  progress = true;
+  assert.equal(context.ready(stale, filename), false);
+  progress = false;
+  enabled = false;
+  assert.equal(context.ready(stale, filename), false);
+  enabled = true;
+  nodes = [makeCard("...deadbeef.txt")];
+  assert.equal(context.ready(stale, filename), false);
+  nodes = [makeCard(filename)];
+  assert.equal(context.ready(stale, filename), true);
+}
+
+has(contentScript, "confirmedSubmission(before, composer, prompt)");
+has(contentScript, 'navigator.locks.request("researchtools-chatgpt-handoff"');
+has(contentScript, "reportProgress.stop()");
+has(background, 'acknowledgedWrite(jobId, "result"');
+has(background, 'acknowledgedWrite(jobId, "ready"');
+has(bridge, 'state: "reconnecting"');
+has(wordTools, "prepareRevisionFromAnswer");
+has(routing, "onProgress: onChatGPTProgress");
+
+{
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  function normalizedMessage("),
+    contentScript.indexOf("  function isGenerating("));
+  const makeNode = (role, id, text) => ({
+    innerText: text, textContent: text,
+    getAttribute(name) { return name === "data-message-author-role" ? role :
+      name === "data-message-id" ? id : null; }
+  });
+  const oldUser = makeNode("user", "old-id", "أعد صياغة المستند.");
+  const oldReply = makeNode("assistant", "old-reply", "إجابة قديمة");
+  let messages = [oldUser, oldReply];
+  const snapshot = {
+    users: new Set([oldUser]), userIds: new Set(["old-id"]), userCount: 1,
+    nodes: new Set([oldReply]), textByNode: new Map([[oldReply, oldReply.innerText]])
+  };
+  const ctx = {
+    document: {
+      querySelectorAll(selector) {
+        return selector.includes('="user"') ? messages.filter(n => n.getAttribute("data-message-author-role") === "user") : messages;
+      }
+    },
+    hasReasoningUiMarker: () => false,
+    readAssistantText: node => node.innerText,
+    assistantNodes: () => messages.filter(n => n.getAttribute("data-message-author-role") === "assistant")
+  };
+  vm.runInNewContext(source + "\nthis.find = latestNewAssistantAnswer; this.submitted = submittedUser;", ctx);
+  assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
+  messages = [makeNode("user", "old-id", oldUser.innerText), oldReply];
+  assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
+  const newUser = makeNode("user", "new-id", oldUser.innerText);
+  messages.push(newUser);
+  assert.equal(ctx.find(snapshot, oldUser.innerText), null);
+  const newReply = makeNode("assistant", "new-reply", "الإجابة الصحيحة");
+  messages.push(newReply);
+  assert.equal(ctx.find(snapshot, oldUser.innerText).text, "الإجابة الصحيحة");
+  messages.push(makeNode("user", "unrelated", "سؤال آخر"), makeNode("assistant", "unrelated-reply", "إجابة أخرى"));
+  assert.equal(ctx.find(snapshot, oldUser.innerText), null);
+}
+
 has(contentScript, "input.files = transfer.files");
 has(readme, "في رسالة واحدة");
 
@@ -172,7 +279,56 @@ has(background, "CHATGPT_HANDOFF_NEXT");
 has(background, "CHATGPT_HANDOFF_HEARTBEAT");
 has(background, "CHATGPT_HANDOFF_FAIL");
 has(background, "CHATGPT_HANDOFF_RESULT");
-has(background, "/result");
+// The action-specific endpoint is now assembled by acknowledgedWrite.
+// Exercise the actual runtime listener below rather than requiring a literal URL.
+async function testResultAcknowledgement() {
+  const vm = require("node:vm");
+  const calls = [];
+  let listener;
+  let scenario = "lost-ack";
+  let posts = 0;
+  const answer = "الإجابة النهائية";
+  const conversationUrl = "https://chatgpt.com/c/confirmed";
+  const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+  const sandbox = {
+    chrome: {
+      storage: { local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) } },
+      runtime: { onMessage: { addListener: fn => { listener = fn; } } }
+    },
+    setTimeout: fn => { fn(); return 1; },
+    fetch: async (url, init) => {
+      const endpoint = new URL(url).pathname;
+      calls.push({ endpoint, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      if (init.method === "POST") {
+        posts++;
+        assert.equal(endpoint, "/v1/jobs/job-1/result");
+        assert.deepEqual(JSON.parse(init.body), { answer, conversationUrl });
+        if (posts === 1) throw Error("temporary network failure");
+        return reply({ completed: true });
+      }
+      assert.equal(endpoint, "/v1/jobs/job-1");
+      return reply(scenario === "retry" ? { state: "prompt_ready" } :
+        { state: "completed", answer: scenario === "mismatch" ? "إجابة مختلفة" : answer, conversationUrl });
+    }
+  };
+  vm.runInNewContext(background, sandbox);
+  const send = () => new Promise(resolve => {
+    assert.equal(listener({ type: "CHATGPT_HANDOFF_RESULT", jobId: "job-1", answer, conversationUrl }, {}, resolve), true);
+  });
+  const recovered = await send();
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.completed, true);
+  assert.equal(posts, 1, "A stored answer must not be sent twice after losing its acknowledgement");
+  assert.equal(calls.length, 2);
+  scenario = "retry"; posts = 0; calls.length = 0;
+  assert.equal((await send()).completed, true);
+  assert.equal(posts, 2, "Retry only when the original result was not stored");
+  scenario = "mismatch"; posts = 0; calls.length = 0;
+  const refused = await send();
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /إجابة مختلفة/);
+  assert.equal(posts, 1);
+}
 
 has(contentScript, "CHATGPT_HANDOFF_HEARTBEAT");
 has(contentScript, "composerReady: Boolean(composer)");
@@ -196,7 +352,7 @@ const generationBlock = contentScript.slice(
 lacks(generationBlock, `      '[aria-busy="true"]',`);
 has(generationBlock, '[data-message-author-role="assistant"][aria-busy="true"]');
 has(contentScript, 'composer.closest("form")');
-has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
@@ -238,14 +394,14 @@ has(contentScript, 'return heading ? "\\n\\n" + "#".repeat(level) + " " + headin
 has(contentScript, 'Array(width).fill("---").join(" | ")');
 has(contentScript, 'return label && label !== href ? "[" + label + "](<" + href + ">)" : href');
 
-// Thinking-mode safety: no text is emitted while the turn is still generating.
+// Thinking-mode safety: only the visible public answer body is emitted while generating.
 has(contentScript, "function hasReasoningUiMarker(node)");
 has(contentScript, "generationObserved = true");
 has(contentScript, "stableSince = 0");
-has(contentScript, "Do not publish or accept a stable thought/progress fragment");
+has(contentScript, "Stream only visible answer content, never internal UI or JSON.");
 has(contentScript, "hasReasoningUiMarker(node)) continue");
 has(contentScript, "[data-testid*='reasoning' i]");
-has(contentScript, "const requiredQuietMs = generationObserved ? 2200 : 9000");
+has(contentScript, "const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
@@ -316,4 +472,9 @@ has(background, '"/" + action');
 has(worker, "/requeue");
 has(worker, "/claim");
 
-console.log("ChatGPT automatic send-and-reply integration tests passed.");
+testResultAcknowledgement().then(() => {
+  console.log("ChatGPT automatic send-and-reply integration tests passed.");
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

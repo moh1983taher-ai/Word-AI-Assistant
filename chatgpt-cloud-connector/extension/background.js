@@ -26,13 +26,60 @@ async function relay(path, init) {
       cache: "no-store"
     });
   } catch (error) {
-    throw new Error("تعذر الوصول إلى Worker: " + (error && error.message ? error.message : String(error)));
+    const failure = new Error("تعذر الوصول إلى Worker: " + (error && error.message ? error.message : String(error)));
+    failure.transient = true;
+    throw failure;
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || ("Worker أعاد HTTP " + response.status));
+    const failure = new Error(data.error || ("Worker أعاد HTTP " + response.status));
+    failure.status = response.status;
+    failure.transient = response.status === 408 || response.status === 429 || response.status >= 500;
+    throw failure;
   }
   return data;
+}
+
+function pause(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+// Retry read-only operations and reconcile ambiguous acknowledgements before
+// replaying writes. Never retry a browser submission or a queue claim blindly.
+async function retryRead(path) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await relay(path, { method: "GET" }); }
+    catch (error) {
+      if (!error.transient || attempt >= 3) throw error;
+      await pause(500 * Math.pow(2, attempt));
+    }
+  }
+}
+
+async function acknowledgedWrite(jobId, action, body, expectedState, field) {
+  const path = "/v1/jobs/" + encodeURIComponent(jobId);
+  let failure;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const result = await relay(path + "/" + action, {
+        method: "POST", body: JSON.stringify(body)
+      });
+      if (result[field] === true) return result;
+      failure = new Error("لم يؤكد العامل السحابي العملية: " + action);
+    } catch (error) {
+      failure = error;
+      if (!error.transient && error.status !== 409) throw error;
+    }
+    const current = await retryRead(path);
+    if (current.state === expectedState) {
+      // For a completed response, confirm that it is the very same answer.
+      if (action !== "result" || String(current.answer || "").trim() === body.answer) {
+        return { [field]: true };
+      }
+      throw new Error("اكتمل الطلب بإجابة مختلفة؛ لم أستبدلها.");
+    }
+    if (current.state === "failed" || current.state === "completed") throw failure;
+    if (attempt < 3) await pause(500 * Math.pow(2, attempt));
+  }
+  throw failure;
 }
 
 function respondWith(promise, sendResponse) {
@@ -76,9 +123,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     respondWith(
-      relay("/v1/jobs/" + encodeURIComponent(jobId) + "/attachment/" + chunkIndex, {
-        method: "GET"
-      }).then(data => ({
+      retryRead("/v1/jobs/" + encodeURIComponent(jobId) + "/attachment/" + chunkIndex).then(data => ({
         fileName: String(data.fileName || ""),
         mimeType: String(data.mimeType || "text/plain"),
         chunkIndex: Number(data.chunkIndex),
@@ -96,9 +141,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "معرّف الطلب مفقود." });
       return false;
     }
-    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/ready", {
-      method: "POST", body: JSON.stringify({})
-    }).then(data => ({ ready: data.ready === true })), sendResponse);
+    respondWith(acknowledgedWrite(jobId, "ready", {}, "prompt_ready", "ready")
+      .then(data => ({ ready: data.ready === true })), sendResponse);
     return true;
   }
 
@@ -154,13 +198,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "معرّف الطلب أو نص الإجابة مفقود." });
       return false;
     }
-    respondWith(relay("/v1/jobs/" + encodeURIComponent(jobId) + "/result", {
-      method: "POST",
-      body: JSON.stringify({
-        answer,
-        conversationUrl: String(message.conversationUrl || "")
-      })
-    }).then(data => ({ completed: data.completed === true })), sendResponse);
+    respondWith(acknowledgedWrite(jobId, "result", {
+      answer,
+      conversationUrl: String(message.conversationUrl || "")
+    }, "completed", "completed").then(data => ({ completed: data.completed === true })), sendResponse);
     return true;
   }
 });
