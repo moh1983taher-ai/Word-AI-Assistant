@@ -520,7 +520,62 @@ has(background, '"/" + action');
 has(worker, "/requeue");
 has(worker, "/claim");
 
-testResultAcknowledgement().then(() => {
+async function testNativeTextPaste() {
+  const vm = require("node:vm");
+  const source = contentScript.slice(contentScript.indexOf("  async function fillComposer("),
+    contentScript.indexOf("  function findSendButton("));
+  const prompt = "<WORD_DOCUMENT_CONTEXT>\n" + "نص ".repeat(12000) + "\n</WORD_DOCUMENT_CONTEXT>";
+  let draft = "", labels = [], behavior = "text", fallbackCalls = 0, pasted = null;
+  const editor = {
+    isConnected: true, focus() {},
+    dispatchEvent(event) {
+      pasted = event.clipboardData;
+      if (behavior === "text") draft = pasted.getData("text/plain");
+      if (behavior === "card") labels = ["Pasted text.txt"];
+      if (behavior === "partial") draft = "جزء فقط";
+      if (behavior === "ignored") return true;
+      event.defaultPrevented = true;
+      return false;
+    }
+  };
+  class DataTransfer {
+    constructor() { this.data = {}; this.files = []; }
+    setData(type, value) { this.data[type] = value; }
+    getData(type) { return this.data[type]; }
+  }
+  class ClipboardEvent {
+    constructor(type, options) { this.type = type; Object.assign(this, options); }
+  }
+  const context = {
+    DataTransfer, ClipboardEvent,
+    findComposer: () => editor,
+    composerDraft: () => draft,
+    composerTextAttachmentLabels: () => labels,
+    normalizedMessage: value => String(value || "").replace(/\s+/g, " ").trim(),
+    nativeTextReady: (_, existing) => {
+      const fresh = labels.filter(label => !existing.has(label));
+      return fresh.length ? { mode: "native_text", labels: fresh, draft } : null;
+    },
+    insertComposerText: (_, value) => { fallbackCalls++; draft = value; },
+    waitForCondition: async predicate => Boolean(predicate())
+  };
+  vm.runInNewContext(source + "\nthis.fill = fillComposer;", context);
+  assert.equal((await context.fill(editor, prompt)).mode, "text");
+  assert.equal(pasted.getData("text/plain"), prompt);
+  assert.equal(pasted.files.length, 0);
+  assert.equal(fallbackCalls, 0);
+  behavior = "card"; draft = ""; labels = [];
+  assert.equal((await context.fill(editor, prompt)).mode, "native_text");
+  assert.equal(fallbackCalls, 0);
+  behavior = "ignored"; draft = ""; labels = [];
+  assert.equal((await context.fill(editor, prompt)).mode, "text");
+  assert.equal(fallbackCalls, 1);
+  behavior = "partial"; draft = ""; labels = [];
+  await assert.rejects(() => context.fill(editor, prompt), /لم يؤكد ChatGPT قبول النص الملصق كاملًا/);
+  assert.equal(fallbackCalls, 1);
+}
+
+testNativeTextPaste().then(testResultAcknowledgement).then(() => {
   console.log("ChatGPT automatic send-and-reply integration tests passed.");
 }).catch(error => {
   console.error(error);
