@@ -67,7 +67,10 @@
   }
 
   function paragraphTextFromXml(markup) {
-    const source = String(markup || "");
+    // Paragraph-property tab stops are formatting metadata, not text characters.
+    const source = String(markup || "").replace(
+      /<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr\s*>/gi, ""
+    );
     const parts = [];
     const tokenPattern = /<((?:[A-Za-z_][\w.-]*:)?t)\b[^>]*>([\s\S]*?)<\/\1\s*>|<((?:[A-Za-z_][\w.-]*:)?(?:tab|br|cr))\b[^>]*\/?>/g;
     let match;
@@ -193,7 +196,12 @@
     const bookmark = /<w:bookmark(?:Start|End)\b/i.test(xml);
     const comments = /<w:commentRange(?:Start|End)\b|<w:commentReference\b/i.test(xml);
     const footnote = /<w:footnoteReference\b|<w:endnoteReference\b/i.test(xml);
-    const field = /<w:fldChar\b|<w:instrText\b|<w:tab\b|<w:br\b/i.test(xml);
+    // Formatting tab stops in pPr are not literal tabs in paragraph text.
+    const paragraphContentXml = String(xml || "").replace(
+      /<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr\s*>/gi, ""
+    );
+    const field = /<w:fldChar\b|<w:instrText\b|<w:br\b/i.test(xml) ||
+      /<w:tab\b/i.test(paragraphContentXml);
     const fixedBlock = /<w:(?:sdt|altChunk|sectPr|permStart|permEnd|subDoc)\b/i.test(xml);
     const embedded = /<w:(?:drawing|pict|object|customXml|smartTag)\b|\br:(?:id|embed|link)=/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
@@ -296,7 +304,7 @@
       delete clean.hasStableParagraphXml;
       clean.rawOoxml = rawXml;
       return Object.assign(clean, locks(
-        rawXml,
+        hasStableParagraphXml ? record.ooxml : "",
         record.tableNestingLevel,
         record.text,
         hasStableParagraphXml,

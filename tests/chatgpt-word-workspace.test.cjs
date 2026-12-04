@@ -108,6 +108,69 @@ async function testCapture() {
   assert.equal(selected.paragraphs[0].id, "p00002");
 }
 
+async function testLocksUseOnlyMatchedParagraphXml() {
+  const fullPackage =
+    '<pkg:package><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:body>' +
+        '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>' +
+          '<w:r><w:t>فقرة سليمة</w:t></w:r></w:p>' +
+        '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>' +
+      '</w:body><w:sectPr/></w:document></pkg:package>';
+  const paragraph = mockParagraphWithXml("فقرة سليمة", fullPackage);
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: {
+        body: {
+          paragraphs: collection([paragraph]),
+          getRange() {
+            return { text: "فقرة سليمة\\r", load() { return this; } };
+          }
+        },
+        getSelection: () => selection
+      },
+      sync: async () => {}
+    })
+  };
+
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs.length, 1);
+  assert.equal(captured.paragraphs[0].locked, false);
+  assert.equal(captured.paragraphs[0].textLocked, false);
+  assert.equal(captured.paragraphs[0].deleteLocked, false);
+  assert.equal(captured.paragraphs[0].lockReason, "");
+
+  delete global.Word;
+  delete global.Office;
+
+  const literalTabXml =
+    '<pkg:package><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:body><w:p><w:r><w:t>قبل</w:t><w:tab/><w:t>بعد</w:t></w:r></w:p></w:body></w:document></pkg:package>';
+  const tabParagraph = mockParagraphWithXml("قبل\\tبعد", literalTabXml);
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = {
+    run: async callback => callback({
+      document: {
+        body: {
+          paragraphs: collection([tabParagraph]),
+          getRange() {
+            return { text: "قبل\\tبعد\\r", load() { return this; } };
+          }
+        },
+        getSelection: () => selection
+      },
+      sync: async () => {}
+    })
+  };
+  const tabCaptured = await workspace.capture({ scope: "document" });
+  assert.equal(tabCaptured.paragraphs[0].locked, true);
+  assert.match(tabCaptured.paragraphs[0].lockReason, /حقل أو فاصل Word/);
+
+  delete global.Word;
+  delete global.Office;
+}
+
 async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
   const first = mockParagraph("الفقرة الأولى.");
   const ambiguous = mockParagraphWithXml(
@@ -393,6 +456,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
 
 async function main() {
   await testCapture();
+  await testLocksUseOnlyMatchedParagraphXml();
   await testCaptureKeepsTextWhenOoxmlIsAmbiguous();
   await testApplyAroundFixedFootnoteAnchor();
 
