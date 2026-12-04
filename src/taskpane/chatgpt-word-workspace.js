@@ -19,6 +19,38 @@
       error("يتطلب مسار ChatGPT المستقل WordApi 1.3 على الأقل؛ لم يُرسل المستند ولم يُعدّل.");
     }
   }
+  function extractParagraphXml(ooxml) {
+    const source = String(ooxml || "");
+    const pattern = /<((?:[A-Za-z_][\w.-]*:)?p)\b([^>]*)>[\s\S]*?<\/\1\s*>/g;
+    const matches = [];
+    let match;
+    while ((match = pattern.exec(source)) !== null) matches.push(match[0]);
+    if (matches.length !== 1) return [];
+
+    const paragraph = matches[0];
+    const rootMatch = source.match(/<([A-Za-z_][\w.-]*)(?:\s[^>]*)?>/);
+    const rootOpen = rootMatch ? rootMatch[0] : "";
+    const paragraphOpenMatch = paragraph.match(/^<[^>]+>/);
+    if (!rootOpen || !paragraphOpenMatch) return matches;
+
+    const paragraphOpen = paragraphOpenMatch[0];
+    const declared = new Set();
+    const ownDeclarations = paragraphOpen.matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?=/g);
+    for (const item of ownDeclarations) declared.add(item[1] || "");
+    const inherited = [];
+    const namespacePattern = /\sxmlns(?::([A-Za-z_][\w.-]*))?=(["'])(.*?)\2/g;
+    let namespaceMatch;
+    while ((namespaceMatch = namespacePattern.exec(rootOpen)) !== null) {
+      const prefix = namespaceMatch[1] || "";
+      if (declared.has(prefix)) continue;
+      declared.add(prefix);
+      inherited.push(namespaceMatch[0]);
+    }
+    if (!inherited.length) return matches;
+    const standaloneOpen = paragraphOpen.replace(/>$/, inherited.join("") + ">");
+    return [standaloneOpen + paragraph.slice(paragraphOpen.length)];
+  }
+
   function locks(xml, tableLevel) {
     const tracked = /<w:(?:ins|del|moveFrom|moveTo)\b/i.test(xml);
     const table = Number(tableLevel) > 0;
@@ -61,17 +93,21 @@
     });
     await context.sync();
     return items.map((p, i) => {
-      const xml = String(xmlResults[i] && xmlResults[i].value || "");
-      if (!xml) error("لم يرجع Word بنية OOXML للفقرة " + (i + 1) + ".");
+      const rawXml = String(xmlResults[i] && xmlResults[i].value || "");
+      if (!rawXml) error("لم يرجع Word بنية OOXML للفقرة " + (i + 1) + ".");
+      const paragraphXml = extractParagraphXml(rawXml);
+      if (paragraphXml.length !== 1 || !paragraphXml[0]) {
+        error("تعذر استخراج بنية فقرة Word مستقلة للفقرة " + (i + 1) + ".");
+      }
       const level = Number(p.tableNestingLevel) || 0;
       return Object.assign({
         id: "p" + String(i + 1).padStart(5, "0"),
         index: i,
         targetIndex: i,
         text: text(p.text),
-        ooxml: xml,
+        ooxml: paragraphXml[0],
         tableNestingLevel: level
-      }, locks(xml, level));
+      }, locks(rawXml, level));
     });
   }
   function findSelectionStart(all, selected) {
@@ -491,7 +527,7 @@
     };
   }
   const api = Object.freeze({
-    engine: ENGINE, capture: capture, buildReadResult: readResult,
+    engine: ENGINE, capture: capture, extractParagraphXml: extractParagraphXml, buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
     validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
     applyRevision: applyRevision
