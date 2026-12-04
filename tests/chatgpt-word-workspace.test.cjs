@@ -1292,7 +1292,9 @@ async function testReattachesMissingCachedContextOnce() {
       contextDelivery: reused,
       onContextMissing: async delivery => Object.assign({}, delivery, {
         delivery: "attached",
-        prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n{\\"delivery\\":\\"attached\\"}\\n</WORD_DOCUMENT_CONTEXT_REF>",
+        prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n" +
+          JSON.stringify({ delivery: "attached" }) +
+          "\\n</WORD_DOCUMENT_CONTEXT_REF>",
         attachment: {
           fileName: context.fileName,
           mimeType: context.mimeType,
