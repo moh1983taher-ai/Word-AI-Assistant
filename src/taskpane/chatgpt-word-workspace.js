@@ -675,10 +675,8 @@
     const fileContent = "<WORD_DOCUMENT_CONTEXT>\n" +
       JSON.stringify(documentPayload, null, 2) +
       "\n</WORD_DOCUMENT_CONTEXT>";
-    const fileBytes = new Encoder().encode(fileContent).byteLength;
-    if (fileBytes > 1900000) {
-      error("تجاوز ملف سياق Word الحد الآمن للإرسال (1.9 ميغابايت)؛ حدّد نطاقًا أصغر.");
-    }
+    // The full snapshot is retained locally. Only individual messages are
+    // limited; large snapshots are delivered in successive text parts.
     return {
       format: payload.format,
       versionId,
@@ -700,12 +698,140 @@
       fileName: context.fileName,
       scope: context.scope,
       paragraphCount: context.paragraphCount,
-      delivery: delivery || "attached"
+      delivery: delivery || "inline",
+      transport: "inline"
     };
     if (replacesVersionId) reference.replacesVersionId = String(replacesVersionId);
     return "<WORD_DOCUMENT_CONTEXT_REF>\n" +
       JSON.stringify(reference) +
       "\n</WORD_DOCUMENT_CONTEXT_REF>";
+  }
+
+  // Empirical operating limit agreed with the researcher. Count the entire
+  // outgoing message, not just the prose of the document. The byte ceiling
+  // reflects the existing relay transport, not a ChatGPT context-window limit.
+  const MAX_PASTE_WORDS = 23000;
+  const MAX_RELAY_PROMPT_BYTES = 1990000;
+  function pasteWordCount(value) {
+    return (String(value || "").match(/\S+/gu) || []).length;
+  }
+  function fitsTextMessage(value) {
+    const Encoder = root.TextEncoder || (typeof TextEncoder !== "undefined" ? TextEncoder : null);
+    return pasteWordCount(value) <= MAX_PASTE_WORDS &&
+      (!Encoder || new Encoder().encode(value).byteLength <= MAX_RELAY_PROMPT_BYTES);
+  }
+  function textContextMessages(prompt, delivery) {
+    const base = String(prompt || "").trim();
+    if (!fitsTextMessage(base)) error("تجاوز الطلب نفسه حد 23000 كلمة أو سعة رسالة الوسيط.");
+    if (!delivery || delivery.delivery === "reused") return [base];
+    const context = delivery.context;
+    if (!context || !context.content) error("بيانات السياق النصي للمستند غير متاحة.");
+    const note = "سياق المستند مضمّن نصيًا في هذه الرسالة، وليس ملفًا مرفقًا يدويًا. اعتمد معرّف النسخة والفقرات الواردة فيه.";
+    const single = base + "\n\n" + note + "\n" + context.content;
+    if (fitsTextMessage(single)) return [single];
+
+    const envelope = String(context.content).match(/^<WORD_DOCUMENT_CONTEXT>\s*([\s\S]*?)\s*<\/WORD_DOCUMENT_CONTEXT>$/);
+    if (!envelope) error("تعذر تقسيم بنية سياق المستند.");
+    const data = JSON.parse(envelope[1]);
+    if (!Array.isArray(data.paragraphs) || !data.paragraphs.length ||
+        data.versionId !== context.versionId) error("تعذر التحقق من نسخة السياق قبل تقسيمها.");
+    const { paragraphs, ...meta } = data;
+    const groups = [];
+    let group = [];
+    function render(items, part, total, last) {
+      const header = "سياق Word النصي، الجزء " + part + " من " + total + "، للنسخة " + context.versionId + ". " +
+        "الأجزاء متتابعة في المحادثة نفسها. اجمع الفقرات بمعرّفاتها الأصلية؛ عند وجود textFragment اجمع text حسب textOffset (وحدات UTF-16)، دون حذف أو إضافة فواصل. " +
+        (last ? "هذا آخر جزء؛ نفّذ طلب الباحث بعد جمع الأجزاء كلها." :
+          'لا تنفذ المهمة بعد. أكد استلام هذا الجزء فقط بصيغة JSON: ' +
+          JSON.stringify({ status: "context_part_received", versionId: context.versionId, part }));
+      const body = "<WORD_DOCUMENT_CONTEXT>\n" + JSON.stringify({
+        ...meta, partIndex: part, partCount: total, paragraphs: items
+      }, null, 2) + "\n</WORD_DOCUMENT_CONTEXT>";
+      return (last ? base + "\n\n" : "") + header + "\n" + body;
+    }
+    // Reserve room for both the final request and an acknowledgement header.
+    // The placeholder numbers are longer than any feasible part index.
+    const placeholder = 999999999;
+    const fits = items => fitsTextMessage(render(items, placeholder, placeholder, true)) &&
+      fitsTextMessage(render(items, placeholder, placeholder, false));
+    function flush() { if (group.length) groups.push(group); group = []; }
+    for (const paragraph of paragraphs) {
+      if (fits(group.concat([paragraph]))) {
+        group.push(paragraph);
+        continue;
+      }
+      flush();
+      if (fits([paragraph])) {
+        group.push(paragraph);
+        continue;
+      }
+      // A single exceptionally large paragraph must also be transferable.
+      // Split only its text; repeat its identity and exact offsets so the
+      // model can reconstruct the original paragraph without changing IDs.
+      const original = String(paragraph.text || "");
+      let offset = 0;
+      while (offset < original.length) {
+        const fragment = end => ({
+          ...paragraph, text: original.slice(offset, end), textFragment: true,
+          textOffset: offset, textLength: original.length
+        });
+        let low = offset + 1, high = original.length, end = offset;
+        while (low <= high) {
+          const mid = Math.floor((low + high) / 2);
+          if (fits([fragment(mid)])) { end = mid; low = mid + 1; }
+          else high = mid - 1;
+        }
+        // Avoid splitting a Unicode surrogate pair.
+        if (end < original.length && /[\uD800-\uDBFF]/.test(original.charAt(end - 1))) end--;
+        if (end <= offset) error("تجاوزت بيانات فقرة واحدة سعة رسالة الوسيط.");
+        if (end < original.length) {
+          const tail = original.slice(offset, end);
+          const boundary = tail.search(/\s+\S*$/u);
+          if (boundary > tail.length / 2) end = offset + boundary;
+        }
+        groups.push([fragment(end)]);
+        offset = end;
+      }
+      if (!original.length) error("تجاوزت البيانات المصاحبة لفقرة واحدة سعة الرسالة.");
+    }
+    flush();
+    const messages = groups.map((items, index) => render(items, index + 1, groups.length, index === groups.length - 1));
+    if (!messages.length || messages.some(message => !fitsTextMessage(message))) {
+      error("تعذر تقسيم سياق المستند ضمن حد الرسائل المعتمد.");
+    }
+    return messages;
+  }
+
+  async function sendContextPrompt(bridge, prompt, delivery, options) {
+    const settings = options || {};
+    const messages = textContextMessages(prompt, delivery);
+    let response, conversationUrl = String(delivery && delivery.conversationUrl || "");
+    for (let index = 0; index < messages.length; index++) {
+      const last = index === messages.length - 1;
+      if (messages.length > 1 && typeof settings.onProgress === "function") {
+        settings.onProgress({ progress: "ينقل سياق Word نصيًا: الجزء " + (index + 1) + " من " + messages.length + "..." });
+      }
+      response = await bridge.preparePrompt(messages[index], {
+        wordChatId: settings.wordChatId,
+        // Intermediate acknowledgements are not the researcher's answer.
+        onProgress: last ? settings.onProgress : undefined,
+        attachment: null
+      });
+      const actual = String(response && response.conversationUrl || "");
+      if (conversationUrl && actual && actual !== conversationUrl) {
+        error("تغيرت محادثة ChatGPT أثناء نقل سياق المستند؛ لم تُعتمد الإجابة.");
+      }
+      if (actual) conversationUrl = actual;
+      if (!last) {
+        if (!actual) error("لم يؤكد الموصل محادثة الجزء " + (index + 1) + " من سياق Word.");
+        const ack = parseJson(response && response.answer);
+        if (!ack || ack.status !== "context_part_received" ||
+            ack.versionId !== delivery.context.versionId || Number(ack.part) !== index + 1) {
+          error("لم يؤكد ChatGPT استلام الجزء " + (index + 1) + " من سياق المستند؛ أوقف النقل دون تطبيق تعديل.");
+        }
+      }
+    }
+    return response;
   }
 
   function readResult(captured) {
@@ -923,8 +1049,9 @@
       const context = await buildDocumentContext(captured);
       delivery = {
         context,
-        prompt: buildDocumentContextReference(context, "attached"),
-        attachment: { fileName: context.fileName, mimeType: context.mimeType, content: context.content }
+        delivery: "inline",
+        prompt: buildDocumentContextReference(context, "inline"),
+        attachment: null
       };
     }
     const prompt = String(delivery.prompt || "");
@@ -933,30 +1060,25 @@
       error("تجاوزت رسالة مرجع سياق المستند الحد الآمن للوسيط.");
     }
     if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT سياق المستند ويعد خطة تحرير موحدة..." });
-    let response = await bridge.preparePrompt(prompt, {
-      wordChatId: String(settings.wordChatId),
-      onProgress: settings.onProgress,
-      attachment: delivery.attachment || null
-    });
+    let response = await sendContextPrompt(bridge, prompt, delivery, settings);
     let answer = String(response && response.answer || "").trim();
     if (!answer) error("لم يرجع ChatGPT خطة تحرير قابلة للتحقق.");
     let responseData = parseJson(answer);
     if (String(responseData.status || "").toLowerCase() === "context_missing") {
       if (delivery.delivery !== "reused" || typeof settings.onContextMissing !== "function") {
-        error("لم يتمكن ChatGPT من الوصول إلى ملف سياق Word المرفق؛ لم تُعتمد أي خطة.");
+        error("لم يتمكن ChatGPT من قراءة سياق Word النصي؛ لم تُعتمد أي خطة.");
       }
       delivery = await settings.onContextMissing(delivery);
-      response = await bridge.preparePrompt(delivery.prompt, {
-        wordChatId: String(settings.wordChatId),
-        onProgress: settings.onProgress,
-        attachment: delivery.attachment
-      });
+      response = await sendContextPrompt(bridge, delivery.prompt, delivery, settings);
       answer = String(response && response.answer || "").trim();
-      if (!answer) error("لم يرجع ChatGPT خطة بعد إعادة إرفاق سياق Word.");
+      if (!answer) error("لم يرجع ChatGPT خطة بعد إعادة إرسال سياق Word.");
       responseData = parseJson(answer);
       if (String(responseData.status || "").toLowerCase() === "context_missing") {
-        error("أُعيد إرفاق ملف سياق Word، لكن ChatGPT لم يتمكن من قراءته.");
+        error("أُعيد إرسال سياق Word نصيًا، لكن ChatGPT لم يتمكن من قراءته.");
       }
+    }
+    if (responseData.versionId && responseData.versionId !== delivery.context.versionId) {
+      error("خطة التحرير لا تطابق نسخة المستند المرسلة.");
     }
     const plan = validatePlan(answer, captured);
     if (typeof settings.onContextConfirmed === "function") {
@@ -1417,6 +1539,8 @@
     engine: ENGINE, capture: capture, extractParagraphXml: extractParagraphXml,
     buildDocumentContext: buildDocumentContext,
     buildDocumentContextReference: buildDocumentContextReference,
+    textContextMessages: textContextMessages,
+    sendContextPrompt: sendContextPrompt,
     buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
     prepareRevisionFromAnswer: prepareRevisionFromAnswer,

@@ -74,37 +74,65 @@
   }
 
   function composerTextAttachmentLabels(composer) {
-    const form = composer && composer.closest("form");
-    const scope = form || document;
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    if (!current) return [];
     const selectors = [
-      '[data-testid*="file" i]',
-      '[data-testid*="attachment" i]',
-      '[data-testid*="upload" i]',
-      '[aria-label*=".txt" i]',
-      '[title*=".txt" i]'
-    ];
-    const nodes = selectors.flatMap(selector =>
-      Array.from(scope.querySelectorAll(selector))
-    );
-    return Array.from(new Set(nodes.filter(isVisible).map(node => [
-      node.innerText,
-      node.textContent,
-      node.getAttribute("aria-label"),
-      node.getAttribute("title"),
-      node.getAttribute("data-testid")
-    ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim())
-      .filter(value => /\.txt(?:\b|$)|text file|ملف نصي|ملف txt/i.test(value))));
+      '[data-testid*="file" i]', '[data-testid*="attachment" i]',
+      '[data-testid*="paste" i]', '[data-testid*="upload" i]',
+      '[aria-label*=".txt" i]', '[title*=".txt" i]',
+      '[aria-label*="pasted text" i]', '[title*="pasted text" i]',
+      '[aria-label*="show in text field" i]', '[title*="show in text field" i]',
+      '[aria-label*="النص الملصق"]', '[title*="النص الملصق"]',
+      '[aria-label*="إظهار في حقل النص"]', '[title*="إظهار في حقل النص"]'
+    ].join(",");
+    const labels = new Set();
+    const seen = new Set();
+    let scope = current.closest("form") || current.closest('[data-testid="composer"]') || current.parentElement;
+    // The native pasted-text card may sit beside the form, but not in an
+    // earlier user/assistant turn. Ignore the editor and its ancestor text.
+    while (scope && scope !== document.body && scope !== document.documentElement &&
+           !scope.matches("main, [role=main]")) {
+      for (const node of scope.querySelectorAll(selectors)) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (node === current || node.contains(current) || current.contains(node) ||
+            node.closest('[data-message-author-role], [contenteditable="true"]') ||
+            !isVisible(node)) continue;
+        const label = [
+          node.getAttribute("aria-label"), node.getAttribute("title"),
+          node.getAttribute("data-testid"),
+          String(node.innerText || node.textContent || "").slice(0, 300)
+        ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+        if (/\.txt(?:\b|$)|text file|pasted[-_\s]+text|show in text field|ملف نصي|ملف txt|النص الملصق|نص ملصق|إظهار في حقل النص/i.test(label)) {
+          labels.add(label);
+        }
+      }
+      if (scope.querySelector('[data-message-author-role]')) break;
+      scope = scope.parentElement;
+    }
+    return Array.from(labels);
   }
 
-  async function fillComposer(element, prompt) {
-    if (!element || !prompt) throw new Error("لم يُعثر على مربع كتابة صالح في ChatGPT.");
-    const existingTextFiles = new Set(composerTextAttachmentLabels(element));
-    element.focus();
+  function nativeTextReady(composer, existingLabels) {
+    const current = findComposer() || (composer && composer.isConnected !== false ? composer : null);
+    if (!current) return null;
+    const form = current.closest("form") || current.closest('[data-testid="composer"]');
+    const formText = String(form && form.innerText || "");
+    if (/failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف|uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(formText)) return null;
+    if (form && Array.from(form.querySelectorAll(
+      '[role="progressbar"],[data-state="uploading"],[data-status="uploading"]'
+    )).some(isVisible)) return null;
+    const labels = composerTextAttachmentLabels(current).filter(label => !existingLabels.has(label));
+    return labels.length && findSendButton(current) ? {
+      mode: "native_text", labels, draft: normalizedMessage(composerDraft(current))
+    } : null;
+  }
 
+  function insertComposerText(element, prompt) {
+    element.focus();
     if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) {
       const prototype = element instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : HTMLInputElement.prototype;
+        ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
       if (!descriptor || typeof descriptor.set !== "function") {
         throw new Error("تعذر تحديث قيمة مربع الكتابة في ChatGPT.");
@@ -115,44 +143,57 @@
         document.execCommand("selectAll", false, null);
         document.execCommand("insertText", false, prompt);
       } catch (_) {}
-      const current = String(element.innerText || element.textContent || "");
-      if (!current.includes(prompt)) {
+      if (normalizedMessage(composerDraft(element)) !== normalizedMessage(prompt)) {
         element.replaceChildren(document.createTextNode(prompt));
       }
     }
-
     element.dispatchEvent(new InputEvent("input", {
       bubbles: true, inputType: "insertText", data: prompt
     }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 
-    const visibleText = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
-      ? element.value
-      : (element.innerText || element.textContent);
-    if (String(visibleText || "").includes(prompt)) return;
-
-    // ChatGPT may convert a very long pasted text into its own .txt attachment.
-    // Accept that native conversion only when a new text-file chip is visible
-    // and the composer has settled; never create or upload a file from this extension.
-    const nativeAttachmentReady = await waitForCondition(() => {
-      const form = element.closest("form");
-      const formText = String(form && form.innerText || "");
-      const uploadFailed = /failed to upload|upload failed|تعذر رفع الملف|فشل رفع الملف/i.test(formText);
-      const uploading = /uploading|upload in progress|جار(?:ٍ|ي) الرفع|جاري الرفع/i.test(formText);
-      const progress = form && Array.from(form.querySelectorAll(
-        '[role="progressbar"],[aria-busy="true"],[data-state="uploading"]'
-      )).some(isVisible);
-      const newTextFile = composerTextAttachmentLabels(element)
-        .some(label => !existingTextFiles.has(label));
-      return newTextFile && !uploadFailed && !uploading && !progress &&
-        Boolean(findSendButton(element));
-    }, 30000);
-
-    if (!nativeAttachmentReady) {
-      throw new Error(
-        "لم يؤكد ChatGPT إدراج الرسالة كاملة أو تحويل النص تلقائيًا إلى مرفق TXT؛ لم يُرسل الطلب."
-      );
+  async function fillComposer(element, prompt) {
+    if (!element || !prompt) throw new Error("لم يُعثر على مربع كتابة صالح في ChatGPT.");
+    const existingTextFiles = new Set(composerTextAttachmentLabels(element));
+    const expected = normalizedMessage(prompt);
+    let result = null;
+    function inspect() {
+      const current = findComposer() || (element.isConnected !== false ? element : null);
+      if (!current) return false;
+      if (normalizedMessage(composerDraft(current)) === expected) {
+        result = { mode: "text" };
+        return true;
+      }
+      // ChatGPT may convert a very long pasted text into its own .txt attachment.
+      // No File object, upload input or system clipboard is involved.
+      result = nativeTextReady(current, existingTextFiles);
+      return Boolean(result);
     }
+
+    // Use the actual text-paste pathway for Word context and long prompts.
+    // Dispatching a synthetic paste does not perform the browser's default
+    // insertion, so retain direct text insertion only if the page ignores it.
+    if (prompt.includes("<WORD_DOCUMENT_CONTEXT>") || prompt.length > 10000) {
+      element.focus();
+      const clipboard = new DataTransfer();
+      clipboard.setData("text/plain", prompt);
+      const event = new ClipboardEvent("paste", {
+        bubbles: true, cancelable: true, composed: true, clipboardData: clipboard
+      });
+      const handled = !element.dispatchEvent(event) || event.defaultPrevented;
+      if (await waitForCondition(inspect, handled ? 30000 : 2500)) return result;
+      const current = findComposer() || (element.isConnected !== false ? element : null);
+      // Do not insert again after a handled paste or partial insertion.
+      if (handled || !current || composerDraft(current) ||
+          composerTextAttachmentLabels(current).some(label => !existingTextFiles.has(label))) {
+        throw new Error("لم يؤكد ChatGPT قبول النص الملصق كاملًا؛ لم يُرسل الطلب.");
+      }
+      element = current;
+    }
+    insertComposerText(element, prompt);
+    if (await waitForCondition(inspect, 30000)) return result;
+    throw new Error("لم يؤكد ChatGPT إدراج الرسالة كاملة أو تحويل النص تلقائيًا؛ لم يُرسل الطلب.");
   }
 
   function findSendButton(composer) {
@@ -1303,9 +1344,13 @@
       if (existingDraft && normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
         throw new Error("توجد مسودة أخرى في محادثة ChatGPT؛ لم أستبدلها بطلب Word.");
       }
+      if (!job.attachment && composerTextAttachmentLabels(composer).length) {
+        throw new Error("يوجد نص أو ملف سابق في مربع ChatGPT. أزله قبل إرسال مستند Word حتى لا تختلط المسودات.");
+      }
       const before = snapshotAssistantMessages();
+      let insertion = { mode: "text" };
       if (normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
-        await fillComposer(composer, prompt);
+        insertion = await fillComposer(composer, prompt);
       }
       let attachment = null;
       if (job.attachment) {
@@ -1327,13 +1372,23 @@
       )) throw new Error("تغيرت حالة المرفق قبل الإرسال؛ لم يُرسل الطلب.");
       composer = findComposer() || composer;
       const sendButton = await waitForSendButton(composer, 10000);
-      const liveDraft = normalizedMessage(composerDraft(findComposer() || composer));
-      if (prompt.length <= 20000 && liveDraft !== normalizedMessage(prompt)) {
+      const liveComposer = findComposer() || composer;
+      const liveDraft = normalizedMessage(composerDraft(liveComposer));
+      if (insertion.mode === "native_text") {
+        const labels = composerTextAttachmentLabels(liveComposer);
+        if (liveDraft !== insertion.draft || !insertion.labels.some(label => labels.includes(label)) ||
+            !nativeTextReady(liveComposer, new Set())) {
+          throw new Error("تغيرت حالة النص الملصق قبل الإرسال؛ لم يُرسل الطلب.");
+        }
+      } else if (liveDraft !== normalizedMessage(prompt)) {
         throw new Error("تغير نص السؤال في مربع ChatGPT قبل الإرسال؛ لم أرسل طلبًا مختلفًا.");
       }
+      // For native pasted-text cards the displayed user bubble may omit the
+      // payload. Match the newly created user turn rather than its hidden text.
+      const expectedReplyPrompt = insertion.mode === "native_text" ? "" : prompt;
       sendButton.click();
       const submitted = await waitForCondition(
-        () => confirmedSubmission(before, composer, prompt), 20000
+        () => confirmedSubmission(before, composer, expectedReplyPrompt), 20000
       );
       if (!submitted) {
         throw new Error("لم يؤكد ChatGPT ظهور السؤال بعد الضغط على إرسال. لم أكرر الإرسال تفاديًا لتكرار الطلب؛ تحقق من المحادثة.");
@@ -1345,7 +1400,7 @@
         before,
         composer,
         reportProgress,
-        prompt,
+        expectedReplyPrompt,
         attachment || prompt.length > 20000 ? 900000 : RESPONSE_TIMEOUT_MS
       );
       reportProgress.stop();
