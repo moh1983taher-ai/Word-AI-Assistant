@@ -23,7 +23,9 @@ global.ChatGPTWordEditor = new Proxy({}, {
   get() { throw new Error("Legacy ChatGPTWordEditor was accessed."); }
 });
 
+const realWorkspace = require(path.join(__dirname, "..", "src", "taskpane", "chatgpt-word-workspace.js"));
 global.ChatGPTWordWorkspace = {
+  sendContextPrompt: realWorkspace.sendContextPrompt,
   capture: async options => {
     captureCalls.push(options);
     const paragraph = {
@@ -82,13 +84,9 @@ global.ChatGPTWordWorkspace = {
   }),
   prepareRevision: async (instruction, captured, options) => {
     revisionCalls.push({ instruction, captured, options });
-    const response = await global.ChatGPTWordBridge.preparePrompt(
-      options.contextDelivery.prompt,
-      {
-        wordChatId: options.wordChatId,
-        attachment: options.contextDelivery.attachment,
-        onProgress: options.onProgress
-      }
+    const response = await realWorkspace.sendContextPrompt(
+      global.ChatGPTWordBridge, options.contextDelivery.prompt, options.contextDelivery,
+      { wordChatId: options.wordChatId, onProgress: options.onProgress }
     );
     await options.onContextConfirmed(options.contextDelivery, response);
     return {
@@ -149,8 +147,7 @@ async function main() {
   );
   assert.equal(legacyToolCall.name, "prepare_combined_revision");
 
-  // The first read attaches one unified TXT package. The tool result carries
-  // only a small reference, not a second copy of the document text.
+  // The first read sends the complete snapshot as inline text, not an uploaded file.
   answers.push(
     "<TOOL_CALL>{\"name\":\"read_document\",\"arguments\":{\"scope\":\"document\"}}</TOOL_CALL>",
     "<FINAL>اطلعت على المستند.</FINAL>"
@@ -164,10 +161,10 @@ async function main() {
   assert.equal(bridgeCalls[0].prompt, "اقرأ المستند ولخص موضوعه.");
   assert.ok(bridgeCalls[1].prompt.includes("<WORD_TOOL_RESULT>"));
   assert.ok(bridgeCalls[1].prompt.includes("<WORD_DOCUMENT_CONTEXT_REF>"));
-  assert.ok(!bridgeCalls[1].prompt.includes("مادة خام من المستند."));
+  assert.ok(bridgeCalls[1].prompt.includes("مادة خام من المستند."));
+  assert.ok(bridgeCalls[1].prompt.includes("<WORD_DOCUMENT_CONTEXT>"));
   assert.ok(!bridgeCalls[1].prompt.includes("documentText"));
-  assert.ok(bridgeCalls[1].options.attachment.content.includes("مادة خام من المستند."));
-  assert.ok(bridgeCalls[1].options.attachment.fileName.endsWith(".txt"));
+  assert.equal(bridgeCalls[1].options.attachment, null);
 
   // The same captured content in the same ChatGPT conversation is reused
   // without uploading the document again.
@@ -203,8 +200,9 @@ async function main() {
   });
   assert.equal(recovered.answer, "استعدت سياق المستند.");
   assert.equal(bridgeCalls[5].options.attachment, null);
-  assert.ok(bridgeCalls[6].options.attachment.content.includes("مادة خام من المستند."));
-  assert.ok(bridgeCalls[6].prompt.includes('"delivery":"attached"'));
+  assert.equal(bridgeCalls[6].options.attachment, null);
+  assert.ok(bridgeCalls[6].prompt.includes("مادة خام من المستند."));
+  assert.ok(bridgeCalls[6].prompt.includes('"delivery":"inline"'));
   assert.ok(bridgeCalls[6].prompt.includes("<WORD_TOOL_RESULT>"));
   assert.ok(bridgeCalls[6].prompt.includes('"tool":"read_document"'));
 
@@ -223,7 +221,8 @@ async function main() {
   const updatedDelivery = revisionCalls[1].options.contextDelivery;
   assert.equal(updatedDelivery.delivery, "updated");
   assert.ok(updatedDelivery.prompt.includes('"replacesVersionId"'));
-  assert.ok(updatedDelivery.attachment.content.includes("بعد التعديل"));
+  assert.equal(updatedDelivery.attachment, null);
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes("بعد التعديل"));
 
   // A different ChatGPT conversation must receive its own attachment even
   // when the Word text is unchanged.
@@ -238,8 +237,9 @@ async function main() {
   );
   await tools.assist("راجع المستند في المحادثة الجديدة.", { wordChatId: "word-chat-reuse-1" });
   const newThreadDelivery = revisionCalls[2].options.contextDelivery;
-  assert.equal(newThreadDelivery.delivery, "attached");
-  assert.ok(newThreadDelivery.attachment);
+  assert.equal(newThreadDelivery.delivery, "inline");
+  assert.equal(newThreadDelivery.attachment, null);
+  assert.ok(bridgeCalls[bridgeCalls.length - 1].prompt.includes(currentText));
   assert.notEqual(newThreadDelivery.conversationUrl, updatedDelivery.conversationUrl);
 
   // A simple knowledge question does not capture or attach a Word document.
@@ -279,7 +279,8 @@ async function main() {
   assert.equal(directRecovered.answer, "معاينة مباشرة");
   assert.equal(bridgeCalls.length, callsBeforeRetry + 2);
   assert.ok(bridgeCalls[callsBeforeRetry + 1].prompt.includes("حرر النص مجددًا."));
-  assert.ok(bridgeCalls[callsBeforeRetry + 1].options.attachment);
+  assert.equal(bridgeCalls[callsBeforeRetry + 1].options.attachment, null);
+  assert.ok(bridgeCalls[callsBeforeRetry + 1].prompt.includes("<WORD_DOCUMENT_CONTEXT>"));
 
   answers.push(directPlan.replace(cached.versionId, "wrong-version"));
   await assert.rejects(() => tools.assist("اختبر نسخة قديمة.", { wordChatId: "word-chat-reuse-1" }),
@@ -305,7 +306,8 @@ async function main() {
   assert.equal(bridgeCalls.length, beforeNoRef + 3);
   assert.equal(bridgeCalls[beforeNoRef + 1].options.attachment, null);
   assert.match(bridgeCalls[beforeNoRef + 1].prompt, /استدعِ أداة Word المناسبة/);
-  assert.ok(bridgeCalls[beforeNoRef + 2].options.attachment.content.includes(currentText));
+  assert.equal(bridgeCalls[beforeNoRef + 2].options.attachment, null);
+  assert.ok(bridgeCalls[beforeNoRef + 2].prompt.includes(currentText));
 
   answers.push(mixedMissing, mixedMissing);
   await assert.rejects(() => tools.assist("راجع المستند.", { wordChatId: "word-chat-missing-twice" }),
