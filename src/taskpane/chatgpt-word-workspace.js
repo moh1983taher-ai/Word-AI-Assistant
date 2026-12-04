@@ -630,11 +630,79 @@
     ].join("\n");
     return { ready: true, answer: summary, documentRevision: revision };
   }
+  // Word can regenerate revision-session IDs and paragraph identity metadata
+  // when serializing the same range. Canonicalize those non-visual details while
+  // retaining every content and formatting element that affects the document.
+  function normalizeOoxmlSnapshot(value) {
+    let source = String(value || "")
+      .replace(/^\uFEFF/, "")
+      .replace(/<\?xml\b[\s\S]*?\?>/gi, "")
+      .replace(/<w:lastRenderedPageBreak\b[^>]*\/?>/gi, "");
+
+    source = source.replace(/<([A-Za-z_][\w:.-]*)([^<>]*?)>/g, (tag, name, attributeSource) => {
+      const selfClosing = /\/\s*$/.test(attributeSource);
+      const rawAttributes = selfClosing
+        ? attributeSource.replace(/\/\s*$/, "")
+        : attributeSource;
+      const attributes = [];
+      const pattern = /([^\s=]+)\s*=\s*("[^"]*"|'[^']*')/g;
+      let match;
+      while ((match = pattern.exec(rawAttributes)) !== null) {
+        const attributeName = match[1];
+        const volatileWordMetadata =
+          /(?:^|:)rsid[A-Za-z0-9]*$/i.test(attributeName) ||
+          /^w14:(?:paraId|textId)$/i.test(attributeName);
+        if (!volatileWordMetadata) {
+          attributes.push({ name: attributeName, value: match[2] });
+        }
+      }
+      const remainder = rawAttributes.replace(
+        /([^\s=]+)\s*=\s*("[^"]*"|'[^']*')/g, ""
+      ).trim();
+      // Leave unusual markup untouched rather than risk weakening validation.
+      if (remainder) return tag;
+      attributes.sort((left, right) => left.name.localeCompare(right.name));
+      return "<" + name +
+        attributes.map(item => " " + item.name + "=" + item.value).join("") +
+        (selfClosing ? "/>" : ">");
+    });
+
+    return source;
+  }
+
+  function snapshotDifference(live, saved) {
+    if (!Array.isArray(live) || !Array.isArray(saved)) {
+      return "تعذر مطابقة قائمة فقرات المستند";
+    }
+    if (live.length !== saved.length) {
+      return "تغير عدد فقرات المستند";
+    }
+    for (let index = 0; index < live.length; index++) {
+      const current = live[index] || {};
+      const original = saved[index] || {};
+      const id = String(original.id || ("رقم " + (index + 1)));
+      if (current.text !== original.text) {
+        return "تغير نص الفقرة " + id;
+      }
+      if (Number(current.tableNestingLevel || 0) !==
+          Number(original.tableNestingLevel || 0)) {
+        return "تغير موضع الفقرة " + id + " داخل الجدول";
+      }
+      if (Boolean(current.ooxml) !== Boolean(original.ooxml)) {
+        return "تعذر التحقق من بنية الفقرة " + id;
+      }
+      const currentXml = current.ooxml || current.rawOoxml || "";
+      const originalXml = original.ooxml || original.rawOoxml || "";
+      if (normalizeOoxmlSnapshot(currentXml) !==
+          normalizeOoxmlSnapshot(originalXml)) {
+        return "تغير تنسيق أو بنية الفقرة " + id;
+      }
+    }
+    return "";
+  }
+
   function sameSnapshot(live, saved) {
-    return Array.isArray(live) && Array.isArray(saved) && live.length === saved.length &&
-      live.every((p, i) => p.text === saved[i].text && p.ooxml === saved[i].ooxml &&
-        (saved[i].ooxml || String(p.rawOoxml || "") === String(saved[i].rawOoxml || "")) &&
-        p.tableNestingLevel === Number(saved[i].tableNestingLevel || 0));
+    return snapshotDifference(live, saved) === "";
   }
   function longestCommonSubsequenceIds(leftValues, rightValues) {
     const left = Array.isArray(leftValues) ? leftValues : [];
@@ -724,8 +792,10 @@
         const bodyRange = typeof body.getRange === "function" ? body.getRange() : null;
         if (bodyRange && typeof bodyRange.load === "function") bodyRange.load("text");
         const live = await readParagraphs(context, collection, "المستند قبل التطبيق", bodyRange);
-        if (!sameSnapshot(live, documentSnapshot)) {
-          error("تغير نص المستند أو تنسيقه منذ إعداد المعاينة؛ أُوقف التطبيق. أعد التقاط المستند ومراجعته.");
+        const snapshotIssue = snapshotDifference(live, documentSnapshot);
+        if (snapshotIssue) {
+          error("لم يعد المستند مطابقًا للنسخة التي أُعدت منها المعاينة: " +
+            snapshotIssue + " منذ إعداد المعاينة؛ أُوقف التطبيق حمايةً للمستند. أعد التقاطه ومراجعته.");
         }
 
         const allParagraphObjects = Array.from(collection.items || []);
