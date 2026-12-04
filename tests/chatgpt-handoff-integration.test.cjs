@@ -271,7 +271,7 @@ has(contentScript, "input.files = transfer.files");
 has(contentScript, "pasteFileIntoComposer(composer, transfer)");
 has(contentScript, "input.files[0].name === file.name");
 
-has(readme, "23,000 كلمة لكل رسالة");
+has(readme, "22,000 كلمة لكل رسالة");
 
 
 has(routing, "### إجابة ChatGPT");
@@ -459,7 +459,7 @@ has(wordTools, "WORD_CONTEXT_CACHE_KEY");
 has(wordTools, "prepareContextDelivery");
 has(wordTools, "confirmContextDelivery");
 has(wordTools, "services.workspace.sendContextPrompt(");
-has(workspace, "const MAX_PASTE_WORDS = 23000;");
+has(workspace, "const MAX_PASTE_WORDS = 22000;");
 has(workspace, "function textContextMessages(prompt, delivery)");
 has(workspace, "context_part_received");
 has(contentScript, 'clipboard.setData("text/plain", prompt)');
