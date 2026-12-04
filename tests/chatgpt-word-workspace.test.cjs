@@ -248,6 +248,49 @@ async function testApplyAroundFixedFootnoteAnchor() {
   assert.equal(moveApplied.applied, true);
   assert.deepEqual(moveState.items.map(item => item.text), ["الخاتمة.", "المقدمة."]);
 
+  const deleteState = { items: [] };
+  deleteState.items = [
+    makeApplyParagraph("تبقى الأولى.", deleteState),
+    makeApplyParagraph("تحذف الثانية.", deleteState),
+    makeApplyParagraph("تبقى الثالثة.", deleteState)
+  ];
+  const deleteBody = {};
+  Object.defineProperty(deleteBody, "paragraphs", {
+    get() {
+      return {
+        get items() { return deleteState.items; },
+        load() { return this; }
+      };
+    }
+  });
+  global.Word = {
+    run: async callback => callback({
+      document: { body: deleteBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const deleteCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: deleteCapture.paragraphs[0].id },
+          { paragraphId: deleteCapture.paragraphs[2].id }
+        ],
+        deletedParagraphIds: [deleteCapture.paragraphs[1].id]
+      })
+    })
+  };
+  const deletePrepared = await workspace.prepareRevision(
+    "احذف الفقرة الثانية وحدها.",
+    deleteCapture,
+    { wordChatId: "workspace-delete-test" }
+  );
+  const deleteApplied = await workspace.applyRevision(deletePrepared.documentRevision);
+  assert.equal(deleteApplied.applied, true);
+  assert.deepEqual(deleteState.items.map(item => item.text), ["تبقى الأولى.", "تبقى الثالثة."]);
+
   delete global.Word;
   delete global.Office;
   delete global.ChatGPTWordBridge;
