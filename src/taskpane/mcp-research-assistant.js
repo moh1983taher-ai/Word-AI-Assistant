@@ -2339,8 +2339,13 @@
       const onChatGPTProgress = function (update) {
         if (!pending || typeof bridge.updatePendingMessage !== "function") return;
         const progress = String(update && update.progress || "ChatGPT ينشئ الإجابة...");
-        const answer = String(update && update.answer || "");
-        bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
+        const answer = String(update && update.answer || "").trim();
+        const protocol = /<\/?(?:TOOL_CALL|WORD_[A-Z_]+|READY|FINAL)\b/i.test(answer) ||
+          /^(?:\{|\[|`{3}|~~~)/.test(answer);
+        // A completed protocol reply is consumed by the Word tool coordinator,
+        // not shown as ordinary answer text in the pending message.
+        const visible = protocol || (update && update.state === "completed") ? "" : answer;
+        bridge.updatePendingMessage(pending, visible ? progress + "\n\n" + visible : progress);
       };
 
       const cloudPromise = cloudServerIds.length
@@ -2360,13 +2365,7 @@
             }
             return wordTools.assist(question, {
               wordChatId: chatId,
-              onProgress: function (update) {
-                if (!pending || typeof bridge.updatePendingMessage !== "function") return;
-                bridge.updatePendingMessage(
-                  pending,
-                  String(update && update.progress || "يفهم ChatGPT الطلب وينفذ أدوات Word اللازمة…")
-                );
-              }
+              onProgress: onChatGPTProgress
             });
           })()
         : Promise.resolve(null);
