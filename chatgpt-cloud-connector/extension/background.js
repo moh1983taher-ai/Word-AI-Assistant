@@ -111,7 +111,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "CHATGPT_HANDOFF_NEXT") {
-    respondWith(relay("/v1/next", { method: "GET" }).then(data => ({ job: data.job || null })), sendResponse);
+    respondWith(relay("/v1/next", { method: "GET" }).then(data => {
+      // Only a tab that actually received a Word job is protected here.
+      // Protection is best effort; never lose a claimed job if it fails.
+      if (data.job && sender.tab && Number.isInteger(sender.tab.id)) {
+        protectHandoffTab(sender.tab.id).catch(logBackgroundError);
+      }
+      return { job: data.job || null };
+    }), sendResponse);
     return true;
   }
 
@@ -205,3 +212,175 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 });
+
+
+// The renderer's timers are not reliable when Chrome is covered by Word or
+// the tab is hidden. Wake the existing content script from the extension
+// service worker. It still owns the DOM and uses its original single-job lock.
+// Never claim a job in the service worker before a live renderer can process it.
+const CHATGPT_TAB_PATTERNS = ["https://chatgpt.com/*", "https://chat.openai.com/*"];
+const HANDOFF_WAKE_ALARM = "researchtools-chatgpt-handoff-wake";
+const PROTECTED_TAB_KEY = "researchtoolsHandoffProtectedTabs";
+const FAST_WAKE_MS = 5000;
+let wakeInFlight = false;
+let fastWakeTimer = null;
+let protectionQueue = Promise.resolve();
+let lastBackgroundState = "";
+
+function logBackgroundError(error) {
+  console.warn("Research Tools background handoff:", String(error && error.message || error));
+}
+
+function isChatGPTTabUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return url.protocol === "https:" &&
+      (url.hostname === "chatgpt.com" || url.hostname === "chat.openai.com");
+  } catch (_) { return false; }
+}
+
+function updateProtection(task) {
+  const operation = protectionQueue.catch(() => {}).then(task);
+  protectionQueue = operation.catch(() => {});
+  return operation;
+}
+
+function protectHandoffTab(tabId, onlyIfNone = false) {
+  if (!chrome.tabs || !chrome.storage.session || !Number.isInteger(tabId)) return Promise.resolve();
+  return updateProtection(async () => {
+    const saved = await chrome.storage.session.get(PROTECTED_TAB_KEY);
+    const protectedIds = Array.isArray(saved[PROTECTED_TAB_KEY]) ? saved[PROTECTED_TAB_KEY] : [];
+    if (protectedIds.includes(tabId) || (onlyIfNone && protectedIds.length)) return;
+    const tab = await chrome.tabs.get(tabId);
+    if (!isChatGPTTabUrl(tab.url) || tab.discarded || tab.frozen ||
+        tab.autoDiscardable !== true) return;
+    // Remember only changes made by this extension. Leave the user's own
+    // auto-discard setting untouched and restore ours when leaving ChatGPT.
+    await chrome.storage.session.set({ [PROTECTED_TAB_KEY]: [...protectedIds, tabId] });
+    try {
+      await chrome.tabs.update(tabId, { autoDiscardable: false });
+    } catch (error) {
+      await chrome.storage.session.set({ [PROTECTED_TAB_KEY]: protectedIds });
+      throw error;
+    }
+  });
+}
+
+function releaseHandoffTab(tabId, removed) {
+  if (!chrome.storage.session) return Promise.resolve();
+  return updateProtection(async () => {
+    const saved = await chrome.storage.session.get(PROTECTED_TAB_KEY);
+    const protectedIds = Array.isArray(saved[PROTECTED_TAB_KEY]) ? saved[PROTECTED_TAB_KEY] : [];
+    if (!protectedIds.includes(tabId)) return;
+    if (!removed) {
+      try { await chrome.tabs.update(tabId, { autoDiscardable: true }); }
+      catch (error) { logBackgroundError(error); }
+    }
+    await chrome.storage.session.set({ [PROTECTED_TAB_KEY]: protectedIds.filter(id => id !== tabId) });
+  });
+}
+
+async function wakeTab(tab) {
+  if (!Number.isInteger(tab.id) || tab.discarded || tab.frozen || !isChatGPTTabUrl(tab.url)) return null;
+  let timeout;
+  try {
+    // A renderer can disappear or be suspended after tabs.query; do not let
+    // an unresponsive tab prevent the scheduler from checking other tabs.
+    const response = await Promise.race([
+      chrome.tabs.sendMessage(tab.id, { type: "CHATGPT_HANDOFF_BACKGROUND_WAKE" }, { frameId: 0 }),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(null), 3000); })
+    ]);
+    return response && response.received === true ? { tab, response } : null;
+  } catch (_) { return null; }
+  finally { if (timeout !== undefined) clearTimeout(timeout); }
+}
+
+async function wakeChatGPTTabs() {
+  if (wakeInFlight) return;
+  wakeInFlight = true;
+  try {
+    const config = await settings();
+    if (!config.relayToken || config.relayUrl.includes(".example.workers.dev")) {
+      stopFastWake();
+      return;
+    }
+    const tabs = await chrome.tabs.query({ url: CHATGPT_TAB_PATTERNS });
+    if (!tabs.length) {
+      stopFastWake();
+      return;
+    }
+    // Wake every live ChatGPT renderer so a running answer can also finish
+    // in the background. The existing per-origin lock and atomic relay claim
+    // decide which renderer may handle the next request.
+    const replies = (await Promise.all(tabs.map(wakeTab))).filter(Boolean);
+    const ready = replies.filter(item => item.response.composerReady === true);
+    // Keep at least one available Word handoff tab from automatic discard.
+    // Prefer the dedicated project and then an already active tab, without
+    // activating it or focusing its window.
+    ready.sort((a, b) =>
+      Number(/\/g\/g-p-/.test(b.tab.url || "")) - Number(/\/g\/g-p-/.test(a.tab.url || "")) ||
+      Number(Boolean(b.tab.active)) - Number(Boolean(a.tab.active))
+    );
+    if (ready.length) await protectHandoffTab(ready[0].tab.id, true).catch(logBackgroundError);
+    const state = JSON.stringify({
+      tabs: tabs.length, ready: ready.length, responding: replies.length,
+      frozen: tabs.filter(tab => tab.frozen).length,
+      discarded: tabs.filter(tab => tab.discarded).length
+    });
+    if (state !== lastBackgroundState) {
+      lastBackgroundState = state;
+      console.info("Research Tools background handoff status", JSON.parse(state));
+    }
+    // This short timer is only an optimization while the service worker is
+    // alive. The alarm below is the durable wake-up if Chrome suspends it.
+    if (replies.length) startFastWake();
+    else stopFastWake();
+  } catch (error) {
+    logBackgroundError(error);
+  } finally { wakeInFlight = false; }
+}
+
+function startFastWake() {
+  if (fastWakeTimer === null) fastWakeTimer = setInterval(() => {
+    wakeChatGPTTabs();
+  }, FAST_WAKE_MS);
+}
+function stopFastWake() {
+  if (fastWakeTimer !== null) clearInterval(fastWakeTimer);
+  fastWakeTimer = null;
+}
+
+async function ensureWakeAlarm() {
+  const alarm = await chrome.alarms.get(HANDOFF_WAKE_ALARM);
+  if (!alarm) await chrome.alarms.create(HANDOFF_WAKE_ALARM, { periodInMinutes: 0.5 });
+}
+function startBackgroundHandoff() {
+  ensureWakeAlarm().catch(logBackgroundError);
+  wakeChatGPTTabs();
+}
+
+// Register the listeners synchronously at service-worker startup. Recreate
+// the alarm if Chrome clears it, and immediately wake after a page loads.
+if (chrome.alarms && chrome.tabs && chrome.storage.session) {
+  chrome.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name === HANDOFF_WAKE_ALARM) wakeChatGPTTabs();
+  });
+  chrome.runtime.onInstalled.addListener(startBackgroundHandoff);
+  chrome.runtime.onStartup.addListener(startBackgroundHandoff);
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status === "complete" || changeInfo.frozen === false) {
+      if (isChatGPTTabUrl(tab.url)) wakeChatGPTTabs();
+      else if (changeInfo.status === "complete") releaseHandoffTab(tabId, false).catch(logBackgroundError);
+    }
+    if (changeInfo.url && !isChatGPTTabUrl(changeInfo.url)) {
+      releaseHandoffTab(tabId, false).catch(logBackgroundError);
+    }
+  });
+  chrome.tabs.onRemoved.addListener(tabId => {
+    releaseHandoffTab(tabId, true).catch(logBackgroundError);
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.relayUrl || changes.relayToken)) startBackgroundHandoff();
+  });
+  startBackgroundHandoff();
+}
