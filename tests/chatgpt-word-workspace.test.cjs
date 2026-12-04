@@ -1251,6 +1251,67 @@ async function testParagraphGetOoxmlIsPreferred() {
   delete global.Office;
 }
 
+async function testReattachesMissingCachedContextOnce() {
+  const captured = sampleCapture();
+  const calls = [];
+  let confirmed = false;
+  global.ChatGPTWordBridge = {
+    preparePrompt: async (prompt, options) => {
+      calls.push({ prompt, options });
+      if (calls.length === 1) {
+        return { answer: JSON.stringify({ status: "context_missing" }) };
+      }
+      return {
+        conversationUrl: "https://chatgpt.com/c/context-recovery",
+        answer: JSON.stringify({
+          status: "ready",
+          paragraphs: captured.paragraphs.map(p => ({ paragraphId: p.id })),
+          deletedParagraphIds: []
+        })
+      };
+    }
+  };
+  const context = {
+    format: "researchtools-word-context-v1",
+    versionId: "context-version-1",
+    fileName: "word-document-context-context-version-1.txt",
+    mimeType: "text/plain",
+    content: "<WORD_DOCUMENT_CONTEXT>\\n{}\\n</WORD_DOCUMENT_CONTEXT>"
+  };
+  const reused = {
+    context,
+    delivery: "reused",
+    prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n{}\\n</WORD_DOCUMENT_CONTEXT_REF>",
+    attachment: null
+  };
+  const result = await workspace.prepareRevision(
+    "راجع المستند.",
+    captured,
+    {
+      wordChatId: "context-recovery-test",
+      contextDelivery: reused,
+      onContextMissing: async delivery => Object.assign({}, delivery, {
+        delivery: "attached",
+        prompt: "<WORD_DOCUMENT_CONTEXT_REF>\\n{\\"delivery\\":\\"attached\\"}\\n</WORD_DOCUMENT_CONTEXT_REF>",
+        attachment: {
+          fileName: context.fileName,
+          mimeType: context.mimeType,
+          content: context.content
+        }
+      }),
+      onContextConfirmed: async delivery => {
+        confirmed = delivery.delivery === "attached";
+      }
+    }
+  );
+  assert.equal(result.ready, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].options.attachment, null);
+  assert.equal(calls[1].options.attachment.fileName, context.fileName);
+  assert.equal(confirmed, true);
+  delete global.ChatGPTWordBridge;
+}
+
 async function main() {
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
@@ -1261,6 +1322,7 @@ async function main() {
   await testAmbiguousOoxmlEnvelopeDoesNotBlockApply();
   await testMoveParagraphFromMultiParagraphOoxmlPackage();
   await testParagraphGetOoxmlIsPreferred();
+  await testReattachesMissingCachedContextOnce();
 
   const wrapped = wrappedXml("فقرة مع رسم.", '<w:r><w:drawing><w:inline><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData/></a:graphic></w:inline></w:drawing></w:r>');
   const standalone = workspace.extractParagraphXml(wrapped);
