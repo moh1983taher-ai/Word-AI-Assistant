@@ -149,7 +149,7 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     get paragraphs() { return collection(state.items); },
     getRange() {
       return {
-        get text() { return state.items.map(item => item.text).join("\\r") + "\\r"; },
+        get text() { return state.items.map(item => item.text).join("\r") + "\r"; },
         load() { return this; }
       };
     }
@@ -307,6 +307,7 @@ function sampleCapture() {
 function makeApplyParagraph(value, state, extra) {
   const paragraph = {
     currentText: value,
+    currentFontColor: "#202020",
     extra: extra || "",
     tableNestingLevel: 0,
     load() { return this; },
@@ -323,7 +324,19 @@ function makeApplyParagraph(value, state, extra) {
       };
     },
     getRange() {
+      const font = {};
+      Object.defineProperty(font, "color", {
+        get() { return paragraph.currentFontColor; },
+        set(value) {
+          paragraph.currentFontColor = String(value);
+          if (state) {
+            state.fontColorUpdates = state.fontColorUpdates || [];
+            state.fontColorUpdates.push({ text: paragraph.currentText, color: String(value) });
+          }
+        }
+      });
       const range = {
+        font,
         load() { return this; },
         getOoxml() {
           if (state) state.rangeOoxmlCalls = (state.rangeOoxmlCalls || 0) + 1;
@@ -385,6 +398,120 @@ function makeApplyParagraph(value, state, extra) {
   };
   Object.defineProperty(paragraph, "text", { get() { return paragraph.currentText; } });
   return paragraph;
+}
+
+async function testRevisionTextIsMarkedRedOnly() {
+  function installWord(state) {
+    const paragraphs = {
+      get items() { return state.items; },
+      load() { return this; },
+      track() { return this; }
+    };
+    const body = {
+      paragraphs,
+      getRange() {
+        return {
+          get text() { return state.items.map(item => item.text).join("\\r") + "\\r"; },
+          load() { return this; }
+        };
+      }
+    };
+    const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = {
+      run: async callback => callback({
+        document: { body, getSelection: () => selection },
+        sync: async () => {}
+      })
+    };
+  }
+
+  const textState = { items: [] };
+  textState.items = [
+    makeApplyParagraph("فقرة ستعاد صياغتها.", textState),
+    makeApplyParagraph("فقرة لم تتغير.", textState)
+  ];
+  textState.items[0].currentFontColor = "#008000";
+  textState.items[1].currentFontColor = "#0000FF";
+  installWord(textState);
+  const captured = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: captured.paragraphs[0].id, text: "الصياغة الجديدة للفقرة." },
+          { paragraphId: captured.paragraphs[1].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "أعد صياغة الفقرة الأولى.",
+    captured,
+    { wordChatId: "red-rewrite-text-only-test" }
+  );
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.equal(textState.items[0].currentFontColor, "#FF0000");
+  assert.equal(textState.items[1].currentFontColor, "#0000FF");
+  assert.deepEqual(textState.fontColorUpdates, [
+    { text: "الصياغة الجديدة للفقرة.", color: "#FF0000" }
+  ]);
+
+  const structureState = { items: [] };
+  structureState.items = [
+    makeApplyParagraph("مقدمة.", structureState),
+    makeApplyParagraph("فقرة ستعاد صياغتها.", structureState),
+    makeApplyParagraph("فقرة ثابتة.", structureState)
+  ];
+  structureState.items[0].currentFontColor = "#0066CC";
+  structureState.items[1].currentFontColor = "#008000";
+  structureState.items[2].currentFontColor = "#0000FF";
+  installWord(structureState);
+  const structureCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: structureCapture.paragraphs[0].id },
+          { paragraphId: structureCapture.paragraphs[1].id, text: "النص الجديد للفقرة الثانية." },
+          { newParagraphId: "new-red-paragraph", text: "فقرة أضيفت حديثًا." },
+          { paragraphId: structureCapture.paragraphs[2].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const structurePrepared = await workspace.prepareRevision(
+    "أعد صياغة الفقرة الثانية وأضف فقرة جديدة بعدها.",
+    structureCapture,
+    { wordChatId: "red-rewrite-and-insert-test" }
+  );
+  const structureApplied = await workspace.applyRevision(structurePrepared.documentRevision);
+  assert.equal(structureApplied.applied, true);
+  assert.deepEqual(structureState.items.map(item => item.text), [
+    "مقدمة.",
+    "النص الجديد للفقرة الثانية.",
+    "فقرة أضيفت حديثًا.",
+    "فقرة ثابتة."
+  ]);
+  assert.deepEqual(structureState.items.map(item => item.currentFontColor), [
+    "#0066CC",
+    "#FF0000",
+    "#FF0000",
+    "#0000FF"
+  ]);
+  assert.deepEqual(structureState.fontColorUpdates.map(item => item.color), [
+    "#FF0000",
+    "#FF0000"
+  ]);
+
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
 }
 
 async function testApplyAroundFixedFootnoteAnchor() {
@@ -972,6 +1099,7 @@ async function testParagraphGetOoxmlIsPreferred() {
 async function main() {
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
+  await testRevisionTextIsMarkedRedOnly();
   await testCaptureKeepsTextWhenOoxmlIsAmbiguous();
   await testApplyAroundFixedFootnoteAnchor();
   await testSnapshotComparisonUsesStableWordMarkup();
