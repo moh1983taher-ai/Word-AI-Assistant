@@ -673,6 +673,10 @@
     const fileContent = "<WORD_DOCUMENT_CONTEXT>\n" +
       JSON.stringify(documentPayload, null, 2) +
       "\n</WORD_DOCUMENT_CONTEXT>";
+    const fileBytes = new Encoder().encode(fileContent).byteLength;
+    if (fileBytes > 1900000) {
+      error("تجاوز ملف سياق Word الحد الآمن للإرسال (1.9 ميغابايت)؛ حدّد نطاقًا أصغر.");
+    }
     return {
       format: payload.format,
       versionId,
