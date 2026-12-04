@@ -149,7 +149,7 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     get paragraphs() { return collection(state.items); },
     getRange() {
       return {
-        get text() { return state.items.map(item => item.text).join("\\r") + "\\r"; },
+        get text() { return state.items.map(item => item.text).join("\r") + "\r"; },
         load() { return this; }
       };
     }
@@ -363,15 +363,15 @@ function makeApplyParagraph(value, state, extra) {
             state.insertedOoxml = state.insertedOoxml || [];
             state.insertedOoxml.push(packageText);
           }
-          const found = Array.from(packageText.matchAll(/<w:t\\b[^>]*>([\\s\\S]*?)<\\/w:t>/g))
+          const found = Array.from(packageText.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
             .map(match => match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"))
             .join("");
           if (location === "Replace") {
             paragraph.currentText = found;
-            paragraph.extra = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\\b[^>]*\\/?>/g) || []).join("");
+            paragraph.extra = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
             return paragraph.getRange();
           }
-          const preservedFootnotes = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\\b[^>]*\\/?>/g) || []).join("");
+          const preservedFootnotes = (packageText.match(/<w:(?:footnoteReference|endnoteReference)\b[^>]*\/?>/g) || []).join("");
           const inserted = makeApplyParagraph(found, state, preservedFootnotes);
           const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
           state.items.splice(position, 0, inserted);
