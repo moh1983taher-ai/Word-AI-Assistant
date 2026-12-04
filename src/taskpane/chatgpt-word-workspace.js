@@ -190,6 +190,73 @@
     return [paragraphOpen.replace(/>$/, declarations + ">") + selected.slice(paragraphOpen.length)];
   }
 
+  function wordDocumentXmlSpan(packageXml) {
+    const source = String(packageXml || "");
+    const partPattern = /<((?:[A-Za-z_][\w.-]*:)?part)\b([^>]*)>/gi;
+    let partMatch;
+    while ((partMatch = partPattern.exec(source)) !== null) {
+      if (!/(?:[\w.-]+:)?name\s*=\s*["']\/word\/document\.xml["']/i.test(partMatch[2])) continue;
+      const closeTag = "</" + partMatch[1] + ">";
+      const partEnd = source.indexOf(closeTag, partPattern.lastIndex);
+      if (partEnd < 0) continue;
+      const partBody = source.slice(partPattern.lastIndex, partEnd);
+      const xmlDataOpen = /<((?:[A-Za-z_][\w.-]*:)?xmlData)\b[^>]*>/i.exec(partBody);
+      if (!xmlDataOpen) continue;
+      const xmlDataClose = "</" + xmlDataOpen[1] + ">";
+      const dataStart = partPattern.lastIndex + xmlDataOpen.index + xmlDataOpen[0].length;
+      const dataEnd = source.indexOf(xmlDataClose, dataStart);
+      if (dataEnd >= 0 && dataEnd <= partEnd) {
+        return { start: dataStart, end: dataEnd, text: source.slice(dataStart, dataEnd) };
+      }
+    }
+    return { start: 0, end: source.length, text: source };
+  }
+
+  function wordParagraphTag(documentXml) {
+    const namespacePattern = /xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(["'])http:\/\/schemas\.openxmlformats\.org\/wordprocessingml\/2006\/main\2/i;
+    const match = namespacePattern.exec(String(documentXml || ""));
+    return match && match[1] ? match[1] + ":p" : "w:p";
+  }
+
+  function escapeRegExp(value) {
+    return String(value || "").replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  }
+
+  function wordParagraphMatches(documentXml) {
+    const source = String(documentXml || "");
+    const tag = escapeRegExp(wordParagraphTag(source));
+    const pattern = new RegExp("<" + tag + "\\b[^>]*?(?:/>|>[\\s\\S]*?</" + tag + "\\s*>)", "gi");
+    const matches = [];
+    let match;
+    while ((match = pattern.exec(source)) !== null) {
+      matches.push({ markup: match[0], index: match.index, end: pattern.lastIndex });
+    }
+    return matches;
+  }
+
+  function countWordParagraphs(packageXml) {
+    const span = wordDocumentXmlSpan(packageXml);
+    return wordParagraphMatches(span.text).length;
+  }
+
+  function rewriteParagraphPackageOoxml(packageXml, paragraphXml, oldText, newText) {
+    const source = String(packageXml || "");
+    if (!/<(?:[A-Za-z_][\w.-]*:)?package\b/i.test(source) ||
+        !source.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
+      error("لم يُرجع Word حزمة OOXML كاملة صالحة لإدراج الفقرة؛ أُوقف التطبيق قبل تغيير المستند.");
+    }
+    const span = wordDocumentXmlSpan(source);
+    const matches = wordParagraphMatches(span.text);
+    if (matches.length !== 1 ||
+        paragraphTextFromXml(matches[0] && matches[0].markup) !== normalizeParagraphText(oldText)) {
+      error("تعذر تثبيت فقرة واحدة داخل حزمة OOXML الأصلية؛ أُوقف الإدراج حمايةً لبنية المستند.");
+    }
+    const rewrittenParagraph = rewriteParagraphOoxml(paragraphXml, oldText, newText);
+    return source.slice(0, span.start + matches[0].index) +
+      rewrittenParagraph +
+      source.slice(span.start + matches[0].end);
+  }
+
   function locks(xml, tableLevel, paragraphText, hasStableParagraphXml, positionVerified) {
     const tracked = /<w:(?:ins|del|moveFrom|moveTo)\b/i.test(xml);
     const table = Number(tableLevel) > 0;
@@ -274,6 +341,9 @@
     const records = items.map((p, i) => {
       const rawXml = String(xmlResults[i] && xmlResults[i].value || "");
       const paragraphXml = rawXml ? extractParagraphXml(rawXml, p.text) : [];
+      // insertOoxml requires the full OOXML package. A single isolated
+      // paragraph is not enough: the document.xml part must contain exactly
+      // one Word paragraph so moving it cannot duplicate surrounding content.
       const hasStableParagraphXml = paragraphXml.length === 1 && Boolean(paragraphXml[0]);
       return {
         id: "p" + String(i + 1).padStart(5, "0"),
@@ -821,13 +891,19 @@
             }
             if (item.text !== original.text) {
               if (original.locked || original.textLocked) error("تستهدف الخطة فقرة محمية.");
+              if (!original.rawOoxml || countWordParagraphs(original.rawOoxml) !== 1) {
+                error("تعذر تعديل الفقرة " + original.id +
+                  " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
+              }
               const paragraph = target[index];
               if (!paragraph || !paragraph.getRange ||
                   typeof paragraph.getRange().insertOoxml !== "function") {
                 error("لا يدعم Word تحديث OOXML للفقرة المستهدفة بأمان.");
               }
               paragraph.getRange().insertOoxml(
-                rewriteParagraphOoxml(original.ooxml, original.text, item.text),
+                rewriteParagraphPackageOoxml(
+                  original.rawOoxml, original.ooxml, original.text, item.text
+                ),
                 "Replace"
               );
               paragraph.load("text");
@@ -869,6 +945,18 @@
         const movedIds = new Set(finalExistingIds.filter(id => !stableSet.has(id)));
         const originalIdsToRemove = new Set(Array.from(deletedIds).concat(Array.from(movedIds)));
         const gaps = buildInsertionGaps(final, stableIds, source[0].id);
+        const stableRewrites = final.filter(item =>
+          !item.isNew && stableSet.has(item.paragraphId) &&
+          item.text !== sourceById.get(item.paragraphId).data.text
+        );
+        stableRewrites.forEach(item => {
+          const record = sourceById.get(item.paragraphId);
+          if (!record || !record.data.rawOoxml ||
+              countWordParagraphs(record.data.rawOoxml) !== 1) {
+            error("تعذر تعديل الفقرة " + item.paragraphId +
+              " لأن حزمة OOXML التي أعادها Word لا تحتوي الفقرة المستهدفة وحدها؛ لم يُجر أي تغيير.");
+          }
+        });
         const insertedObjects = [];
 
         // Check every operation's capability before queuing the first write.
@@ -882,9 +970,10 @@
               }
             } else {
               const original = sourceById.get(item.paragraphId);
-              if (!original || !original.data.ooxml) {
+              if (!original || !original.data.ooxml || !original.data.rawOoxml ||
+                  countWordParagraphs(original.data.rawOoxml) !== 1) {
                 error("تعذر نقل الفقرة " + item.paragraphId +
-                  " لأن Word لم يوفر بنيتها الأصلية بصورة مستقرة؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
+                  " لأن Word لم يوفر حزمة OOXML مستقرة تحتوي الفقرة وحدها؛ أُبقيت دون نقل حمايةً لتنسيقها ومحتواها.");
               }
               if (!anchorRecord.paragraph.getRange ||
                   typeof anchorRecord.paragraph.getRange().insertOoxml !== "function") {
@@ -910,10 +999,12 @@
               inserted = anchor.insertParagraph(item.text, gap.location);
             } else {
               const original = sourceById.get(item.paragraphId).data;
-              const xml = item.text === original.text
-                ? original.ooxml
-                : rewriteParagraphOoxml(original.ooxml, original.text, item.text);
-              inserted = anchor.getRange().insertOoxml(xml, gap.location);
+              const packageXml = item.text === original.text
+                ? original.rawOoxml
+                : rewriteParagraphPackageOoxml(
+                    original.rawOoxml, original.ooxml, original.text, item.text
+                  );
+              inserted = anchor.getRange().insertOoxml(packageXml, gap.location);
             }
             if (!inserted || typeof inserted.load !== "function") {
               error("لم يرجع Word مرجعًا يمكن التحقق منه لإحدى الفقرات المدرجة.");
@@ -924,17 +1015,15 @@
           });
         });
 
-        const stableRewrites = final.filter(item =>
-          !item.isNew && stableSet.has(item.paragraphId) &&
-          item.text !== sourceById.get(item.paragraphId).data.text
-        );
         stableRewrites.forEach(item => {
           const record = sourceById.get(item.paragraphId);
           if (record.data.locked || record.data.textLocked) {
             error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
           }
           record.paragraph.getRange().insertOoxml(
-            rewriteParagraphOoxml(record.data.ooxml, record.data.text, item.text),
+            rewriteParagraphPackageOoxml(
+              record.data.rawOoxml, record.data.ooxml, record.data.text, item.text
+            ),
             "Replace"
           );
           record.paragraph.load("text");
@@ -956,7 +1045,7 @@
           try {
             stableRewrites.forEach(item => {
               const record = sourceById.get(item.paragraphId);
-              record.paragraph.getRange().insertOoxml(record.data.ooxml, "Replace");
+              record.paragraph.getRange().insertOoxml(record.data.rawOoxml, "Replace");
             });
             insertedObjects.forEach(item => {
               if (item.object && typeof item.object.delete === "function") item.object.delete();
