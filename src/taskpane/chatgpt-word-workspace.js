@@ -452,11 +452,8 @@
     const fixedBlock = /<w:(?:sdt|altChunk|sectPr|permStart|permEnd|subDoc)\b/i.test(xml);
     const embedded = /<w:(?:drawing|pict|object|customXml|smartTag)\b|\br:(?:id|embed|link)=/i.test(xml);
     const hyperlink = /<w:hyperlink\b/i.test(xml);
-    const emptyParagraph = !String(paragraphText || "").trim();
     const structureUnavailable = hasStableParagraphXml === false;
     const positionUnavailable = positionVerified === false;
-    const locked = tracked || table || bookmark || comments || footnote || field ||
-      fixedBlock || emptyParagraph || structureUnavailable || positionUnavailable;
     const reason = [
       tracked ? "تغييرات متعقبة سابقة" : "",
       table ? "فقرة داخل جدول" : "",
@@ -464,18 +461,21 @@
       comments ? "تعليق أو نطاق تعليق" : "",
       footnote ? "إحالة حاشية" : "",
       field ? "حقل أو فاصل Word" : "",
-      fixedBlock ? "بنية موضعية محمية" : "",
-      emptyParagraph ? "فقرة فارغة محفوظة الموضع" : "",
+      fixedBlock ? "بنية موضعية خاصة في Word" : "",
       structureUnavailable ? "تعذر تثبيت بنية الفقرة بصيغة Word" : "",
       positionUnavailable ? "تعذر ربط الفقرة بموضعها في نص المستند" : "",
       embedded ? "عنصر مضمّن" : "",
       hyperlink ? "رابط تشعبي" : ""
     ].filter(Boolean).join("؛ ");
     return {
-      locked: locked,
-      textLocked: locked || embedded || hyperlink,
-      deleteLocked: locked || embedded || hyperlink,
-      lockReason: reason
+      // These observations describe editing risks, not editorial prohibitions.
+      // Keep legacy flags false for older project instructions. Word itself
+      // and the operation-specific preflight still enforce real capabilities.
+      locked: false,
+      textLocked: false,
+      deleteLocked: false,
+      lockReason: reason,
+      editWarning: reason
     };
   }
   async function readParagraphs(context, collection, label, reference) {
@@ -488,7 +488,7 @@
     }
 
     // Text and paragraph order are the primary capture. OOXML is supplementary:
-    // an ambiguous fragment protects that paragraph but never discards its text.
+    // an ambiguous fragment is reported, without discarding the paragraph text.
     const xmlResults = items.map(() => null);
     items.forEach((p, index) => {
       p.load("text,tableNestingLevel");
@@ -514,7 +514,7 @@
     } catch (_) {
       // If an OOXML request fails in the batch, retry the text properties alone.
       // This preserves the readable content while treating the missing structure
-      // as protected data during planning and application.
+      // as an advisory during planning; structural moves still need valid OOXML.
       xmlResults.fill(null);
       items.forEach(p => p.load("text,tableNestingLevel"));
       try {
@@ -635,6 +635,7 @@
     return captured.paragraphs.map(p => ({
       paragraphId: p.id, index: p.targetIndex, text: p.text,
       locked: p.locked, lockReason: p.lockReason,
+      editWarning: p.editWarning || p.lockReason || "",
       textLocked: p.textLocked, deleteLocked: p.deleteLocked,
       tableNestingLevel: p.tableNestingLevel
     }));
@@ -656,6 +657,7 @@
         textLocked: Boolean(p.textLocked),
         deleteLocked: Boolean(p.deleteLocked),
         lockReason: String(p.lockReason || ""),
+        editWarning: String(p.editWarning || p.lockReason || ""),
         tableNestingLevel: Number(p.tableNestingLevel) || 0
       }))
     };
@@ -758,8 +760,7 @@
         if (used.has(id) || deleted.has(id)) error("تكرر معرّف الفقرة أو ورد في الخطة والحذف معًا: " + id);
         used.add(id);
         const next = Object.prototype.hasOwnProperty.call(item, "text") ? text(item.text) : original.text;
-        if (/\n/.test(next)) error("يجب أن يحتوي text على فقرة واحدة؛ أنشئ فقرة مستقلة لكل مقطع.");
-        if ((original.locked || original.textLocked) && next !== original.text) error("حاولت الخطة تغيير فقرة محمية " + id + ".");
+        if (next !== original.text && /\n/.test(next)) error("يجب أن يحتوي text على فقرة واحدة؛ أنشئ فقرة مستقلة لكل مقطع.");
         final.push({
           paragraphId: id, text: next, isNew: false, sourceIndex: original.targetIndex,
           originalText: original.text, ooxml: original.ooxml, locked: original.locked,
@@ -780,7 +781,6 @@
     });
     source.forEach(p => {
       if (used.has(p.id) === deleted.has(p.id)) error("لم تحدد الخطة مصير الفقرة " + p.id + " مرة واحدة بالضبط.");
-      if (deleted.has(p.id) && p.deleteLocked) error("لا يجوز حذف الفقرة المقيدة " + p.id + ".");
     });
     if (!final.length) error("لا يمكن أن يصبح نطاق التحرير خاليًا من الفقرات.");
     const oldIds = source.map(p => p.id);
@@ -795,8 +795,25 @@
     const deletedParagraphs = source.filter(p => deleted.has(p.id)).map(p => ({
       paragraphId: p.id, text: p.text, lockReason: p.lockReason || ""
     }));
+    const rewritten = new Set(textChangedParagraphIds);
+    const moved = new Set(movedParagraphIds);
+    const editWarnings = [];
+    source.forEach(p => {
+      const reason = String(p.editWarning || p.lockReason ||
+        ((p.locked || p.textLocked || p.deleteLocked) ? "عنصر خاص في Word" : ""));
+      if (!reason) return;
+      const operations = [];
+      if (deleted.has(p.id)) operations.push("حذف");
+      if (rewritten.has(p.id)) operations.push("إعادة صياغة");
+      if (moved.has(p.id)) operations.push("نقل");
+      if (operations.length) editWarnings.push({
+        paragraphId: p.id, operations, reason,
+        mayRemoveElements: deleted.has(p.id) || rewritten.has(p.id)
+      });
+    });
     return {
       status: "ready", structureChanged: structureChanged,
+      editWarnings,
       insertedParagraphCount: final.filter(p => p.isNew).length,
       deletedParagraphCount: deletedParagraphs.length,
       movedParagraphCount: movedParagraphIds.length,
@@ -868,14 +885,14 @@
         text: p.text, isNew: p.isNew, sourceIndex: p.sourceIndex
       }))
     };
-    const protectedCount = captured.paragraphs.filter(p => p.locked || p.textLocked || p.deleteLocked).length;
     return {
       engine: ENGINE, id: captured.id, targetType: captured.targetType,
       originalText: captured.originalText,
       text: plan.paragraphs.map(p => p.text).join("\r"),
       mode: "structure", planMode: plan.structureChanged ? "structure" : "text",
       status: "ready", applied: false, partialApplied: false,
-      protectedParagraphCount: protectedCount,
+      protectedParagraphCount: 0,
+      editWarnings: plan.editWarnings,
       structureChanged: plan.structureChanged,
       contentChanged: plan.textChangedParagraphCount > 0,
       insertedParagraphCount: plan.insertedParagraphCount,
@@ -947,7 +964,10 @@
     }
     if (plan.status === "clarify") return { ready: true, answer: plan.question, documentRevision: null, clarified: true };
     const revision = makeRevision(captured, plan, instruction);
-    const protectedCount = captured.paragraphs.filter(p => p.locked || p.textLocked || p.deleteLocked).length;
+    const warningLines = plan.editWarnings.map(warning =>
+      warning.paragraphId + " — " + warning.operations.join("، ") + ": " + warning.reason +
+      (warning.mayRemoveElements ? "؛ قد تتأثر العناصر المرتبطة بالفقرة أو تُحذف." : "؛ راجع سلامة البنية بعد النقل.")
+    );
     const summary = [
       "اكتملت معاينة التحرير المستقل للمستند.",
       "الفقرات الجديدة: " + plan.insertedParagraphCount + ".",
@@ -955,7 +975,7 @@
       "الفقرات المنقولة: " + plan.movedParagraphCount + ".",
       "الفقرات المعاد صياغتها: " + plan.textChangedParagraphCount + ".",
       captured.targetType === "selection" ? "نطاق المعالجة: الفقرات المحددة كاملة." : "نطاق المعالجة: المستند كاملًا.",
-      protectedCount ? "بقيت " + protectedCount + " فقرة أو موضعًا محميًا دون تغيير." : "لم تُرصد مواضع محمية ضمن نطاق التحرير.",
+      ...(warningLines.length ? ["تنبيهات قبل التطبيق (ليست قيودًا على التحرير):", ...warningLines] : []),
       "لم يتغير مستند Word؛ راجع الخطة ثم اختر تطبيق التعديلات."
     ].join("\n");
     return { ready: true, answer: summary, documentRevision: revision };
@@ -1027,8 +1047,8 @@
       // rawOoxml is the response envelope returned by Word, not necessarily
       // an isolated paragraph. When extraction is ambiguous, comparing that
       // envelope can report unrelated package-level differences as paragraph
-      // formatting changes. Such paragraphs are locked by capture and cannot
-      // be rewritten or structurally moved without a stable OOXML fragment.
+      // formatting changes. A structural move still requires a stable OOXML
+      // fragment; direct text operations use the verified Word paragraph.
       if (original.ooxml && normalizeOoxmlSnapshot(current.ooxml) !==
           normalizeOoxmlSnapshot(original.ooxml)) {
         return "تغير تنسيق أو بنية الفقرة " + id;
@@ -1150,7 +1170,6 @@
               error("تغير ترتيب الفقرات في خطة نصية؛ أوقف التطبيق.");
             }
             if (item.text !== original.text) {
-              if (original.locked || original.textLocked) error("تستهدف الخطة فقرة محمية.");
               const paragraph = target[index];
               replaceParagraphText(paragraph, item.text);
               paragraph.load("text");
@@ -1276,9 +1295,6 @@
 
         stableRewrites.forEach(item => {
           const record = sourceById.get(item.paragraphId);
-          if (record.data.locked || record.data.textLocked) {
-            error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
-          }
           replaceParagraphText(record.paragraph, item.text);
           record.paragraph.load("text");
           changedParts += 1;
