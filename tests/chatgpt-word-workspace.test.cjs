@@ -749,6 +749,35 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   );
   assert.equal(changedTextState.items[1].text, "فقرة قابلة للتعديل.");
 
+  const moveState = buildState();
+  installWord(moveState);
+  const moveCapture = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: moveCapture.paragraphs[1].id },
+          { paragraphId: moveCapture.paragraphs[0].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const movePrepared = await workspace.prepareRevision(
+    "بدّل ترتيب الفقرتين.",
+    moveCapture,
+    { wordChatId: "ambiguous-ooxml-move-protection-test" }
+  );
+  await assert.rejects(
+    () => workspace.applyRevision(movePrepared.documentRevision),
+    /تعذر نقل الفقرة p00001 لأن Word لم يوفر بنيتها الأصلية بصورة مستقرة/
+  );
+  assert.deepEqual(moveState.items.map(item => item.text), [
+    "فقرة ذات بنية ملتبسة.",
+    "فقرة قابلة للتعديل."
+  ]);
+
   delete global.Word;
   delete global.Office;
   delete global.ChatGPTWordBridge;
