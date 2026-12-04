@@ -315,6 +315,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
     get() {
       return {
         get items() { return state.items; },
+        track() { state.collectionTracked = true; return this; },
         load() { return this; }
       };
     }
@@ -355,6 +356,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
   assert.equal(prepared.documentRevision.engine, "chatgpt-word-workspace-v1");
   const applied = await workspace.applyRevision(prepared.documentRevision);
   assert.equal(applied.applied, true);
+  assert.equal(state.collectionTracked, true);
   assert.deepEqual(state.items.map(item => item.text), [
     "الفقرة الأولى.",
     "فقرة ذات حاشية.",
@@ -373,6 +375,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
     get() {
       return {
         get items() { return protectedMoveState.items; },
+        track() { protectedMoveState.collectionTracked = true; return this; },
         load() { return this; }
       };
     }
@@ -406,6 +409,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
   assert.ok(protectedMovePrepared.documentRevision.movedParagraphIds.includes("p00002"));
   const protectedMoveApplied = await workspace.applyRevision(protectedMovePrepared.documentRevision);
   assert.equal(protectedMoveApplied.applied, true);
+  assert.equal(protectedMoveState.collectionTracked, true);
   assert.deepEqual(protectedMoveState.items.map(item => item.text), [
     "الفقرة الأخيرة.",
     "فقرة ذات حاشية.",
@@ -427,6 +431,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
     get() {
       return {
         get items() { return moveState.items; },
+        track() { moveState.collectionTracked = true; return this; },
         load() { return this; }
       };
     }
@@ -459,6 +464,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
   assert.equal(movePrepared.documentRevision.deletedParagraphCount, 1);
   const moveApplied = await workspace.applyRevision(movePrepared.documentRevision);
   assert.equal(moveApplied.applied, true);
+  assert.equal(moveState.collectionTracked, true);
   assert.deepEqual(moveState.items.map(item => item.text), ["الخاتمة.", "المقدمة."]);
 
   const deleteState = { items: [] };
@@ -472,6 +478,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
     get() {
       return {
         get items() { return deleteState.items; },
+        track() { deleteState.collectionTracked = true; return this; },
         load() { return this; }
       };
     }
@@ -502,6 +509,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
   );
   const deleteApplied = await workspace.applyRevision(deletePrepared.documentRevision);
   assert.equal(deleteApplied.applied, true);
+  assert.equal(deleteState.collectionTracked, true);
   assert.deepEqual(deleteState.items.map(item => item.text), ["تبقى الأولى.", "تبقى الثالثة."]);
 
   delete global.Word;
