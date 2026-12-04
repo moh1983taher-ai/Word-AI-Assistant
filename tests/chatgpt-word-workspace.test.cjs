@@ -274,7 +274,8 @@ function makeApplyParagraph(value, state, extra) {
             paragraph.extra = "";
             return paragraph.getRange();
           }
-          const inserted = makeApplyParagraph(found, state);
+          const preservedFootnotes = (String(markup).match(/<w:(?:footnoteReference|endnoteReference)\\b[^>]*\\/?>/g) || []).join("");
+          const inserted = makeApplyParagraph(found, state, preservedFootnotes);
           const position = state.items.indexOf(paragraph) + (location === "After" ? 1 : 0);
           state.items.splice(position, 0, inserted);
           return inserted.getRange();
@@ -360,6 +361,60 @@ async function testApplyAroundFixedFootnoteAnchor() {
     "فقرة أضيفت بعد موضع الحاشية.",
     "الفقرة الأخيرة."
   ]);
+
+  const protectedMoveState = { items: [] };
+  protectedMoveState.items = [
+    makeApplyParagraph("الفقرة الأولى.", protectedMoveState),
+    makeApplyParagraph("فقرة ذات حاشية.", protectedMoveState, '<w:footnoteReference w:id="9"/>'),
+    makeApplyParagraph("الفقرة الأخيرة.", protectedMoveState)
+  ];
+  const protectedMoveBody = {};
+  Object.defineProperty(protectedMoveBody, "paragraphs", {
+    get() {
+      return {
+        get items() { return protectedMoveState.items; },
+        load() { return this; }
+      };
+    }
+  });
+  global.Word = {
+    run: async callback => callback({
+      document: { body: protectedMoveBody, getSelection: () => selection },
+      sync: async () => {}
+    })
+  };
+  const protectedMoveCapture = await workspace.capture({ scope: "document" });
+  assert.equal(protectedMoveCapture.paragraphs[1].locked, true);
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: protectedMoveCapture.paragraphs[2].id },
+          { paragraphId: protectedMoveCapture.paragraphs[1].id },
+          { paragraphId: protectedMoveCapture.paragraphs[0].id }
+        ],
+        deletedParagraphIds: []
+      })
+    })
+  };
+  const protectedMovePrepared = await workspace.prepareRevision(
+    "أعد ترتيب الفقرات مع إبقاء فقرة الحاشية دون تعديل.",
+    protectedMoveCapture,
+    { wordChatId: "workspace-protected-move-test" }
+  );
+  assert.ok(protectedMovePrepared.documentRevision.movedParagraphIds.includes("p00002"));
+  const protectedMoveApplied = await workspace.applyRevision(protectedMovePrepared.documentRevision);
+  assert.equal(protectedMoveApplied.applied, true);
+  assert.deepEqual(protectedMoveState.items.map(item => item.text), [
+    "الفقرة الأخيرة.",
+    "فقرة ذات حاشية.",
+    "الفقرة الأولى."
+  ]);
+  assert.match(
+    protectedMoveState.items[1].extra,
+    /footnoteReference/
+  );
 
   const moveState = { items: [] };
   moveState.items = [
@@ -569,11 +624,16 @@ async function main() {
 
   const lockedCapture = sampleCapture();
   lockedCapture.paragraphs[1].locked = true;
-  assert.throws(() => workspace.validatePlan(JSON.stringify({
+  lockedCapture.paragraphs[1].textLocked = true;
+  lockedCapture.paragraphs[1].deleteLocked = true;
+  const movedLockedPlan = workspace.validatePlan(JSON.stringify({
     status: "ready",
-    paragraphs: [{ paragraphId: "p00002" }, { paragraphId: "p00001" }, { paragraphId: "p00003" }],
+    paragraphs: [{ paragraphId: "p00003" }, { paragraphId: "p00002" }, { paragraphId: "p00001" }],
     deletedParagraphIds: []
-  }), lockedCapture), /فقرة ثابتة الحماية/);
+  }), lockedCapture);
+  assert.equal(movedLockedPlan.status, "ready");
+  assert.ok(movedLockedPlan.movedParagraphIds.includes("p00002"));
+  assert.equal(movedLockedPlan.paragraphs[1].text, "فقرة أصلية");
 
   const deleteLockedCapture = sampleCapture();
   deleteLockedCapture.paragraphs[2].deleteLocked = true;
