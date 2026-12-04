@@ -244,7 +244,7 @@ async function testLocksUseOnlyMatchedParagraphXml() {
     })
   };
   const tabCaptured = await workspace.capture({ scope: "document" });
-  assert.equal(tabCaptured.paragraphs[0].locked, true);
+  assert.equal(tabCaptured.paragraphs[0].locked, false);
   assert.match(tabCaptured.paragraphs[0].lockReason, /حقل أو فاصل Word/);
 
   delete global.Word;
@@ -284,9 +284,9 @@ async function testCaptureKeepsTextWhenOoxmlIsAmbiguous() {
   assert.equal(captured.paragraphs[1].text, "الفقرة ذات البنية الملتبسة.");
   assert.equal(captured.paragraphs[1].ooxml, "");
   assert.ok(captured.paragraphs[1].rawOoxml.includes("مقطع بنيوي مختلف"));
-  assert.equal(captured.paragraphs[1].locked, true);
-  assert.equal(captured.paragraphs[1].textLocked, true);
-  assert.equal(captured.paragraphs[1].deleteLocked, true);
+  assert.equal(captured.paragraphs[1].locked, false);
+  assert.equal(captured.paragraphs[1].textLocked, false);
+  assert.equal(captured.paragraphs[1].deleteLocked, false);
   assert.match(captured.paragraphs[1].lockReason, /تعذر تثبيت بنية الفقرة/);
   assert.equal(captured.paragraphs[0].locked, false);
   assert.equal(captured.paragraphs[2].locked, false);
@@ -571,9 +571,9 @@ async function testApplyAroundFixedFootnoteAnchor() {
   };
 
   const captured = await workspace.capture({ scope: "document" });
-  assert.equal(captured.paragraphs[1].locked, true);
-  assert.equal(captured.paragraphs[1].textLocked, true);
-  assert.equal(captured.paragraphs[1].deleteLocked, true);
+  assert.equal(captured.paragraphs[1].locked, false);
+  assert.equal(captured.paragraphs[1].textLocked, false);
+  assert.equal(captured.paragraphs[1].deleteLocked, false);
 
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
@@ -628,7 +628,7 @@ async function testApplyAroundFixedFootnoteAnchor() {
     })
   };
   const protectedMoveCapture = await workspace.capture({ scope: "document" });
-  assert.equal(protectedMoveCapture.paragraphs[1].locked, true);
+  assert.equal(protectedMoveCapture.paragraphs[1].locked, false);
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
       answer: JSON.stringify({
@@ -987,7 +987,7 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   installWord(state);
   const captured = await workspace.capture({ scope: "document" });
   assert.equal(captured.paragraphs[0].ooxml, "");
-  assert.equal(captured.paragraphs[0].locked, true);
+  assert.equal(captured.paragraphs[0].locked, false);
   // The paragraph-specific getOoxml behavior is tested separately.
 
   global.ChatGPTWordBridge = {
@@ -1153,8 +1153,8 @@ async function testMoveParagraphFromMultiParagraphOoxmlPackage() {
   assert.equal(captured.paragraphs[0].text, "فقرة رابط قابلة للنقل.");
   assert.ok(captured.paragraphs[0].ooxml.includes("rIdLink"));
   assert.equal(captured.paragraphs[0].locked, false);
-  assert.equal(captured.paragraphs[0].textLocked, true);
-  assert.equal(captured.paragraphs[0].deleteLocked, true);
+  assert.equal(captured.paragraphs[0].textLocked, false);
+  assert.equal(captured.paragraphs[0].deleteLocked, false);
 
   global.ChatGPTWordBridge = {
     preparePrompt: async () => ({
@@ -1314,7 +1314,92 @@ async function testReattachesMissingCachedContextOnce() {
   delete global.ChatGPTWordBridge;
 }
 
+
+async function testEditorialAdvisoriesAllowChanges() {
+  const state = { items: [] };
+  state.items = [
+    makeApplyParagraph("عنوان", state),
+    makeApplyParagraph("نص ذو حاشية.", state, '<w:r><w:footnoteReference w:id="7"/></w:r>'),
+    makeApplyParagraph("", state),
+    makeApplyParagraph("نص ذو تعليق.", state, '<w:commentRangeStart w:id="2"/><w:commentRangeEnd w:id="2"/>'),
+    makeApplyParagraph("خاتمة", state)
+  ];
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  const body = {
+    paragraphs: {
+      get items() { return state.items; },
+      track() { return this; },
+      load() { return this; }
+    },
+    getRange() {
+      return {
+        get text() { return state.items.map(p => p.text).join("\r") + "\r"; },
+        load() { return this; }
+      };
+    }
+  };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = { run: async callback => callback({
+    document: { body, getSelection: () => selection },
+    sync: async () => {}
+  }) };
+  const captured = await workspace.capture({ scope: "document" });
+  assert.equal(captured.paragraphs[1].deleteLocked, false);
+  assert.match(captured.paragraphs[1].editWarning, /إحالة حاشية/);
+  assert.equal(captured.paragraphs[2].deleteLocked, false);
+  assert.equal(captured.paragraphs[2].editWarning, "");
+  const file = await workspace.buildDocumentContext(captured);
+  assert.ok(file.content.includes('"editWarning"'));
+  global.ChatGPTWordBridge = {
+    preparePrompt: async () => ({
+      answer: JSON.stringify({
+        status: "ready",
+        paragraphs: [
+          { paragraphId: "p00001" },
+          { paragraphId: "p00004", text: "نص محرر." },
+          { newParagraphId: "new-1", text: "فقرة جديدة." },
+          { paragraphId: "p00005" }
+        ],
+        deletedParagraphIds: ["p00002", "p00003"]
+      })
+    })
+  };
+  const prepared = await workspace.prepareRevision(
+    "احذف الفقرة ذات الحاشية والفقرة الفارغة، وحرر فقرة التعليق وأضف فقرة.",
+    captured, { wordChatId: "advisory-apply-test" }
+  );
+  assert.equal(prepared.documentRevision.protectedParagraphCount, 0);
+  assert.equal(prepared.documentRevision.editWarnings.length, 2);
+  assert.match(prepared.answer, /p00002.*إحالة حاشية/);
+  assert.match(prepared.answer, /p00004.*تعليق/);
+  assert.equal(state.items.length, 5);
+  const applied = await workspace.applyRevision(prepared.documentRevision);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(state.items.map(p => p.text), ["عنوان", "نص محرر.", "فقرة جديدة.", "خاتمة"]);
+
+  // Text-only edits must also bypass the former editorial lock.
+  const second = await workspace.capture({ scope: "document" });
+  global.ChatGPTWordBridge.preparePrompt = async () => ({
+    answer: JSON.stringify({
+      status: "ready",
+      paragraphs: second.paragraphs.map(p => p.id === "p00002"
+        ? { paragraphId: p.id, text: "صياغة نهائية." }
+        : { paragraphId: p.id }),
+      deletedParagraphIds: []
+    })
+  });
+  const rewritten = await workspace.prepareRevision("أعد صياغة الفقرة الثانية.", second,
+    { wordChatId: "advisory-text-test" });
+  assert.equal(rewritten.documentRevision.structureChanged, false);
+  assert.equal((await workspace.applyRevision(rewritten.documentRevision)).applied, true);
+  assert.equal(state.items[1].text, "صياغة نهائية.");
+  delete global.Word;
+  delete global.Office;
+  delete global.ChatGPTWordBridge;
+}
+
 async function main() {
+  await testEditorialAdvisoriesAllowChanges();
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();
   await testRevisionTextIsMarkedRedOnly();
@@ -1448,15 +1533,21 @@ async function main() {
 
   const deleteLockedCapture = sampleCapture();
   deleteLockedCapture.paragraphs[2].deleteLocked = true;
-  assert.throws(() => workspace.validatePlan(JSON.stringify({
+  deleteLockedCapture.paragraphs[2].lockReason = "إحالة حاشية";
+  const deleteAdvisoryPlan = workspace.validatePlan(JSON.stringify({
     status: "ready",
     paragraphs: [{ paragraphId: "p00001" }, { paragraphId: "p00002" }],
     deletedParagraphIds: ["p00003"]
-  }), deleteLockedCapture), /لا يجوز حذف الفقرة المقيدة/);
+  }), deleteLockedCapture);
+  assert.equal(deleteAdvisoryPlan.deletedParagraphCount, 1);
+  assert.deepEqual(deleteAdvisoryPlan.editWarnings, [{
+    paragraphId: "p00003", operations: ["حذف"], reason: "إحالة حاشية", mayRemoveElements: true
+  }]);
 
   const textLockedCapture = sampleCapture();
   textLockedCapture.paragraphs[1].textLocked = true;
-  assert.throws(() => workspace.validatePlan(JSON.stringify({
+  textLockedCapture.paragraphs[1].lockReason = "رابط تشعبي";
+  const rewriteAdvisoryPlan = workspace.validatePlan(JSON.stringify({
     status: "ready",
     paragraphs: [
       { paragraphId: "p00001" },
@@ -1464,7 +1555,11 @@ async function main() {
       { paragraphId: "p00003" }
     ],
     deletedParagraphIds: []
-  }), textLockedCapture), /فقرة محمية/);
+  }), textLockedCapture);
+  assert.equal(rewriteAdvisoryPlan.textChangedParagraphCount, 1);
+  assert.deepEqual(rewriteAdvisoryPlan.editWarnings, [{
+    paragraphId: "p00002", operations: ["إعادة صياغة"], reason: "رابط تشعبي", mayRemoveElements: true
+  }]);
 
   const xmlSource = xml("نص قديم");
   const rewritten = workspace.rewriteParagraphOoxml(xmlSource, "نص قديم", "نص جديد");
