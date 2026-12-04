@@ -945,6 +945,10 @@
         const movedIds = new Set(finalExistingIds.filter(id => !stableSet.has(id)));
         const originalIdsToRemove = new Set(Array.from(deletedIds).concat(Array.from(movedIds)));
         const gaps = buildInsertionGaps(final, stableIds, source[0].id);
+        const stableRewrites = final.filter(item =>
+          !item.isNew && stableSet.has(item.paragraphId) &&
+          item.text !== sourceById.get(item.paragraphId).data.text
+        );
         stableRewrites.forEach(item => {
           const record = sourceById.get(item.paragraphId);
           if (!record || !record.data.rawOoxml ||
@@ -1011,11 +1015,7 @@
           });
         });
 
-        const stableRewrites = final.filter(item =>
-          !item.isNew && stableSet.has(item.paragraphId) &&
-          item.text !== sourceById.get(item.paragraphId).data.text
-        );
-        stableRewrites.forEach(item => {
+
           const record = sourceById.get(item.paragraphId);
           if (record.data.locked || record.data.textLocked) {
             error("تستهدف الخطة تعديل فقرة ثابتة أو ذات محتوى محمي: " + item.paragraphId);
