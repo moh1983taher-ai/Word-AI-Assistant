@@ -672,6 +672,7 @@ async function testAmbiguousOoxmlEnvelopeDoesNotBlockApply() {
   function installWord(state) {
     const paragraphs = {
       get items() { return state.items; },
+      track() { return this; },
       load() { return this; }
     };
     const body = {
