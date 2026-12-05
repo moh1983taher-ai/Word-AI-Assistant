@@ -1400,11 +1400,11 @@
   // Import into a dedicated slot, never immediately before/after an original.
   // If Word leaves a plain, empty residual paragraph beside that slot, remove
   // only the uniquely identifiable residual, not an original empty paragraph.
-  async function isPlainEmptyParagraph(context, paragraph) {
+  async function isPlainSlotParagraph(context, paragraph, expectedText) {
     if (!paragraph || typeof paragraph.getOoxml !== "function") return false;
     const result = paragraph.getOoxml();
     await context.sync();
-    const matches = extractParagraphXml(String(result.value || ""), "");
+    const matches = extractParagraphXml(String(result.value || ""), expectedText);
     if (matches.length !== 1) return false;
     const markup = matches[0]
       .replace(/<(?:[\w.-]+:)?pPr\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?pPr\s*>/gi, match =>
@@ -1413,7 +1413,7 @@
         /<(?:[\w.-]+:)?rPrChange\b/i.test(match) ? match : "");
     // Any actual content, references, fields, comments, drawings, controls,
     // revision markup or section breaks preclude automatic cleanup.
-    return !markup.replace(/<\/?(?:[\w.-]+:)?(?:p|r|t|pPr|rPr)\b[^>]*>/gi, "").trim();
+    return markup.replace(/<\/?(?:[\w.-]+:)?(?:p|r|t|pPr|rPr)\b[^>]*>/gi, "").trim() === expectedText;
   }
 
   async function recoverSlotResidue(context, body, layout, expected, index, marker) {
@@ -1426,8 +1426,8 @@
     const residual = layout.items[i];
     if (!residual || typeof residual.delete !== "function") return layout;
     if (layout.texts[i] === "" &&
-        (layout.texts[i - 1] === "" || layout.texts[i + 1] === "" ||
-          !await isPlainEmptyParagraph(context, residual))) return layout;
+        (layout.texts[i - 1] === "" || layout.texts[i + 1] === "")) return layout;
+    if (!await isPlainSlotParagraph(context, residual, layout.texts[i])) return layout;
     // The marker was generated solely for this operation. An empty
     // residual must be unique and contain no nontext Word elements.
     residual.delete();
@@ -1510,6 +1510,28 @@
     return layout;
   }
 
+  async function cleanupUnfilledMoveSlots(markers) {
+    if (!markers.size) return 0;
+    return Word.run(async context => {
+      const body = context.document.body;
+      let layout = await readLiveLayout(context, body);
+      // Only remove standalone markers created by this application. If a
+      // host imported nontext content into a slot, do not discard it.
+      for (let index = layout.texts.length - 1; index >= 0; index--) {
+        if (!markers.has(layout.texts[index])) continue;
+        const paragraph = layout.items[index];
+        if (typeof paragraph.delete !== "function" ||
+            !await isPlainSlotParagraph(context, paragraph, layout.texts[index])) continue;
+        const expected = layout.texts.filter((_, n) => n !== index);
+        paragraph.delete();
+        await context.sync();
+        layout = await readLiveLayout(context, body);
+        if (layoutDifference(layout.texts, expected)) break;
+      }
+      return layout.texts.filter(value => Array.from(markers).some(marker => value.includes(marker))).length;
+    });
+  }
+
   async function applyRevision(revision) {
     if (!revision || revision.engine !== ENGINE || !revision.workspace ||
         revision.workspace.engine !== ENGINE || revision.status !== "ready") {
@@ -1536,6 +1558,7 @@
     let changedParts = 0;
     let mutationStarted = false;
     let terminalEmptyParagraphRetained = false;
+    const pendingMoveMarkers = new Set();
 
     try {
       await Word.run(async context => {
@@ -1689,6 +1712,7 @@
           while (existingTexts.has(marker));
           existingTexts.add(marker);
           markers.set(id, marker);
+          pendingMoveMarkers.add(marker);
         });
         const slotTexts = staged.map(entry => !entry.original && !entry.item.isNew
           ? markers.get(entry.id) : entry.text);
@@ -1735,6 +1759,7 @@
           layout = await fillMoveSlot(context, body, layout, slotTexts, index,
             markers.get(entry.id), entry, insertionPackages.get(entry.id));
           slotTexts[index] = entry.text;
+          pendingMoveMarkers.delete(markers.get(entry.id));
         }
         issue = layoutDifference(layout.texts, expectedStaged);
         if (issue) error("لم يطابق ترتيب الفقرات المدرجة المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
@@ -1839,6 +1864,14 @@
         }
       });
     } catch (failure) {
+      if (mutationStarted && pendingMoveMarkers.size) {
+        try {
+          const remaining = await cleanupUnfilledMoveSlots(pendingMoveMarkers);
+          if (remaining) failure.message += " بقيت مواضع نقل مؤقتة لم يمكن تنظيفها بأمان: " + remaining + ".";
+        } catch (_) {
+          failure.message += " تعذر التحقق من إزالة مواضع النقل المؤقتة.";
+        }
+      }
       if (mutationStarted && failure.partialApply !== true) {
         failure.partialApply = true;
         failure.changedParts = changedParts;
