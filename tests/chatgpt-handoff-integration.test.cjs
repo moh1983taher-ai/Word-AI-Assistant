@@ -772,7 +772,129 @@ async function testLiveReadinessConfirmation() {
   assert.deepEqual(calls, ["/v1/next", "live DOM check"]);
 }
 
-testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundScheduler).then(testHiddenPageWakeAndWait).then(testLiveReadinessConfirmation).then(() => {
+async function testWorkerReadinessAdmission() {
+  const vm = require("node:vm");
+  const proofs = new Map(), jobs = new Map(), contexts = new Map();
+  let time = 1700000000000, sequence = 0;
+  let presence = { last_seen: time, composer_ready: 1 };
+  const changed = count => ({ meta: { changes: count } });
+  // Minimal D1 contract simulation: execute admission's conditional writes
+  // atomically and fail on unexpected SQL instead of returning success blindly.
+  const db = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async run() {
+          if (sql.startsWith("CREATE TABLE")) return changed(0);
+          if (sql.startsWith("DELETE FROM chatgpt_handoff_readiness")) {
+            for (const [id, row] of proofs) if (row.expires_at <= args[0]) proofs.delete(id);
+            return changed(0);
+          }
+          if (sql.startsWith("INSERT INTO chatgpt_handoff_readiness")) {
+            const [id, word_chat_id, created_at, expires_at] = args;
+            proofs.set(id, { id, word_chat_id, created_at, expires_at, confirmed_at: 0, consumed_at: 0 });
+            return changed(1);
+          }
+          if (sql.startsWith("UPDATE chatgpt_handoff_readiness SET confirmed_at=")) {
+            const [now, id, threshold] = args, row = proofs.get(id);
+            if (!row || row.expires_at <= threshold || row.confirmed_at || row.consumed_at) return changed(0);
+            row.confirmed_at = now; return changed(1);
+          }
+          if (sql.startsWith("UPDATE chatgpt_handoff_readiness SET consumed_at=")) {
+            const [now, id, chat, expiry, confirmation] = args, row = proofs.get(id);
+            if (!row || row.word_chat_id !== chat || row.expires_at <= expiry ||
+                row.confirmed_at <= confirmation || row.consumed_at) return changed(0);
+            row.consumed_at = now; return changed(1);
+          }
+          if (sql.startsWith("INSERT INTO chatgpt_handoff_jobs")) {
+            const [id, prompt, created_at, updated_at] = args;
+            jobs.set(id, { id, prompt, created_at, updated_at, state: "queued" });
+            return changed(1);
+          }
+          if (sql.startsWith("INSERT INTO chatgpt_handoff_job_context")) {
+            contexts.set(args[0], args[1]); return changed(1);
+          }
+          if (sql.startsWith("INSERT INTO chatgpt_handoff_presence")) {
+            presence = { last_seen: args[0], composer_ready: args[1] }; return changed(1);
+          }
+          if (sql.startsWith("INSERT INTO chatgpt_handoff_extension")) return changed(1);
+          if (sql.startsWith("UPDATE chatgpt_handoff_jobs SET state='failed'")) {
+            const [error, now, id, cutoff] = args, job = jobs.get(id);
+            if (!job || job.state !== "queued" || job.updated_at > cutoff) return changed(0);
+            Object.assign(job, { error, updated_at: now, state: "failed" });
+            return changed(1);
+          }
+          if (sql.startsWith("DELETE FROM chatgpt_handoff_attachment_")) return changed(0);
+          throw Error("Unexpected run SQL: " + sql);
+        },
+        async first() {
+          if (sql.startsWith("SELECT last_seen,composer_ready")) return { ...presence };
+          if (sql.startsWith("SELECT expires_at,confirmed_at,consumed_at")) return proofs.get(args[0]) || null;
+          if (sql.startsWith("SELECT id,prompt FROM chatgpt_handoff_jobs")) {
+            assert.ok(sql.includes("updated_at>?"), "Expired queued jobs must never be selected");
+            return [...jobs.values()].find(job => job.state === "queued" && job.updated_at > args[0]) || null;
+          }
+          if (sql.startsWith("SELECT id,state,created_at,updated_at,error")) return jobs.get(args[0]) || null;
+          if (sql.startsWith("SELECT partial_answer,progress")) return null;
+          throw Error("Unexpected first SQL: " + sql);
+        },
+        async all() {
+          if (!sql.startsWith("SELECT id FROM chatgpt_handoff_readiness")) throw Error("Unexpected all SQL: " + sql);
+          return { results: [...proofs.values()].filter(row =>
+            row.expires_at > args[0] && !row.confirmed_at && !row.consumed_at).slice(0, 8) };
+        }
+      };
+    },
+    async batch(statements) { return Promise.all(statements.map(statement => statement.run())); }
+  };
+  const sandbox = {
+    URL, Response, TextEncoder, console, Date: { now: () => time },
+    crypto: { randomUUID: () => "00000000-0000-4000-8000-" + String(++sequence).padStart(12, "0") }
+  };
+  vm.runInNewContext(worker.replace("export default {", "this.worker = {"), sandbox);
+  async function call(path, body, extension = false) {
+    const headers = { Authorization: "Bearer test-token", Origin: extension ?
+      "chrome-extension://" + "a".repeat(32) : "https://moh1983taher-ai.github.io" };
+    const request = new Request("https://test.workers.dev" + path, {
+      method: body === undefined ? "GET" : "POST", headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    const res = await sandbox.worker.fetch(request, { DB: db, RELAY_TOKEN: "test-token" });
+    return { status: res.status, data: await res.json() };
+  }
+  assert.equal((await call("/v1/status")).data.composerReady, true);
+  assert.equal((await call("/v1/jobs", { prompt: "نص خاص", wordChatId: "chat" })).status, 409);
+  assert.equal(jobs.size, 0, "A stale heartbeat must never admit a job");
+  const id = (await call("/v1/readiness", { wordChatId: "chat" })).data.readinessId;
+  assert.equal((await call("/v1/readiness/" + id)).data.ready, false);
+  assert.equal((await call("/v1/jobs", { prompt: "نص خاص", wordChatId: "chat", readinessId: id })).status, 409);
+  assert.equal(jobs.size, 0);
+  const challenge = await call("/v1/next?readiness=1", undefined, true);
+  assert.deepEqual(challenge.data.readinessIds, [id]);
+  assert.equal(challenge.data.job, null);
+  assert.equal((await call("/v1/readiness/confirm", { readinessIds: [id], composerReady: true })).status, 403);
+  await call("/v1/readiness/confirm", { readinessIds: [id], composerReady: false }, true);
+  assert.equal((await call("/v1/readiness/" + id)).data.ready, false);
+  await call("/v1/readiness/confirm", { readinessIds: [id], composerReady: true }, true);
+  assert.equal((await call("/v1/readiness/" + id)).data.ready, true);
+  assert.equal((await call("/v1/jobs", { prompt: "نص خاص", wordChatId: "other", readinessId: id })).status, 409);
+  const accepted = await call("/v1/jobs", { prompt: "نص خاص", wordChatId: "chat", readinessId: id });
+  assert.equal(accepted.status, 202);
+  assert.equal(contexts.get(accepted.data.jobId), "chat");
+  assert.equal((await call("/v1/jobs", { prompt: "مكرر", wordChatId: "chat", readinessId: id })).status, 409);
+  assert.equal(jobs.size, 1, "The proof is single-use");
+  const expiring = (await call("/v1/readiness", { wordChatId: "chat" })).data.readinessId;
+  await call("/v1/readiness/confirm", { readinessIds: [expiring], composerReady: true }, true);
+  time += 11000;
+  assert.equal((await call("/v1/readiness/" + expiring)).data.expired, true);
+  assert.equal((await call("/v1/jobs", { prompt: "متأخر", wordChatId: "chat", readinessId: expiring })).status, 409);
+  time += 60000;
+  assert.equal((await call("/v1/next?readiness=1", undefined, true)).data.job, null);
+  assert.equal((await call("/v1/jobs/" + accepted.data.jobId)).data.state, "failed");
+}
+
+testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundScheduler).then(testHiddenPageWakeAndWait).then(testLiveReadinessConfirmation).then(testWorkerReadinessAdmission).then(() => {
   console.log("ChatGPT automatic send-and-reply integration tests passed.");
 }).catch(error => {
   console.error(error);
