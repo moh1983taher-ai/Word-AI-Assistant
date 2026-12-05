@@ -984,10 +984,6 @@
     const retainedOmittedParagraphIds = source
       .filter(p => !used.has(p.id) && !deleted.has(p.id)).map(p => p.id);
     final = retainOmittedParagraphs(source, final, used, deleted);
-    if (terminalEmptyParagraph) {
-      final = final.filter(item => item.paragraphId !== terminalEmptyParagraph.id);
-      final.push(retainedParagraph(terminalEmptyParagraph));
-    }
     if (!final.length) error("لا يمكن أن يصبح نطاق التحرير خاليًا من الفقرات.");
     const oldIds = source.map(p => p.id);
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
