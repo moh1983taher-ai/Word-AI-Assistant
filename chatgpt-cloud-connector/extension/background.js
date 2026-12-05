@@ -3,17 +3,14 @@ const DEFAULT_RELAY = "http://127.0.0.1:18083";
 async function settings() {
   const saved = await chrome.storage.local.get(["relayUrl", "relayToken"]);
   return {
-    relayUrl: String(saved.relayUrl || DEFAULT_RELAY).replace(/\/$/, ""),
-    relayToken: String(saved.relayToken || "").trim()
+    relayUrl: DEFAULT_RELAY,
+    relayToken: String(saved.relayUrl || "").replace(/\/$/, "") === DEFAULT_RELAY ? String(saved.relayToken || "").trim() : ""
   };
 }
 
 async function relay(path, init) {
   const config = await settings();
   if (!config.relayToken) throw new Error("أدخل رمز الربط في إعدادات إضافة ChatGPT.");
-  if (!config.relayUrl || config.relayUrl.includes(".example.workers.dev")) {
-    throw new Error("عنوان Worker غير محفوظ في إعدادات إضافة ChatGPT.");
-  }
   let response;
   try {
     response = await fetch(config.relayUrl + path, {
@@ -23,16 +20,16 @@ async function relay(path, init) {
         "Authorization": "Bearer " + config.relayToken,
         ...(init && init.body ? { "Content-Type": "application/json" } : {})
       },
-      cache: "no-store"
+      cache: "no-store", redirect: "error"
     });
   } catch (error) {
-    const failure = new Error("تعذر الوصول إلى Worker: " + (error && error.message ? error.message : String(error)));
+    const failure = new Error("تعذر الوصول إلى الخادم المحلي: " + (error && error.message ? error.message : String(error)));
     failure.transient = true;
     throw failure;
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const failure = new Error(data.error || ("Worker أعاد HTTP " + response.status));
+    const failure = new Error(data.error || ("الخادم المحلي أعاد HTTP " + response.status));
     failure.status = response.status;
     failure.transient = response.status === 408 || response.status === 429 || response.status >= 500;
     throw failure;
@@ -315,7 +312,7 @@ async function wakeChatGPTTabs() {
   wakeInFlight = true;
   try {
     const config = await settings();
-    if (!config.relayToken || config.relayUrl.includes(".example.workers.dev")) {
+    if (!config.relayToken) {
       stopFastWake();
       return;
     }

@@ -11,7 +11,7 @@ const originalSetTimeout = global.setTimeout;
 const originalClearTimeout = global.clearTimeout;
 
 const storage = new Map([
-  ["CHATGPT_HANDOFF_RELAY_URL_V2", "https://research-tools-test.workers.dev"],
+  ["CHATGPT_HANDOFF_RELAY_URL_V2", "http://127.0.0.1:18083"],
   ["CHATGPT_HANDOFF_RELAY_TOKEN_V2", "t".repeat(40)]
 ]);
 
@@ -45,6 +45,7 @@ function installFetch(handler) {
   const calls = [];
   global.fetch = async function (url, init) {
     const parsed = new URL(url);
+    assert.equal(parsed.origin, "http://127.0.0.1:18083");
     const options = init || {};
     calls.push({
       url: String(url),
