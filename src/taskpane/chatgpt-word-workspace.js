@@ -981,31 +981,8 @@
         });
       }
     });
-    // Word requires a final paragraph boundary in the document body. When the
-    // captured scope includes the document's terminal empty paragraph, treat it
-    // as Word-owned structure: keep it unchanged at the end even if the model
-    // omitted it, moved it, rewrote it, or listed it for deletion. This avoids
-    // turning a harmless paragraph-index shift into an Office.js write failure.
-    const documentParagraphs = Array.isArray(captured.documentParagraphs)
-      ? captured.documentParagraphs : [];
-    const targetStartIndex = Number(captured.targetStartIndex);
-    const includesDocumentEnd = captured.targetType !== "selection" &&
-      Number.isInteger(targetStartIndex) && targetStartIndex >= 0 &&
-      targetStartIndex + source.length === documentParagraphs.length;
-    const terminalSource = source[source.length - 1];
-    const documentTerminal = documentParagraphs[documentParagraphs.length - 1];
-    const terminalEmptyParagraph = includesDocumentEnd && terminalSource &&
-      documentTerminal && terminalSource.id === documentTerminal.id &&
-      text(terminalSource.text) === "" ? terminalSource : null;
-    if (terminalEmptyParagraph) {
-      deleted.delete(terminalEmptyParagraph.id);
-      used.delete(terminalEmptyParagraph.id);
-      final = final.filter(item => item.paragraphId !== terminalEmptyParagraph.id);
-    }
     const retainedOmittedParagraphIds = source
-      .filter(p => !used.has(p.id) && !deleted.has(p.id) &&
-        (!terminalEmptyParagraph || p.id !== terminalEmptyParagraph.id))
-      .map(p => p.id);
+      .filter(p => !used.has(p.id) && !deleted.has(p.id)).map(p => p.id);
     final = retainOmittedParagraphs(source, final, used, deleted);
     if (terminalEmptyParagraph) {
       final = final.filter(item => item.paragraphId !== terminalEmptyParagraph.id);
@@ -1973,10 +1950,7 @@
         // it again. Do not ignore empty paragraphs in the middle, extra
         // nonempty paragraphs, multiple extra blanks, or textual changes.
         // All pre-deletion layout checks remain strict.
-        terminalEmptyParagraphRetained = Boolean(
-          expectedDocumentTexts.length &&
-          expectedDocumentTexts[expectedDocumentTexts.length - 1] === ""
-        ) || Boolean(issue &&
+        terminalEmptyParagraphRetained = Boolean(issue &&
           layout.texts.length === expectedDocumentTexts.length + 1 &&
           layout.texts[layout.texts.length - 1] === "" &&
           expectedDocumentTexts.every((value, index) => layout.texts[index] === value));
