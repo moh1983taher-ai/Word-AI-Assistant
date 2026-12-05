@@ -1486,6 +1486,85 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
   await runCase("extra-paragraph");
 }
 
+async function testRetainedTerminalEmptyParagraph() {
+  async function runCase(mode) {
+    const state = { items: [] };
+    state.items = Array.from({ length: 88 }, (_, i) =>
+      makeApplyParagraph(i === 87 ? "" : "فقرة " + (i + 1), state));
+    const terminal = state.items[87];
+    const remove = terminal.delete.bind(terminal);
+    terminal.delete = () => {
+      remove();
+      // Reproduce Word retaining its final paragraph after deleting it.
+      if (mode === "empty") state.items.push(makeApplyParagraph("", state));
+      if (mode === "nonempty") state.items.push(makeApplyParagraph("نص غير مخطط له", state));
+      if (mode === "internal") state.items.splice(10, 0, makeApplyParagraph("", state));
+      if (mode === "multiple") state.items.push(makeApplyParagraph("", state), makeApplyParagraph("", state));
+      if (mode === "changed") {
+        state.items[0].currentText = "نص مختلف";
+        state.items.push(makeApplyParagraph("", state));
+      }
+    };
+    const body = {
+      get paragraphs() {
+        return {
+          get items() { return state.items; },
+          track() { return this; },
+          load() { return this; }
+        };
+      },
+      getRange() {
+        return {
+          get text() { return state.items.map(p => p.text).join("\r") + "\r"; },
+          load() { return this; }
+        };
+      }
+    };
+    const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = { run: async callback => callback({
+      document: { body, getSelection: () => selection },
+      sync: async () => {}
+    }) };
+    try {
+      const captured = await workspace.capture({ scope: "document" });
+      global.ChatGPTWordBridge = { preparePrompt: async () => ({
+        answer: JSON.stringify({
+          status: "ready",
+          paragraphs: captured.paragraphs.slice(0, 87).map((p, index) =>
+            index === 0 ? { paragraphId: p.id, text: "الفقرة الأولى المعدلة" } : { paragraphId: p.id }),
+          deletedParagraphIds: [captured.paragraphs[87].id]
+        })
+      }) };
+      const prepared = await workspace.prepareRevision("حرر الفقرة الأولى واحذف الفقرة الختامية.", captured,
+        { wordChatId: "terminal-empty-" + mode });
+      if (mode === "empty" || mode === "exact") {
+        const result = await workspace.applyRevision(prepared.documentRevision);
+        assert.equal(result.applied, true);
+        assert.equal(result.terminalEmptyParagraphRetained, mode === "empty");
+        assert.equal(state.items.length, mode === "empty" ? 88 : 87);
+        assert.deepEqual(state.items.slice(0, 87).map(p => p.text),
+          ["الفقرة الأولى المعدلة", ...Array.from({ length: 86 }, (_, i) => "فقرة " + (i + 2))]);
+        assert.equal(state.items[0].currentFontColor, "#FF0000");
+        if (mode === "empty") assert.equal(state.items[87].text, "");
+      } else {
+        await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), failure => {
+          assert.equal(failure.partialApply, true);
+          assert.match(failure.message, /لم يطابق المستند الناتج خطة المعاينة كاملة/);
+          return true;
+        });
+      }
+    } finally {
+      delete global.Word;
+      delete global.Office;
+      delete global.ChatGPTWordBridge;
+    }
+  }
+  for (const mode of ["empty", "exact", "nonempty", "internal", "multiple", "changed"]) {
+    await runCase(mode);
+  }
+}
+
 async function testNativeTextMessagePartitioning() {
   const versionId = "test-version";
   const paragraphs = [
@@ -1557,6 +1636,7 @@ async function testNativeTextMessagePartitioning() {
 async function main() {
   await testNativeTextMessagePartitioning();
   await testStructuralApplyVerifiesLayoutBeforeRemoval();
+  await testRetainedTerminalEmptyParagraph();
   await testEditorialAdvisoriesAllowChanges();
   await testCapture();
   await testLocksUseOnlyMatchedParagraphXml();

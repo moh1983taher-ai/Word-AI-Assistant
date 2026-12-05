@@ -1317,6 +1317,7 @@
       .concat(documentSnapshot.slice(start + count).map(p => p.text));
     let changedParts = 0;
     let mutationStarted = false;
+    let terminalEmptyParagraphRetained = false;
 
     try {
       await Word.run(async context => {
@@ -1536,7 +1537,18 @@
 
         layout = await readLiveLayout(context, body);
         issue = layoutDifference(layout.texts, expectedDocumentTexts);
-        if (issue) {
+        // Word may retain an empty final paragraph after deleting the last
+        // original paragraph. It is not a textual discrepancy when every
+        // planned paragraph is present, in order, and exactly matches.
+        // Leave the terminal marker alone rather than attempting to delete
+        // it again. Do not ignore empty paragraphs in the middle, extra
+        // nonempty paragraphs, multiple extra blanks, or textual changes.
+        // All pre-deletion layout checks remain strict.
+        terminalEmptyParagraphRetained = Boolean(issue &&
+          layout.texts.length === expectedDocumentTexts.length + 1 &&
+          layout.texts[layout.texts.length - 1] === "" &&
+          expectedDocumentTexts.every((value, index) => layout.texts[index] === value));
+        if (issue && !terminalEmptyParagraphRetained) {
           error("لم يطابق المستند الناتج خطة المعاينة كاملة. " + issue +
             " تحقق من المستند قبل أي محاولة أخرى.");
         }
@@ -1579,6 +1591,7 @@
     return {
       applied: true,
       changedParts: changedParts,
+      terminalEmptyParagraphRetained,
       insertedParagraphs: Number(revision.insertedParagraphCount) || 0,
       deletedParagraphs: Number(revision.deletedParagraphCount) || 0,
       movedParagraphs: Number(revision.movedParagraphCount) || 0,
