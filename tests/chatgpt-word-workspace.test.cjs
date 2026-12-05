@@ -1413,7 +1413,13 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
       const create = paragraph.insertParagraph.bind(paragraph);
       paragraph.insertParagraph = function(value, where) {
         if (mode === "native-batch-noop" && skippedNativeBatch++ < 2) return null;
+        if (mode === "native-batch-partial" && skippedNativeBatch++ === 1) return null;
         const slot = create(value, where);
+        if (mode === "native-batch-reordered" && skippedNativeBatch++ === 1) {
+          const index = state.items.indexOf(slot);
+          const adjacent = index - 1;
+          [state.items[adjacent], state.items[index]] = [state.items[index], state.items[adjacent]];
+        }
         if (!String(value).startsWith("RESEARCHTOOLS_WORD_MOVE_")) return slot;
         const getSlotRange = slot.getRange.bind(slot);
         slot.getRange = function(location) {
@@ -1506,7 +1512,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     delete global.ChatGPTWordBridge;
   }
   for (const mode of ["normal", "extra-paragraph", "residual-marker", "retry-content",
-    "native-batch-noop", "unsafe-extra", "corruption"]) await runCase(mode);
+    "native-batch-noop", "native-batch-partial", "native-batch-reordered", "unsafe-extra", "corruption"]) await runCase(mode);
 }
 
 async function testRetainedTerminalEmptyParagraph() {
