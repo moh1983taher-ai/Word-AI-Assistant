@@ -107,6 +107,8 @@
     if (!response.ok) {
       const failure = new Error(data.error || ("موصل ChatGPT HTTP " + response.status));
       failure.transient = response.status === 408 || response.status === 429 || response.status >= 500;
+      failure.code = data.code || "";
+      failure.status = response.status;
       throw failure;
     }
     return data;
@@ -149,12 +151,31 @@
     };
   }
 
+  async function verifyLiveSession(wordChatId, onProgress) {
+    // Send only an opaque challenge, never the question or document before
+    // the exact request has been confirmed by the browser renderer.
+    if (onProgress) onProgress({ state: "checking", progress: "يتحقق الموصل من جاهزية جلسة ChatGPT الآن..." });
+    const check = await request("/v1/readiness", {
+      method: "POST", body: JSON.stringify({ wordChatId })
+    });
+    const readinessId = String(check.readinessId || "");
+    if (!readinessId) throw createSessionNotReadyError(null);
+    const started = Date.now();
+    for (let attempt = 0; attempt < 24 && Date.now() - started < 18000; attempt++) {
+      const current = await request("/v1/readiness/" + encodeURIComponent(readinessId));
+      if (current.ready === true) return readinessId;
+      if (current.expired === true) break;
+      await sleep(750);
+    }
+    throw createSessionNotReadyError(null);
+  }
+
   function createSessionNotReadyError(status) {
     const extensionSeen = Boolean(status && status.extensionSeen);
     const composerReady = Boolean(status && status.composerReady);
     const message = extensionSeen
       ? "رصدت أدوات الباحث صفحة ChatGPT، لكن مربع كتابة الرسالة غير جاهز بعد؛ لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word، وانتظر ظهور مربع الكتابة، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب."
-      : "لا توجد جلسة ChatGPT مفتوحة ومتّصلة بإضافة أدوات الباحث حاليًا؛ لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word في ChatGPT، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب.";
+      : "لم تؤكد جلسة ChatGPT جاهزيتها الآن؛ قد يكون Chrome مغلقًا أو التبويب غير متصل. لذلك لم أرسل السؤال ولم أضعه في قائمة الانتظار. افتح مشروع مساعد Word في ChatGPT، وتأكد من تسجيل الدخول وتفعيل إضافة Chrome، ثم أعد إرسال الطلب.";
     const link = '<a href="' + CHATGPT_PROJECT_URL +
       '" target="_blank" rel="noopener noreferrer">فتح مشروع مساعد Word في ChatGPT</a>';
     const error = new Error(message + "\n\n" + link + "\n" + CHATGPT_PROJECT_URL);
@@ -181,14 +202,7 @@
     }
     if (wordChatId.length > 128) throw new Error("معرّف محادثة Word أطول من الحد المسموح.");
 
-    // Do not enqueue a job unless the Chrome extension has recently reported
-    // a live ChatGPT page with a usable message composer.
-    const sessionStatus = await getStatus();
-    if (!sessionStatus.extensionSeen || !sessionStatus.composerReady) {
-      throw createSessionNotReadyError(sessionStatus);
-    }
-
-    let attachment = null;
+     let attachment = null;
     if (settings.attachment) {
       const supplied = settings.attachment;
       const fileName = String(supplied.fileName || "word-document.txt").trim();
@@ -203,10 +217,17 @@
       }
       attachment = { fileName, mimeType, content };
     }
-    const accepted = await request("/v1/jobs", {
-      method: "POST",
-      body: JSON.stringify({ prompt: text, wordChatId, attachment })
-    });
+    const readinessId = await verifyLiveSession(wordChatId, onProgress);
+    let accepted;
+    try {
+      accepted = await request("/v1/jobs", {
+        method: "POST",
+        body: JSON.stringify({ prompt: text, wordChatId, attachment, readinessId })
+      });
+    } catch (error) {
+      if (error.code === "CHATGPT_SESSION_NOT_READY") throw createSessionNotReadyError(null);
+      throw error;
+    }
     if (!accepted.jobId) throw new Error("لم يُرجع وسيط ChatGPT معرّف الطلب.");
     if (String(accepted.wordChatId || "").trim() !== wordChatId) {
       throw new Error("لم يؤكد العامل السحابي حفظ معرّف محادثة Word؛ أوقف الموصل الطلب ولم يرسله إلى ChatGPT.");

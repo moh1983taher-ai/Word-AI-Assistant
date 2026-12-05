@@ -111,7 +111,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "CHATGPT_HANDOFF_NEXT") {
-    respondWith(relay("/v1/next", { method: "GET" }).then(data => {
+    respondWith(relay("/v1/next?readiness=1", { method: "GET" }).then(async data => {
+      if (Array.isArray(data.readinessIds) && data.readinessIds.length) {
+        // Obtain a new DOM acknowledgement from this exact renderer AFTER
+        // receiving the challenge. Never confirm from a cached heartbeat.
+        if (sender.tab && Number.isInteger(sender.tab.id) && chrome.tabs) {
+          const tab = await chrome.tabs.get(sender.tab.id).catch(() => null);
+          const live = tab ? await wakeTab(tab) : null;
+          if (live && live.response.composerReady === true) {
+            await relay("/v1/readiness/confirm", {
+              method: "POST",
+              body: JSON.stringify({ readinessIds: data.readinessIds, composerReady: true })
+            });
+          }
+        }
+        return { job: null };
+      }
       // Only a tab that actually received a Word job is protected here.
       // Protection is best effort; never lose a claimed job if it fails.
       if (data.job && sender.tab && Number.isInteger(sender.tab.id)) {

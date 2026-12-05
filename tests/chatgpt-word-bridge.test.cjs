@@ -77,17 +77,19 @@ async function main() {
     "an older Worker must force safe re-attachment rather than fail Word tools");
   assert.equal(legacySessionCalls.length, 1);
 
-  // A missing ChatGPT tab is detected before a job is enqueued.
+  // A recently closed Chrome can leave a stale ready heartbeat. Never
+  // enqueue from that cache; only the new challenge is accepted.
   const offlineCalls = installFetch(call => {
-    assert.equal(call.path, "/v1/status");
-    return response({ extensionSeen: false, composerReady: false, lastSeen: 0 });
+    if (call.path === "/v1/status") return response({ extensionSeen: true, composerReady: true, lastSeen: Date.now() });
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-offline" });
+    assert.equal(call.path, "/v1/readiness/probe-offline");
+    return response({ ready: false });
   });
   await assert.rejects(
     () => bridge.preparePrompt("اختبر اتصال الجلسة.", { wordChatId: "word-chat-offline" }),
     error => {
       assert.equal(error.code, "CHATGPT_SESSION_NOT_READY");
       assert.equal(error.helpUrl, projectUrl);
-      assert.equal(error.sessionStatus.extensionSeen, false);
       assert.match(error.message, /لم أرسل السؤال/);
       assert.ok(error.message.includes(projectUrl));
       assert.ok(error.message.includes('target="_blank"'));
@@ -95,39 +97,35 @@ async function main() {
       return true;
     }
   );
-  assert.equal(offlineCalls.length, 4, "the bridge should briefly allow a newly opened ChatGPT tab to report presence");
-  assert.ok(offlineCalls.every(call => call.path === "/v1/status"));
-  assert.equal(offlineCalls.some(call => call.path === "/v1/jobs"), false,
-    "an offline session must not receive a queued Word request");
+  assert.equal(offlineCalls[0].path, "/v1/readiness");
+  assert.ok(offlineCalls.slice(1).every(call => call.path === "/v1/readiness/probe-offline"));
+  assert.equal(offlineCalls.some(call => call.path === "/v1/jobs"), false);
+  assert.ok(offlineCalls.every(call => !call.body || !call.body.prompt));
 
-  // A detected page without a ready composer is also rejected before enqueue.
   const notReadyCalls = installFetch(call => {
-    assert.equal(call.path, "/v1/status");
-    return response({ extensionSeen: true, composerReady: false, lastSeen: Date.now() });
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-not-ready" });
+    assert.equal(call.path, "/v1/readiness/probe-not-ready");
+    return response({ ready: false, expired: true });
   });
   await assert.rejects(
     () => bridge.preparePrompt("لا ترسل قبل جاهزية مربع الكتابة.", { wordChatId: "word-chat-not-ready" }),
-    error => {
-      assert.equal(error.code, "CHATGPT_SESSION_NOT_READY");
-      assert.equal(error.sessionStatus.extensionSeen, true);
-      assert.equal(error.sessionStatus.composerReady, false);
-      assert.match(error.message, /مربع كتابة الرسالة غير جاهز/);
-      assert.ok(error.message.includes(projectUrl));
-      return true;
-    }
+    error => error.code === "CHATGPT_SESSION_NOT_READY"
   );
-  assert.equal(notReadyCalls.length, 4);
+  assert.equal(notReadyCalls.length, 2);
   assert.equal(notReadyCalls.some(call => call.path === "/v1/jobs"), false);
 
   // With a live composer, the readiness check must precede job creation and
   // the original Word session ID must still be attached to the job.
   const readyCalls = installFetch(call => {
-    if (call.path === "/v1/status") {
-      return response({ extensionSeen: true, composerReady: true, lastSeen: Date.now() });
+    if (call.path === "/v1/readiness") {
+      assert.deepEqual(call.body, { wordChatId: "word-chat-ready" });
+      return response({ readinessId: "probe-ready" });
     }
+    if (call.path === "/v1/readiness/probe-ready") return response({ ready: true });
     if (call.path === "/v1/jobs" && call.method === "POST") {
       assert.equal(call.body.prompt, "أجب عن السؤال.");
       assert.equal(call.body.wordChatId, "word-chat-ready");
+      assert.equal(call.body.readinessId, "probe-ready");
       return response({ jobId: "job-ready-1", wordChatId: "word-chat-ready" });
     }
     if (call.path === "/v1/jobs/job-ready-1") {
@@ -144,14 +142,15 @@ async function main() {
   assert.equal(result.ready, true);
   assert.equal(result.answer, "وصلت الإجابة بنجاح.");
   assert.equal(result.conversationUrl, "https://chatgpt.com/c/word-chat-ready");
-  assert.equal(readyCalls[0].path, "/v1/status");
-  assert.equal(readyCalls[1].path, "/v1/jobs");
+  assert.deepEqual(readyCalls.slice(0, 3).map(call => call.path),
+    ["/v1/readiness", "/v1/readiness/probe-ready", "/v1/jobs"]);
   assert.ok(progress.some(update => update.state === "completed"));
 
   // A transient polling error must not create another job or resubmit.
   let polls = 0;
   const reconnectCalls = installFetch(call => {
-    if (call.path === "/v1/status") return response({ extensionSeen: true, composerReady: true });
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-ready" });
+    if (call.path === "/v1/readiness/probe-ready") return response({ ready: true });
     if (call.path === "/v1/jobs") return response({ jobId: "job-reconnect", wordChatId: "word-chat-reconnect" });
     if (call.path === "/v1/jobs/job-reconnect") {
       polls++;
@@ -167,19 +166,30 @@ async function main() {
     wordChatId: "word-chat-reconnect", onProgress: update => updates.push(update)
   });
   assert.equal(recovered.answer, "الإجابة النهائية");
-  assert.equal(reconnectCalls.filter(call => call.method === "POST").length, 1);
+  assert.equal(reconnectCalls.filter(call => call.path === "/v1/jobs" && call.method === "POST").length, 1);
   assert.ok(updates.some(update => update.state === "reconnecting"));
   assert.ok(updates.some(update => update.answer === "نص ظاهر"));
   // A final answer must never silently become a partial fragment.
   installFetch(call => {
-    if (call.path === "/v1/status") return response({ extensionSeen: true, composerReady: true });
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-ready" });
+    if (call.path === "/v1/readiness/probe-ready") return response({ ready: true });
     if (call.path === "/v1/jobs") return response({ jobId: "job-incomplete", wordChatId: "word-chat-incomplete" });
     return response({ state: "completed", partialAnswer: "جزء غير مكتمل" });
   });
   await assert.rejects(() => bridge.preparePrompt("اختبار", { wordChatId: "word-chat-incomplete" }),
     /لم يستلم نص الإجابة/);
 
-  console.log("ChatGPT session readiness checks passed.");
+  // A proof can expire between confirmation and queue admission. Convert
+  // the relay's refusal to the same actionable offline notification.
+  installFetch(call => {
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-expired" });
+    if (call.path === "/v1/readiness/probe-expired") return response({ ready: true });
+    assert.equal(call.path, "/v1/jobs");
+    return { ok: false, status: 409, json: async () => ({ code: "CHATGPT_SESSION_NOT_READY" }) };
+  });
+  await assert.rejects(() => bridge.preparePrompt("اختبار انتهاء التأكيد", { wordChatId: "expired" }),
+    error => error.code === "CHATGPT_SESSION_NOT_READY" && error.helpUrl === projectUrl);
+  console.log("ChatGPT live readiness checks passed.");
 }
 
 main().catch(error => {
