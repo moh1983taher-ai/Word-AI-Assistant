@@ -1420,7 +1420,6 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
           const adjacent = index - 1;
           [state.items[adjacent], state.items[index]] = [state.items[index], state.items[adjacent]];
         }
-        if (!String(value).startsWith("RESEARCHTOOLS_WORD_MOVE_")) return slot;
         const getSlotRange = slot.getRange.bind(slot);
         slot.getRange = function(location) {
           const range = getSlotRange(location);
@@ -1428,6 +1427,8 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
           range.insertOoxml = function(markup, where) {
             assert.equal(where, "Replace");
             importCalls++;
+            const importedMarker = slot.currentText;
+            assert.ok(importedMarker.startsWith("RESEARCHTOOLS_WORD_MOVE_"));
             if (mode === "retry-content" && location === "Whole") return range;
             const inserted = insert.call(range, markup, where);
             if (mode === "extra-paragraph" || mode === "unsafe-extra") {
@@ -1435,7 +1436,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
                 makeApplyParagraph("", state, mode === "unsafe-extra" ? '<w:footnoteReference w:id="8"/>' : ""));
             }
             if (mode === "residual-marker") {
-              state.items.splice(state.items.indexOf(slot) + 1, 0, makeApplyParagraph(value, state));
+              state.items.splice(state.items.indexOf(slot) + 1, 0, makeApplyParagraph(importedMarker, state));
             }
             if (mode === "corruption") originals[2].currentText = "تغير غير مقصود";
             inserted.insertText = function() {
