@@ -1875,10 +1875,127 @@ async function testLargeStructuralPlanWithMergeAndSplit() {
   }
 }
 
+async function testNativeInsertionExceptions() {
+  function failure() {
+    return Object.assign(new Error("GeneralException"), {
+      code: "GeneralException", debugInfo: { errorLocation: "Paragraph.insertParagraph" }
+    });
+  }
+  for (const mode of ["sync-before-write", "sync-partial", "sync-after-all", "sync-partial-after-gap",
+    "sync-partial-corrupt", "sync-read-failure", "sync-range-failure", "sync-range-partial", "sync-range-recovery",
+    "sync-range-only", "immediate-throw"]) {
+    const state = { items: [], pending: [], paragraphCalls: 0, rangeCalls: 0, deletes: 0, failed: false, failRead: false };
+    const originalTexts = ["المقدمة", "فقرة ب", "فقرة ج", "الخاتمة"];
+    state.items = originalTexts.map(value => makeApplyParagraph(value, state));
+    const originals = state.items.slice();
+    function decorate(paragraph) {
+      const nativeInsert = paragraph.insertParagraph.bind(paragraph);
+      const get = paragraph.getRange.bind(paragraph);
+      paragraph.insertParagraph = function(value, where) {
+        state.paragraphCalls++;
+        if (mode === "immediate-throw") throw failure();
+        state.pending.push({ method: "paragraph", anchor: paragraph, execute: () => decorate(nativeInsert(value, where)) });
+      };
+      paragraph.getRange = function(location) {
+        const range = get(location);
+        range.insertParagraph = function(value, where) {
+          state.rangeCalls++;
+          state.pending.push({ method: "range", anchor: paragraph, execute: () => decorate(nativeInsert(value, where)) });
+        };
+        return range;
+      };
+      const nativeDelete = paragraph.delete.bind(paragraph);
+      paragraph.delete = () => { if (originals.includes(paragraph)) state.deletes++; nativeDelete(); };
+      return paragraph;
+    }
+    originals.forEach(decorate);
+    if (mode === "sync-range-only") originals.forEach(p => { p.insertParagraph = undefined; });
+    const body = {
+      get paragraphs() {
+        return { get items() { return state.items; }, track() { return this; }, load() { return this; } };
+      },
+      getRange() {
+        return { get text() { return state.items.map(p => p.text).join("\r") + "\r"; }, load() { return this; } };
+      }
+    };
+    const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = { run: async callback => callback({
+      document: { body, getSelection: () => selection },
+      async sync() {
+        if (state.failRead) { state.failRead = false; throw new Error("Cannot read layout"); }
+        const commands = state.pending.splice(0);
+        if (!commands.length) return;
+        const usesParagraph = commands[0].method === "paragraph";
+        const usesRange = commands[0].method === "range";
+        if (usesRange && (mode === "sync-range-failure" || mode === "sync-range-partial" || mode === "sync-range-recovery")) {
+          if (mode === "sync-range-failure") throw failure();
+          if (mode === "sync-range-partial") {
+            commands[0].execute();
+            throw failure();
+          }
+          if (!state.rangeFailed) {
+            state.rangeFailed = true;
+            throw failure();
+          }
+        }
+        if (usesParagraph && (mode === "sync-range-failure" || mode === "sync-range-partial" || mode === "sync-range-recovery")) throw failure();
+        if (usesParagraph && !state.failed && mode !== "sync-range-only" &&
+            (mode !== "sync-partial-after-gap" || state.paragraphCalls > 2)) {
+          state.failed = true;
+          if (mode === "sync-after-all") commands.forEach(c => c.execute());
+          if (["sync-partial", "sync-partial-after-gap", "sync-partial-corrupt"].includes(mode)) commands[0].execute();
+          if (mode === "sync-partial-corrupt") originals[0].currentText = "نص تغير دون قصد";
+          if (mode === "sync-read-failure") state.failRead = true;
+          throw failure();
+        }
+        commands.forEach(c => c.execute());
+      }
+    }) };
+    try {
+      const captured = await workspace.capture({ scope: "document" });
+      const submitted = { status: "ready", paragraphs: [
+        { paragraphId: "p00002" },
+        { paragraphId: "p00001", text: "المقدمة المحررة" },
+        { newParagraphId: "new-1", text: "إضافة 1" },
+        { paragraphId: "p00003" },
+        { newParagraphId: "new-2", text: "إضافة 2" },
+        { newParagraphId: "new-3", text: "إضافة 3" },
+        { paragraphId: "p00004" }
+      ], deletedParagraphIds: [] };
+      global.ChatGPTWordBridge = { preparePrompt: async () => ({ answer: JSON.stringify(submitted) }) };
+      const prepared = await workspace.prepareRevision("أعد الترتيب وأضف.", captured, { wordChatId: "exception-" + mode });
+      if (["sync-partial-corrupt", "sync-read-failure", "sync-range-failure", "sync-range-recovery"].includes(mode)) {
+        await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), error => {
+          assert.equal(error.partialApply, true);
+          assert.match(error.message, /GeneralException/);
+          assert.match(error.message, /لم تُحذف الفقرات الأصلية/);
+          return true;
+        });
+        assert.equal(state.deletes, 0);
+        assert.ok(originals.every(p => state.items.includes(p)));
+      } else {
+        const applied = await workspace.applyRevision(prepared.documentRevision);
+        assert.equal(applied.applied, true);
+        assert.deepEqual(state.items.map(p => p.text),
+          ["فقرة ب", "المقدمة المحررة", "إضافة 1", "فقرة ج", "إضافة 2", "إضافة 3", "الخاتمة"]);
+        assert.equal(state.items[1].currentFontColor, "#FF0000");
+        assert.equal(state.deletes, 1);
+        assert.ok(state.rangeCalls > 0, "A range insertion should be used after the native failure");
+      }
+    } finally {
+      delete global.Word;
+      delete global.Office;
+      delete global.ChatGPTWordBridge;
+    }
+  }
+}
+
 async function main() {
   await testNativeTextMessagePartitioning();
   await testOmittedParagraphsAndConflictRecovery();
   await testStructuralApplyVerifiesLayoutBeforeRemoval();
+  await testNativeInsertionExceptions();
   await testLargeStructuralPlanWithMergeAndSplit();
   await testRetainedTerminalEmptyParagraph();
   await testEditorialAdvisoriesAllowChanges();
