@@ -1378,10 +1378,91 @@
     if (at === limit && actual.length === expected.length) return "";
     const detail = "عدد الفقرات المتوقع: " + expected.length +
       "؛ الفعلي: " + actual.length + ". أول اختلاف عند الفقرة " + (at + 1);
-    const excerpt = value => String(value == null ? "—" : value)
-      .replace(/[\r\n]/g, " ").slice(0, 100);
-    return detail + "؛ المتوقع: «" + excerpt(expected[at]) +
-      "»، الفعلي: «" + excerpt(actual[at]) + "».";
+    const wanted = expected[at], found = actual[at];
+    let offset = 0;
+    if (wanted != null && found != null) {
+      while (offset < Math.min(wanted.length, found.length) &&
+          wanted[offset] === found[offset]) offset++;
+    }
+    const excerpt = value => {
+      if (value == null) return "—";
+      const from = Math.max(0, offset - 30);
+      const to = Math.min(value.length, offset + 70);
+      return (from ? "…" : "") + value.slice(from, to)
+        .replace(/[\r\n]/g, " ↵ ") + (to < value.length ? "…" : "") +
+        " (الطول " + value.length + ")";
+    };
+    return detail + "، الحرف " + (offset + 1) + "؛ المتوقع: «" + excerpt(wanted) +
+      "»، الفعلي: «" + excerpt(found) + "».";
+  }
+
+  // Native paragraph insertion creates boundaries before OOXML is imported.
+  // Import into a dedicated slot, never immediately before/after an original.
+  // If Word leaves a plain, empty residual paragraph beside that slot, remove
+  // only the uniquely identifiable residual, not an original empty paragraph.
+  async function isPlainEmptyParagraph(context, paragraph) {
+    if (!paragraph || typeof paragraph.getOoxml !== "function") return false;
+    const result = paragraph.getOoxml();
+    await context.sync();
+    const matches = extractParagraphXml(String(result.value || ""), "");
+    if (matches.length !== 1) return false;
+    const markup = matches[0]
+      .replace(/<(?:[\w.-]+:)?pPr\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?pPr\s*>/gi, match =>
+        /<(?:[\w.-]+:)?(?:sectPr|ins|del|moveFrom|moveTo|pPrChange)\b/i.test(match) ? match : "")
+      .replace(/<(?:[\w.-]+:)?rPr\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?rPr\s*>/gi, match =>
+        /<(?:[\w.-]+:)?rPrChange\b/i.test(match) ? match : "");
+    // Any actual content, references, fields, comments, drawings, controls,
+    // revision markup or section breaks preclude automatic cleanup.
+    return !markup.replace(/<\/?(?:[\w.-]+:)?(?:p|r|t|pPr|rPr)\b[^>]*>/gi, "").trim();
+  }
+
+  async function recoverSlotResidue(context, body, layout, expected, index, marker) {
+    if (layout.texts.length !== expected.length + 1) return layout;
+    const candidates = [index, index + 1].filter(i =>
+      (layout.texts[i] === marker || layout.texts[i] === "") &&
+      !layoutDifference(layout.texts.filter((_, n) => n !== i), expected));
+    if (candidates.length !== 1) return layout;
+    const i = candidates[0];
+    const residual = layout.items[i];
+    if (!residual || typeof residual.delete !== "function") return layout;
+    if (layout.texts[i] === "" && !await isPlainEmptyParagraph(context, residual)) return layout;
+    // The marker was generated solely for this operation. An empty
+    // residual must be unique and contain no nontext Word elements.
+    residual.delete();
+    await context.sync();
+    return readLiveLayout(context, body);
+  }
+
+  async function fillMoveSlot(context, body, layout, stagedTexts, index, marker, item, markup) {
+    const expected = stagedTexts.slice();
+    expected[index] = item.text;
+    let hostError = null;
+    const importAt = async location => {
+      const slot = layout.items[index];
+      const range = slot && slot.getRange && slot.getRange(location);
+      if (!range || typeof range.insertOoxml !== "function") {
+        error("تعذر الوصول إلى موضع نقل الفقرة " + item.id + ".");
+      }
+      range.insertOoxml(markup, "Replace");
+      await context.sync();
+    };
+    try { await importAt("Whole"); } catch (failure) { hostError = failure; }
+    layout = await readLiveLayout(context, body);
+    if (!layoutDifference(layout.texts, stagedTexts)) {
+      // Retry only when the first call demonstrably left the complete layout
+      // unchanged. Never insert a duplicate copy after a partial mutation.
+      try { await importAt("Content"); hostError = null; }
+      catch (failure) { hostError = failure; }
+      layout = await readLiveLayout(context, body);
+    }
+    layout = await recoverSlotResidue(context, body, layout, expected, index, marker);
+    const difference = layoutDifference(layout.texts, expected);
+    if (difference) {
+      error("تعذر تثبيت محتوى الفقرة المنقولة " + item.id +
+        " في موضعها المستقل؛ لم تُحذف الفقرات الأصلية. " + difference +
+        (hostError ? "؛ تفاصيل Word: " + String(hostError.message || hostError) : ""));
+    }
+    return layout;
   }
 
   async function applyRevision(revision) {
@@ -1499,12 +1580,11 @@
         gaps.forEach(gap => {
           const anchorRecord = sourceById.get(gap.anchorId);
           if (!anchorRecord || !anchorRecord.paragraph) error("تعذر تثبيت مرساة الفقرات قبل التطبيق.");
+          if (typeof anchorRecord.paragraph.insertParagraph !== "function") {
+            error("لا يدعم Word إنشاء مواضع مستقلة للفقرات.");
+          }
           gap.items.forEach(item => {
-            if (item.isNew) {
-              if (typeof anchorRecord.paragraph.insertParagraph !== "function") {
-                error("لا يدعم Word إدراج إحدى الفقرات الجديدة في موضعها.");
-              }
-            } else {
+            if (!item.isNew) {
               const original = sourceById.get(item.paragraphId);
               if (!original || !original.data.ooxml || !original.data.rawOoxml) {
                 error("تعذر نقل الفقرة " + item.paragraphId +
@@ -1551,28 +1631,81 @@
         const planDifference = layoutDifference(plannedTexts, expectedDocumentTexts);
         if (planDifference) error("تعذر ترتيب عمليات التحرير قبل التطبيق: " + planDifference);
 
-        // A fresh collection is used after each structural phase. Insertion
-        // uses the original anchors, and moves retain the isolated OOXML.
-        mutationStarted = gaps.some(gap => gap.items.length > 0);
-        gaps.forEach(gap => {
-          const anchor = sourceById.get(gap.anchorId).paragraph;
-          const items = gap.location === "After" ? gap.items.slice().reverse() : gap.items;
-          items.forEach(item => {
-            if (item.isNew) anchor.insertParagraph(item.text, gap.location);
-            else anchor.getRange().insertOoxml(
-              insertionPackages.get(item.paragraphId), gap.location
-            );
-            changedParts += 1;
-          });
+        // Stage each gap as genuine Word paragraphs. A temporary unique
+        // marker identifies a moved paragraph's new slot even when multiple
+        // source paragraphs have identical text. New paragraphs use their
+        // final text directly, avoiding temporary text in normal additions.
+        const existingTexts = new Set(documentSnapshot.map(p => p.text).concat(final.map(p => p.text)));
+        const markers = new Map();
+        let markerSequence = 0;
+        movedIds.forEach(id => {
+          let marker;
+          do { marker = "RESEARCHTOOLS_WORD_MOVE_" + (++markerSequence) + "_" + id + "_SLOT"; }
+          while (existingTexts.has(marker));
+          existingTexts.add(marker);
+          markers.set(id, marker);
         });
-        if (mutationStarted) await context.sync();
-
+        const slotTexts = staged.map(entry => !entry.original && !entry.item.isNew
+          ? markers.get(entry.id) : entry.text);
+        const current = documentSnapshot.map(p => ({ id: p.id, original: true, text: p.text }));
         let layout = await readLiveLayout(context, body);
-        let issue = layoutDifference(layout.texts, expectedStaged);
-        if (issue) {
-          error("لم يطابق ترتيب الفقرات المدرجة المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
-            issue + " افحص المستند قبل المتابعة.");
+        let issue = "";
+        for (const gap of gaps) {
+          // Reacquire the anchor by verified identity position after each
+          // structural write, rather than retaining stale range endpoints.
+          const anchorIndex = current.findIndex(entry => entry.original && entry.id === gap.anchorId);
+          if (anchorIndex < 0) error("تعذر تحديد موضع إدراج الفقرات.");
+          const entries = gap.items.map(item => ({
+            id: item.isNew ? item.newParagraphId : item.paragraphId, original: false,
+            text: item.isNew ? item.text : markers.get(item.paragraphId)
+          }));
+          const ordered = gap.location === "After" ? entries.slice().reverse() : entries;
+          const position = anchorIndex + (gap.location === "After" ? 1 : 0);
+          const before = current.map(entry => entry.text);
+          const after = before.slice();
+          after.splice(position, 0, ...entries.map(entry => entry.text));
+          mutationStarted = true;
+          ordered.forEach(entry => layout.items[anchorIndex].insertParagraph(entry.text, gap.location));
+          await context.sync();
+          layout = await readLiveLayout(context, body);
+          if (layoutDifference(layout.texts, after) && !layoutDifference(layout.texts, before)) {
+            // If the host did not execute the batch at all, retry via fresh
+            // paragraph references, one insertion at a time.
+            for (const entry of ordered) {
+              const singleIndex = gap.location === "After" ? anchorIndex :
+                anchorIndex + (current.length - before.length);
+              layout.items[singleIndex].insertParagraph(entry.text, gap.location);
+              current.splice(gap.location === "After" ? singleIndex + 1 : singleIndex, 0, entry);
+              await context.sync();
+              layout = await readLiveLayout(context, body);
+              const singleIssue = layoutDifference(layout.texts, current.map(p => p.text));
+              if (singleIssue) error("تعذر إدراج الفقرة " + entry.id +
+                "؛ لم تُحذف الفقرات الأصلية. " + singleIssue);
+            }
+          } else {
+            issue = layoutDifference(layout.texts, after);
+            if (issue) error("لم يطابق إنشاء مواضع الفقرات المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
+              issue + " افحص المستند قبل المتابعة.");
+            current.splice(position, 0, ...entries);
+          }
+          changedParts += entries.length;
         }
+        issue = layoutDifference(layout.texts, slotTexts);
+        if (issue) error("لم تطابق مواضع الفقرات خطة التحرير؛ لم تُحذف الفقرات الأصلية. " + issue);
+
+        // Import a formatted source paragraph into its own slot. Validate
+        // after each moved paragraph so Word's boundary quirks are handled
+        // locally and never propagate to unrelated paragraphs.
+        for (let index = 0; index < staged.length; index++) {
+          const entry = staged[index];
+          if (entry.original || entry.item.isNew) continue;
+          layout = await fillMoveSlot(context, body, layout, slotTexts, index,
+            markers.get(entry.id), entry, insertionPackages.get(entry.id));
+          slotTexts[index] = entry.text;
+        }
+        issue = layoutDifference(layout.texts, expectedStaged);
+        if (issue) error("لم يطابق ترتيب الفقرات المدرجة المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
+          issue + " افحص المستند قبل المتابعة.");
 
         // Rewrite the actual paragraph's Content range, not the range
         // returned by insertOoxml, preserving the paragraph boundary.
