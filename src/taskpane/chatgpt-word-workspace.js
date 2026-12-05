@@ -856,6 +856,53 @@
       catch (e) { error("صيغة خطة تحرير Word غير صالحة: " + String(e.message || e)); }
     }
   }
+  function paragraphIdConflict(message) {
+    const failure = new Error(message);
+    failure.code = "WORD_PLAN_ID_CONFLICT";
+    throw failure;
+  }
+
+  function retainedParagraph(original, next = original.text) {
+    return {
+      paragraphId: original.id, text: next, isNew: false, sourceIndex: original.targetIndex,
+      originalText: original.text, ooxml: original.ooxml, locked: original.locked,
+      textLocked: original.textLocked, deleteLocked: original.deleteLocked,
+      lockReason: original.lockReason
+    };
+  }
+
+  // A missing identifier means KEEP, not DELETE. Anchor omitted paragraphs to
+  // the stable subsequence of explicitly retained originals. This preserves
+  // their relative source order without undoing any explicit model ordering
+  // or relocating omitted paragraphs through OOXML.
+  function retainOmittedParagraphs(source, explicit, used, deleted) {
+    const omitted = source.filter(p => !used.has(p.id) && !deleted.has(p.id));
+    if (!omitted.length) return explicit;
+    const stableIds = longestCommonSubsequenceIds(
+      source.filter(p => used.has(p.id)).map(p => p.id),
+      explicit.filter(p => !p.isNew).map(p => p.paragraphId)
+    );
+    if (!stableIds.length) return omitted.map(p => retainedParagraph(p)).concat(explicit);
+    const stable = new Set(stableIds), before = new Map();
+    let pending = [];
+    source.forEach(p => {
+      if (!used.has(p.id) && !deleted.has(p.id)) pending.push(retainedParagraph(p));
+      else if (stable.has(p.id)) {
+        if (pending.length) before.set(p.id, pending);
+        pending = [];
+      }
+    });
+    const tailAnchor = stableIds[stableIds.length - 1];
+    const completed = [];
+    explicit.forEach(item => {
+      const leading = before.get(item.paragraphId);
+      if (leading) leading.forEach(p => completed.push(p));
+      completed.push(item);
+      if (item.paragraphId === tailAnchor) pending.forEach(p => completed.push(p));
+    });
+    return completed;
+  }
+
   function validatePlan(value, captured) {
     const data = parseJson(value);
     if (String(data.status || "").toLowerCase() === "clarify" && String(data.question || "").trim()) {
@@ -867,34 +914,31 @@
     }
     const source = captured.paragraphs;
     const byId = new Map(source.map(p => [p.id, p]));
-    const used = new Set(), deleted = new Set(), newIds = new Set(), final = [];
+    const used = new Set(), deleted = new Set(), newIds = new Set();
+    let final = [];
     data.deletedParagraphIds.forEach(raw => {
       const id = String(raw || "").trim();
-      if (!id || deleted.has(id) || !byId.has(id)) error("معرّف حذف مكرر أو غير موجود: " + id);
+      if (deleted.has(id)) paragraphIdConflict("معرّف حذف مكرر: " + id);
+      if (!id || !byId.has(id)) error("معرّف حذف غير موجود: " + id);
       deleted.add(id);
     });
     data.paragraphs.forEach((item, index) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) error("عنصر فقرة غير صالح في الموضع " + (index + 1));
       const id = String(item.paragraphId || "").trim();
       const newId = String(item.newParagraphId || "").trim();
-      if (id && newId) error("لا يجوز الجمع بين paragraphId وnewParagraphId.");
+      if (id && newId) paragraphIdConflict("لا يجوز الجمع بين paragraphId وnewParagraphId في العنصر نفسه: " + id + " / " + newId);
       if (!id && !newId) error("تفتقد إحدى الفقرات معرّفها.");
       if (Object.prototype.hasOwnProperty.call(item, "text") && typeof item.text !== "string") error("نص الفقرة يجب أن يكون قيمة نصية.");
       if (id) {
         const original = byId.get(id);
         if (!original) error("معرّف فقرة غير موجود: " + id);
-        if (used.has(id) || deleted.has(id)) error("تكرر معرّف الفقرة أو ورد في الخطة والحذف معًا: " + id);
+        if (used.has(id) || deleted.has(id)) paragraphIdConflict("تكرر معرّف الفقرة أو ورد في الخطة والحذف معًا: " + id);
         used.add(id);
         const next = Object.prototype.hasOwnProperty.call(item, "text") ? text(item.text) : original.text;
         if (next !== original.text && /\n/.test(next)) error("يجب أن يحتوي text على فقرة واحدة؛ أنشئ فقرة مستقلة لكل مقطع.");
-        final.push({
-          paragraphId: id, text: next, isNew: false, sourceIndex: original.targetIndex,
-          originalText: original.text, ooxml: original.ooxml, locked: original.locked,
-          textLocked: original.textLocked, deleteLocked: original.deleteLocked,
-          lockReason: original.lockReason
-        });
+        final.push(retainedParagraph(original, next));
       } else {
-        if (newIds.has(newId) || byId.has(newId)) error("معرّف فقرة جديدة مكرر: " + newId);
+        if (newIds.has(newId) || byId.has(newId)) paragraphIdConflict("معرّف فقرة جديدة مكرر: " + newId);
         newIds.add(newId);
         const next = text(item.text);
         if (!next.trim() || /\n/.test(next)) error("يجب أن يكون نص الفقرة الجديدة فقرة واحدة غير فارغة.");
@@ -905,9 +949,9 @@
         });
       }
     });
-    source.forEach(p => {
-      if (used.has(p.id) === deleted.has(p.id)) error("لم تحدد الخطة مصير الفقرة " + p.id + " مرة واحدة بالضبط.");
-    });
+    const retainedOmittedParagraphIds = source
+      .filter(p => !used.has(p.id) && !deleted.has(p.id)).map(p => p.id);
+    final = retainOmittedParagraphs(source, final, used, deleted);
     if (!final.length) error("لا يمكن أن يصبح نطاق التحرير خاليًا من الفقرات.");
     const oldIds = source.map(p => p.id);
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
@@ -940,6 +984,7 @@
     return {
       status: "ready", structureChanged: structureChanged,
       editWarnings,
+      retainedOmittedParagraphIds,
       insertedParagraphCount: final.filter(p => p.isNew).length,
       deletedParagraphCount: deletedParagraphs.length,
       movedParagraphCount: movedParagraphIds.length,
@@ -1019,6 +1064,7 @@
       status: "ready", applied: false, partialApplied: false,
       protectedParagraphCount: 0,
       editWarnings: plan.editWarnings,
+      retainedOmittedParagraphIds: plan.retainedOmittedParagraphIds,
       structureChanged: plan.structureChanged,
       contentChanged: plan.textChangedParagraphCount > 0,
       insertedParagraphCount: plan.insertedParagraphCount,
@@ -1037,6 +1083,43 @@
       instruction: String(instruction || "").trim()
     };
   }
+  async function validatePlanWithConflictRecovery(response, captured, versionId, settings, requireVersion) {
+    let answer = String(response && response.answer || "").trim();
+    const data = parseJson(answer);
+    if ((requireVersion || data.versionId) && String(data.versionId || "") !== versionId) {
+      error("خطة التحرير لا تطابق نسخة المستند المرسلة.");
+    }
+    try {
+      return { plan: validatePlan(answer, captured), response };
+    } catch (failure) {
+      if (failure.code !== "WORD_PLAN_ID_CONFLICT") throw failure;
+      const conversationUrl = String(response && response.conversationUrl || "").trim();
+      const bridge = root.ChatGPTWordBridge;
+      if (!conversationUrl || !bridge || typeof bridge.preparePrompt !== "function" ||
+          !String(settings.wordChatId || "").trim()) throw failure;
+      // Do not guess which conflicting editorial instruction to execute.
+      // Request one correction in the same conversation, using its current
+      // context rather than sending the document or previous plan again.
+      if (typeof settings.onProgress === "function") settings.onProgress({
+        progress: "يصحح ChatGPT تعارضًا في معرّفات خطة التحرير..."
+      });
+      const prompt = "صحح تعارض معرّفات الفقرات في خطة التحرير الأخيرة: " +
+        failure.message + "\nراجع جميع المعرّفات المتعارضة، وحافظ على بقية القرارات التحريرية. " +
+        "أعد خطة التحرير المصححة كاملة بصيغة JSON وفق السياق نفسه، بمعرّف النسخة " +
+        versionId + ". الفقرات غير المذكورة تبقى كما هي، ولا يُحذف إلا ما يرد صراحةً في deletedParagraphIds.";
+      const corrected = await sendContextPrompt(bridge, prompt, null, settings);
+      if (String(corrected && corrected.conversationUrl || "").trim() !== conversationUrl) {
+        error("تغيرت المحادثة أثناء تصحيح خطة التحرير؛ لم تُعدّ أي معاينة.");
+      }
+      answer = String(corrected.answer || "").trim();
+      const correctedData = parseJson(answer);
+      if (correctedData.versionId !== versionId) {
+        error("خطة التحرير المصححة لا تطابق نسخة المستند المرسلة.");
+      }
+      return { plan: validatePlan(answer, captured), response: corrected };
+    }
+  }
+
   async function prepareRevision(instruction, captured, options) {
     const settings = options || {}, bridge = root.ChatGPTWordBridge;
     if (!captured || captured.engine !== ENGINE || !captured.paragraphs || !captured.paragraphs.length) {
@@ -1077,23 +1160,26 @@
         error("أُعيد إرسال سياق Word نصيًا، لكن ChatGPT لم يتمكن من قراءته.");
       }
     }
-    if (responseData.versionId && responseData.versionId !== delivery.context.versionId) {
-      error("خطة التحرير لا تطابق نسخة المستند المرسلة.");
-    }
-    const plan = validatePlan(answer, captured);
+    const validated = await validatePlanWithConflictRecovery(
+      response, captured, delivery.context.versionId, settings, false
+    );
     if (typeof settings.onContextConfirmed === "function") {
-      await settings.onContextConfirmed(delivery, response);
+      await settings.onContextConfirmed(delivery, validated.response);
     }
-    return preparedOutcome(captured, plan, instruction);
+    return preparedOutcome(captured, validated.plan, instruction);
   }
   // Reuse the same plan validator and preview builder for a response that
   // already contains a version-bound editing plan. No Word mutation here.
-  function prepareRevisionFromAnswer(instruction, captured, answer, versionId) {
+  async function prepareRevisionFromAnswer(instruction, captured, answer, versionId, options) {
+    const settings = options || {};
     const data = parseJson(answer);
     if (!versionId || String(data.versionId || "") !== versionId) {
       error("لا تطابق خطة التحرير نسخة المستند الحالية؛ اطلب بيانات المستند مرة أخرى.");
     }
-    return preparedOutcome(captured, validatePlan(answer, captured), instruction);
+    const validated = await validatePlanWithConflictRecovery(
+      { answer, conversationUrl: settings.conversationUrl }, captured, versionId, settings, true
+    );
+    return preparedOutcome(captured, validated.plan, instruction);
   }
   function preparedOutcome(captured, plan, instruction) {
     if (plan.status === "clarify") return { ready: true, answer: plan.question, documentRevision: null, clarified: true };
@@ -1108,6 +1194,12 @@
       "الفقرات المحذوفة: " + plan.deletedParagraphCount + ".",
       "الفقرات المنقولة: " + plan.movedParagraphCount + ".",
       "الفقرات المعاد صياغتها: " + plan.textChangedParagraphCount + ".",
+      ...(plan.retainedOmittedParagraphIds.length ? [
+        "فقرات لم يحدد ChatGPT مصيرها فأُبقيت دون تعديل: " +
+          plan.retainedOmittedParagraphIds.length + " (" +
+          plan.retainedOmittedParagraphIds.slice(0, 10).join("، ") +
+          (plan.retainedOmittedParagraphIds.length > 10 ? "، وغيرها" : "") + ")."
+      ] : []),
       captured.targetType === "selection" ? "نطاق المعالجة: الفقرات المحددة كاملة." : "نطاق المعالجة: المستند كاملًا.",
       ...(warningLines.length ? ["تنبيهات قبل التطبيق (ليست قيودًا على التحرير):", ...warningLines] : []),
       "لم يتغير مستند Word؛ راجع الخطة ثم اختر تطبيق التعديلات."
