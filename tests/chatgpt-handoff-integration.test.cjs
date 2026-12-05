@@ -305,14 +305,15 @@ has(worker, "QUEUED_JOB_TTL_MS");
 has(bridge, "CHATGPT_SESSION_NOT_READY");
 has(bridge, "لم أرسل السؤال ولم أضعه في قائمة الانتظار");
 has(bridge, 'target="_blank" rel="noopener noreferrer"');
+const preparePromptStart = bridge.indexOf("async function preparePrompt");
 const sessionCheckBlock = bridge.slice(
-  bridge.indexOf("async function preparePrompt"),
-  bridge.indexOf("const started = Date.now()")
+  preparePromptStart,
+  bridge.indexOf("const started = Date.now()", preparePromptStart)
 );
 assert.ok(
-  sessionCheckBlock.indexOf("await getStatus()") >= 0 &&
-    sessionCheckBlock.indexOf("await getStatus()") < sessionCheckBlock.indexOf('await request("/v1/jobs"'),
-  "ChatGPT presence must be verified before creating a relay job."
+  sessionCheckBlock.indexOf("await verifyLiveSession(wordChatId, onProgress)") >= 0 &&
+    sessionCheckBlock.indexOf("await verifyLiveSession(wordChatId, onProgress)") < sessionCheckBlock.indexOf('await request("/v1/jobs"'),
+  "A fresh ChatGPT readiness confirmation must precede relay job creation."
 );
 has(taskpane, "function formatAIMessage");
 has(taskpane, "marked.parse(");
