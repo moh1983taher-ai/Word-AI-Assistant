@@ -24,6 +24,38 @@
     return contentRange.insertText(String(value == null ? "" : value), "Replace");
   }
 
+  // Resolve a Word write discrepancy locally. Retry once from a fresh
+  // paragraph content range; if Word still rejects it, report the observed
+  // text so the caller can preserve that paragraph and continue other edits.
+  async function replaceParagraphTextWithFallback(context, paragraph, originalValue, desiredValue) {
+    const original = text(originalValue);
+    const desired = text(desiredValue);
+    let lastError = null;
+    let actual = original;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        replaceParagraphText(paragraph, desired);
+        paragraph.load("text");
+        await context.sync();
+        actual = text(paragraph.text);
+        if (actual === desired) return { applied: true, actual: actual };
+        lastError = new Error("لم يطابق Word النص المطلوب بعد الإدراج.");
+      } catch (failure) {
+        lastError = failure;
+        try {
+          paragraph.load("text");
+          await context.sync();
+          actual = text(paragraph.text);
+          if (actual === desired) return { applied: true, actual: actual };
+        } catch (_) {
+          // Keep the last confirmed text and try once more with a fresh range.
+        }
+      }
+      if (actual !== original) break;
+    }
+    return { applied: false, actual: actual, error: lastError };
+  }
+
   // Apply revision highlighting only to the text content, never to the
   // paragraph mark or to unchanged paragraphs.
   const REVISION_TEXT_COLOR = "#FF0000";
@@ -949,9 +981,36 @@
         });
       }
     });
+    // Word requires a final paragraph boundary in the document body. When the
+    // captured scope includes the document's terminal empty paragraph, treat it
+    // as Word-owned structure: keep it unchanged at the end even if the model
+    // omitted it, moved it, rewrote it, or listed it for deletion. This avoids
+    // turning a harmless paragraph-index shift into an Office.js write failure.
+    const documentParagraphs = Array.isArray(captured.documentParagraphs)
+      ? captured.documentParagraphs : [];
+    const targetStartIndex = Number(captured.targetStartIndex);
+    const includesDocumentEnd = captured.targetType !== "selection" &&
+      Number.isInteger(targetStartIndex) && targetStartIndex >= 0 &&
+      targetStartIndex + source.length === documentParagraphs.length;
+    const terminalSource = source[source.length - 1];
+    const documentTerminal = documentParagraphs[documentParagraphs.length - 1];
+    const terminalEmptyParagraph = includesDocumentEnd && terminalSource &&
+      documentTerminal && terminalSource.id === documentTerminal.id &&
+      text(terminalSource.text) === "" ? terminalSource : null;
+    if (terminalEmptyParagraph) {
+      deleted.delete(terminalEmptyParagraph.id);
+      used.delete(terminalEmptyParagraph.id);
+      final = final.filter(item => item.paragraphId !== terminalEmptyParagraph.id);
+    }
     const retainedOmittedParagraphIds = source
-      .filter(p => !used.has(p.id) && !deleted.has(p.id)).map(p => p.id);
+      .filter(p => !used.has(p.id) && !deleted.has(p.id) &&
+        (!terminalEmptyParagraph || p.id !== terminalEmptyParagraph.id))
+      .map(p => p.id);
     final = retainOmittedParagraphs(source, final, used, deleted);
+    if (terminalEmptyParagraph) {
+      final = final.filter(item => item.paragraphId !== terminalEmptyParagraph.id);
+      final.push(retainedParagraph(terminalEmptyParagraph));
+    }
     if (!final.length) error("لا يمكن أن يصبح نطاق التحرير خاليًا من الفقرات.");
     const oldIds = source.map(p => p.id);
     const structureChanged = final.some((p, i) => p.isNew || p.paragraphId !== oldIds[i]) ||
@@ -1610,12 +1669,14 @@
       error("بيانات المعاينة غير مكتملة؛ أعد التقاط المستند ومراجعته.");
     }
 
-    const expectedDocumentTexts = documentSnapshot.slice(0, start).map(p => p.text)
+    let expectedDocumentTexts = documentSnapshot.slice(0, start).map(p => p.text)
       .concat(final.map(p => p.text))
       .concat(documentSnapshot.slice(start + count).map(p => p.text));
     let changedParts = 0;
     let mutationStarted = false;
     let terminalEmptyParagraphRetained = false;
+    const skippedOperations = [];
+    const appliedTextParagraphIds = new Set();
     const pendingMoveMarkers = new Set();
 
     try {
@@ -1650,26 +1711,30 @@
               error("تغير ترتيب الفقرات في خطة نصية؛ أوقف التطبيق.");
             }
             if (item.text !== original.text) {
-              const paragraph = target[index];
-              replaceParagraphText(paragraph, item.text);
-              paragraph.load("text");
-              updates.push({ paragraph: paragraph, expectedText: item.text });
-              changedParts += 1;
+              updates.push({ paragraph: target[index], source: original,
+                paragraphId: item.paragraphId, expectedText: item.text });
             }
           });
           if (!updates.length) error("لا توجد تغييرات جديدة لإدراجها.");
-          mutationStarted = true;
-          await context.sync();
-          const mismatch = updates.find(item => text(item.paragraph.text) !== item.expectedText);
-          if (mismatch) {
-            const failure = new Error("لم يطابق نص إحدى الفقرات ما ورد في المعاينة؛ راجع المستند قبل المتابعة.");
-            failure.partialApply = true;
-            failure.changedParts = changedParts;
-            throw failure;
+          const appliedUpdates = [];
+          for (const update of updates) {
+            mutationStarted = true;
+            const outcome = await replaceParagraphTextWithFallback(
+              context, update.paragraph, update.source.text, update.expectedText
+            );
+            if (outcome.applied) {
+              appliedUpdates.push(update);
+              appliedTextParagraphIds.add(update.paragraphId);
+              changedParts += 1;
+            } else {
+              skippedOperations.push({ paragraphId: update.paragraphId,
+                reason: String(outcome.error && outcome.error.message || "تعذر تثبيت النص في Word"),
+                preservedText: outcome.actual });
+            }
           }
           try {
-            updates.forEach(item => setParagraphContentColor(item.paragraph, REVISION_TEXT_COLOR));
-            await context.sync();
+            appliedUpdates.forEach(item => setParagraphContentColor(item.paragraph, REVISION_TEXT_COLOR));
+            if (appliedUpdates.length) await context.sync();
           } catch (formatError) {
             const failure = new Error("طُبقت إعادة الصياغة، لكن تعذر تلوين النص المعدّل بالأحمر: " +
               String(formatError && formatError.message || formatError));
@@ -1839,17 +1904,35 @@
           if (!targetItem || targetItem.text === entry.text) return;
           changes.push({ index, text: targetItem.text });
         });
-        if (changes.length) {
-          mutationStarted = true;
-          changes.forEach(change => {
-            replaceParagraphText(layout.items[change.index], change.text);
-            // Moved copies are already counted as one structural operation.
-            if (staged[change.index].original) changedParts += 1;
-          });
-          await context.sync();
-        }
         const expectedRewritten = expectedStaged.slice();
-        changes.forEach(change => { expectedRewritten[change.index] = change.text; });
+        for (const change of changes) {
+          const entry = staged[change.index];
+          mutationStarted = true;
+          const outcome = await replaceParagraphTextWithFallback(
+            context, layout.items[change.index], entry.text, change.text
+          );
+          expectedRewritten[change.index] = outcome.actual;
+          if (outcome.applied) {
+            if (entry.original) changedParts += 1;
+            const paragraphId = entry.original ? entry.id :
+              (entry.item && entry.item.paragraphId);
+            if (paragraphId) appliedTextParagraphIds.add(paragraphId);
+          } else {
+            const paragraphId = entry.original ? entry.id :
+              (entry.item && entry.item.paragraphId) || entry.id;
+            skippedOperations.push({ paragraphId: paragraphId,
+              reason: String(outcome.error && outcome.error.message || "تعذر تثبيت النص في Word"),
+              preservedText: outcome.actual });
+            const finalIndex = final.findIndex(item =>
+              item.paragraphId === paragraphId || item.newParagraphId === entry.id);
+            if (finalIndex >= 0) {
+              const finalItem = final[finalIndex];
+              const documentIndex = start + finalIndex;
+              expectedDocumentTexts[documentIndex] = outcome.actual;
+              finalItem.text = outcome.actual;
+            }
+          }
+        }
         layout = await readLiveLayout(context, body);
         issue = layoutDifference(layout.texts, expectedRewritten);
         if (issue) {
@@ -1906,7 +1989,8 @@
         const changedFinalIndexes = [];
         final.forEach((item, index) => {
           const original = item.isNew ? null : sourceById.get(item.paragraphId).data;
-          if (item.isNew || !original || item.text !== original.text) {
+          if (item.isNew || (original && item.text !== original.text &&
+              appliedTextParagraphIds.has(item.paragraphId))) {
             changedFinalIndexes.push(index);
           }
         });
@@ -1945,11 +2029,12 @@
     return {
       applied: true,
       changedParts: changedParts,
+      skippedOperations: skippedOperations,
       terminalEmptyParagraphRetained,
       insertedParagraphs: Number(revision.insertedParagraphCount) || 0,
       deletedParagraphs: Number(revision.deletedParagraphCount) || 0,
       movedParagraphs: Number(revision.movedParagraphCount) || 0,
-      rewrittenParagraphs: Number(revision.textChangedParagraphCount) || 0
+      rewrittenParagraphs: appliedTextParagraphIds.size
     };
   }
   const api = Object.freeze({
