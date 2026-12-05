@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.16");
+assert.equal(manifest.version, "0.4.17");
 assert.ok(manifest.permissions.includes("alarms"));
 assert.ok(!manifest.permissions.includes("debugger"));
 assert.ok(!manifest.permissions.includes("clipboardWrite"));
@@ -69,7 +69,8 @@ has(contentScript, "requiredQuietMs = hasAnswerActions(latest.node) ? 750 :");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 
 has(manifest.background.service_worker, "background.js");
-has(manifest.optional_host_permissions[0], "https://");
+assert.ok(manifest.host_permissions.includes("http://127.0.0.1/*"));
+assert.equal(manifest.optional_host_permissions, undefined);
 
 has(routing, 'id: "chatgpt_handoff"');
 has(routing, "window.ChatGPTWordTools");
@@ -353,7 +354,7 @@ async function testResultAcknowledgement() {
   const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
   const sandbox = {
     chrome: {
-      storage: { local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) } },
+      storage: { local: { get: async () => ({ relayUrl: "http://127.0.0.1:18083", relayToken: "test-token" }) } },
       runtime: { onMessage: { addListener: fn => { listener = fn; } } }
     },
     setTimeout: fn => { fn(); return 1; },
@@ -617,7 +618,7 @@ async function testBackgroundScheduler() {
     console: { info() {}, warn() {} },
     chrome: {
       storage: {
-        local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) },
+        local: { get: async () => ({ relayUrl: "http://127.0.0.1:18083", relayToken: "test-token" }) },
         session: {
           get: async key => ({ [key]: saved[key] }),
           set: async obj => Object.assign(saved, obj)
@@ -733,7 +734,7 @@ async function testLiveReadinessConfirmation() {
   const sandbox = {
     URL, setTimeout, clearTimeout, console: { info() {}, warn() {} },
     chrome: {
-      storage: { local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) } },
+      storage: { local: { get: async () => ({ relayUrl: "http://127.0.0.1:18083", relayToken: "test-token" }) } },
       runtime: { onMessage: { addListener: fn => { listener = fn; } } },
       tabs: {
         get: async () => { if (!tabExists) throw Error("Tab closed"); return tab; },
@@ -901,3 +902,16 @@ testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundSchedul
   console.error(error);
   process.exitCode = 1;
 });
+
+// Old cloud credentials must never cause a request to a remote relay.
+(async () => {
+  const vm = require("node:vm");
+  let calls = 0;
+  const sandbox = {
+    chrome: { storage: { local: { get: async () => ({relayUrl: "https://old.workers.dev", relayToken: "old-secret"}) } } },
+    fetch: async () => { calls++; throw new Error("unexpected network"); }
+  };
+  vm.runInNewContext(background.slice(0, background.indexOf("function pause(")), sandbox);
+  await assert.rejects(() => sandbox.relay("/v1/status"), /رمز الربط/);
+  assert.equal(calls, 0);
+})().catch(error => { console.error(error); process.exitCode = 1; });

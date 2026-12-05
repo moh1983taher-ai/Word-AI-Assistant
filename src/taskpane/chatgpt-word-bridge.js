@@ -3,6 +3,7 @@
   "use strict";
   if (root.ChatGPTWordBridge) return;
 
+  const LOCAL_RELAY = "http://127.0.0.1:18083";
   const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V2";
   const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V2";
   const POLL_INTERVAL_MS = 1500;
@@ -18,7 +19,7 @@
   function savedBaseUrl() {
     try {
       const value = String(root.localStorage.getItem(BASE_URL_KEY) || "").trim();
-      return value.endsWith("/") ? value.slice(0, -1) : value;
+      return value.replace(/\/$/, "") === LOCAL_RELAY ? LOCAL_RELAY : "";
     } catch (_) { return ""; }
   }
   function saveCredentials(baseUrl, secret) {
@@ -43,7 +44,8 @@
       const urlInput = document.createElement("input");
       urlInput.type = "url";
       urlInput.placeholder = "http://127.0.0.1:18083";
-      urlInput.value = savedBaseUrl() || "http://127.0.0.1:18083";
+      urlInput.value = LOCAL_RELAY;
+      urlInput.readOnly = true;
       urlInput.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px";
       const input = document.createElement("input");
       input.type = "password";
@@ -58,11 +60,7 @@
       cancel.textContent = "إلغاء";
       [save,cancel].forEach(b => b.style.cssText = "margin:8px 6px 0 0;padding:9px 14px;border:0;border-radius:8px;cursor:pointer");
       save.addEventListener("click", () => {
-        const rawUrl = urlInput.value.trim();
-        let parsed;
-        try { parsed = new URL(rawUrl); } catch (_) { status.textContent = "أدخل عنوان Worker صحيحًا."; return; }
-        if (parsed.protocol !== "https:" && parsed.origin !== "http://127.0.0.1:18083") { status.textContent = "استخدم عنوان الموصل المحلي أو عنوان HTTPS."; return; }
-        const baseUrl = parsed.href.endsWith("/") ? parsed.href.slice(0, -1) : parsed.href;
+        const baseUrl = LOCAL_RELAY;
         const secret = input.value.trim();
         if (secret.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
         if (!saveCredentials(baseUrl, secret)) { status.textContent = "تعذر حفظ بيانات الربط."; return; }
@@ -83,7 +81,7 @@
   async function request(path, init) {
     const secret = await token();
     const baseUrl = savedBaseUrl();
-    if (!baseUrl) throw new Error("أدخل عنوان Cloudflare Worker في نافذة الربط.");
+    if (!baseUrl) throw new Error("أدخل رمز ربط الخادم المحلي.");
     let response;
     try {
       response = await fetch(baseUrl + path, {
@@ -91,6 +89,7 @@
       mode: "cors",
       credentials: "omit",
       cache: "no-store",
+      redirect: "error",
       ...init,
       headers: {
         ...(init && init.headers || {}),
