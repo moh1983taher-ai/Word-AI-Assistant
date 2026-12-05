@@ -1429,7 +1429,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
             importCalls++;
             const importedMarker = slot.currentText;
             assert.ok(importedMarker.startsWith("RESEARCHTOOLS_WORD_MOVE_"));
-            if (mode === "retry-content" && location === "Whole") return range;
+            if (mode === "unfilled-slot" || (mode === "retry-content" && location === "Whole")) return range;
             const inserted = insert.call(range, markup, where);
             if (mode === "extra-paragraph" || mode === "unsafe-extra") {
               state.items.splice(state.items.indexOf(slot) + 1, 0,
@@ -1486,7 +1486,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     }) };
     const prepared = await workspace.prepareRevision("انقل وحرر وأضف واحذف.", captured,
       { wordChatId: "staged-apply-" + mode });
-    if (mode === "unsafe-extra" || mode === "corruption") {
+    if (mode === "unsafe-extra" || mode === "corruption" || mode === "unfilled-slot") {
       await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), failure => {
         assert.equal(failure.partialApply, true);
         assert.match(failure.message, /لم تُحذف الفقرات الأصلية/);
@@ -1495,6 +1495,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
       });
       assert.deepEqual(state.deletes, []);
       assert.ok(originals.every(p => state.items.includes(p)));
+      if (mode === "unfilled-slot") assert.ok(state.items.every(p => !p.text.includes("RESEARCHTOOLS_WORD_MOVE_")));
     } else {
       const applied = await workspace.applyRevision(prepared.documentRevision);
       assert.equal(applied.applied, true);
@@ -1513,7 +1514,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     delete global.ChatGPTWordBridge;
   }
   for (const mode of ["normal", "extra-paragraph", "residual-marker", "retry-content",
-    "native-batch-noop", "native-batch-partial", "native-batch-reordered", "unsafe-extra", "corruption"]) await runCase(mode);
+    "native-batch-noop", "native-batch-partial", "native-batch-reordered", "unsafe-extra", "corruption", "unfilled-slot"]) await runCase(mode);
 }
 
 async function testRetainedTerminalEmptyParagraph() {
