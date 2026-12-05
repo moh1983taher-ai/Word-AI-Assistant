@@ -1398,28 +1398,56 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     state.items = ["فقرة أ", "فقرة ب", "فقرة ج", "فقرة د"].map(value =>
       makeApplyParagraph(value, state));
     const originals = state.items.slice();
+    let skippedNativeBatch = 0, importCalls = 0;
     originals.forEach(paragraph => {
       const del = paragraph.delete.bind(paragraph);
       paragraph.delete = () => { state.deletes.push(paragraph.currentText); del(); };
       const get = paragraph.getRange.bind(paragraph);
       paragraph.getRange = function(location) {
         const range = get(location);
-        const insert = range.insertOoxml;
-        range.insertOoxml = function(markup, where) {
-          const inserted = insert.call(range, markup, where);
-          if (mode === "extra-paragraph") {
-            // Real Word may materialize an extra paragraph when inserting OOXML.
-            // The returned range's text is still correct, hiding the error
-            // from the old per-range-only verification.
-            state.items.splice(state.items.indexOf(paragraph), 0, makeApplyParagraph("", state));
-          }
-          inserted.insertText = function() {
-            state.originalRangeReplacements++;
-            throw new Error("Returned OOXML range includes paragraph boundary");
-          };
-          return inserted;
+        range.insertOoxml = function() {
+          throw new Error("Do not import OOXML into the range of an original anchor");
         };
         return range;
+      };
+      const create = paragraph.insertParagraph.bind(paragraph);
+      paragraph.insertParagraph = function(value, where) {
+        if (mode === "native-batch-noop" && skippedNativeBatch++ < 2) return null;
+        if (mode === "native-batch-partial" && skippedNativeBatch++ === 1) return null;
+        const slot = create(value, where);
+        if (mode === "native-batch-reordered" && skippedNativeBatch++ === 1) {
+          const index = state.items.indexOf(slot);
+          const adjacent = index - 1;
+          [state.items[adjacent], state.items[index]] = [state.items[index], state.items[adjacent]];
+        }
+        const getSlotRange = slot.getRange.bind(slot);
+        slot.getRange = function(location) {
+          const range = getSlotRange(location);
+          const insert = range.insertOoxml;
+          range.insertOoxml = function(markup, where) {
+            assert.equal(where, "Replace");
+            importCalls++;
+            const importedMarker = slot.currentText;
+            assert.ok(importedMarker.startsWith("RESEARCHTOOLS_WORD_MOVE_"));
+            if (mode === "unfilled-slot" || (mode === "retry-content" && location === "Whole")) return range;
+            const inserted = insert.call(range, markup, where);
+            if (mode === "extra-paragraph" || mode === "unsafe-extra") {
+              state.items.splice(state.items.indexOf(slot) + 1, 0,
+                makeApplyParagraph("", state, mode === "unsafe-extra" ? '<w:footnoteReference w:id="8"/>' : ""));
+            }
+            if (mode === "residual-marker") {
+              state.items.splice(state.items.indexOf(slot) + 1, 0, makeApplyParagraph(importedMarker, state));
+            }
+            if (mode === "corruption") originals[2].currentText = "تغير غير مقصود";
+            inserted.insertText = function() {
+              state.originalRangeReplacements++;
+              throw new Error("Returned OOXML range includes paragraph boundary");
+            };
+            return inserted;
+          };
+          return range;
+        };
+        return slot;
       };
     });
     const body = {
@@ -1458,7 +1486,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     }) };
     const prepared = await workspace.prepareRevision("انقل وحرر وأضف واحذف.", captured,
       { wordChatId: "staged-apply-" + mode });
-    if (mode === "extra-paragraph") {
+    if (mode === "unsafe-extra" || mode === "corruption" || mode === "unfilled-slot") {
       await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), failure => {
         assert.equal(failure.partialApply, true);
         assert.match(failure.message, /لم تُحذف الفقرات الأصلية/);
@@ -1467,6 +1495,7 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
       });
       assert.deepEqual(state.deletes, []);
       assert.ok(originals.every(p => state.items.includes(p)));
+      if (mode === "unfilled-slot") assert.ok(state.items.every(p => !p.text.includes("RESEARCHTOOLS_WORD_MOVE_")));
     } else {
       const applied = await workspace.applyRevision(prepared.documentRevision);
       assert.equal(applied.applied, true);
@@ -1475,6 +1504,8 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
       assert.deepEqual(state.deletes, ["فقرة د", "فقرة أ"]);
       assert.equal(state.items[1].currentFontColor, "#FF0000");
       assert.equal(state.items[2].currentFontColor, "#FF0000");
+      assert.equal(importCalls, mode === "retry-content" ? 2 : 1);
+      assert.ok(state.items.every(p => !p.text.includes("RESEARCHTOOLS_WORD_MOVE_")));
     }
     assert.equal(state.originalRangeReplacements, 0,
       "Never replace the OOXML insertion range itself");
@@ -1482,8 +1513,8 @@ async function testStructuralApplyVerifiesLayoutBeforeRemoval() {
     delete global.Office;
     delete global.ChatGPTWordBridge;
   }
-  await runCase("normal");
-  await runCase("extra-paragraph");
+  for (const mode of ["normal", "extra-paragraph", "residual-marker", "retry-content",
+    "native-batch-noop", "native-batch-partial", "native-batch-reordered", "unsafe-extra", "corruption", "unfilled-slot"]) await runCase(mode);
 }
 
 async function testRetainedTerminalEmptyParagraph() {
@@ -1775,10 +1806,80 @@ async function testOmittedParagraphsAndConflictRecovery() {
   }
 }
 
+async function testLargeStructuralPlanWithMergeAndSplit() {
+  const state = { items: [] };
+  state.items = Array.from({ length: 120 }, (_, i) =>
+    makeApplyParagraph("فقرة " + (i + 1) + " " + "نص طويل ".repeat(20) + "خاتمة", state));
+  const originals = state.items.slice();
+  let directImports = 0;
+  // Simulate Word's unreliable insertion around an original paragraph.
+  // Importing two moves directly on original ranges would leave 122 rather
+  // than the expected 124 staged paragraphs, modifying adjacent originals.
+  originals.forEach(paragraph => {
+    const get = paragraph.getRange.bind(paragraph);
+    paragraph.getRange = function(location) {
+      const range = get(location);
+      range.insertOoxml = function(markup, where) {
+        directImports++;
+        paragraph.currentText += " دمج غير مقصود";
+        return range;
+      };
+      return range;
+    };
+  });
+  const body = {
+    get paragraphs() {
+      return { get items() { return state.items; }, track() { return this; }, load() { return this; } };
+    },
+    getRange() {
+      return { get text() { return state.items.map(p => p.text).join("\r") + "\r"; }, load() { return this; } };
+    }
+  };
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = { run: async callback => callback({
+    document: { body, getSelection: () => selection },
+    sync: async () => {}
+  }) };
+  try {
+    const captured = await workspace.capture({ scope: "document" });
+    const mergedText = captured.paragraphs[0].text + " " + captured.paragraphs[1].text;
+    const finalPlan = [
+      { paragraphId: "p00001", text: mergedText },
+      ...captured.paragraphs.slice(2, 112).map(p => ({ paragraphId: p.id })),
+      { paragraphId: "p00115" }, { paragraphId: "p00116" },
+      { paragraphId: "p00113" }, { paragraphId: "p00114" },
+      ...captured.paragraphs.slice(116, 119).map(p => ({ paragraphId: p.id })),
+      { paragraphId: "p00120", text: "الجزء الأول من الفقرة المقسمة" },
+      { newParagraphId: "split-2", text: "الجزء الثاني من الفقرة المقسمة" },
+      { newParagraphId: "new-1", text: "إضافة ختامية" }
+    ];
+    const submitted = { status: "ready", paragraphs: finalPlan, deletedParagraphIds: ["p00002"] };
+    global.ChatGPTWordBridge = { preparePrompt: async () => ({ answer: JSON.stringify(submitted) }) };
+    const plan = workspace.validatePlan(JSON.stringify(submitted), captured);
+    assert.equal(plan.movedParagraphCount, 2);
+    const prepared = await workspace.prepareRevision("ادمج فقرتين وقسم أخرى وأعد ترتيب المستند.", captured,
+      { wordChatId: "large-structural-plan" });
+    const result = await workspace.applyRevision(prepared.documentRevision);
+    assert.equal(result.applied, true);
+    assert.equal(directImports, 0);
+    assert.equal(state.insertedOoxml.length, 2);
+    assert.equal(state.items.length, 121);
+    assert.deepEqual(state.items.map(p => p.text), plan.paragraphs.map(p => p.text));
+    assert.equal(state.items[0].currentFontColor, "#FF0000");
+    assert.equal(state.items[state.items.length - 2].currentFontColor, "#FF0000");
+  } finally {
+    delete global.Word;
+    delete global.Office;
+    delete global.ChatGPTWordBridge;
+  }
+}
+
 async function main() {
   await testNativeTextMessagePartitioning();
   await testOmittedParagraphsAndConflictRecovery();
   await testStructuralApplyVerifiesLayoutBeforeRemoval();
+  await testLargeStructuralPlanWithMergeAndSplit();
   await testRetainedTerminalEmptyParagraph();
   await testEditorialAdvisoriesAllowChanges();
   await testCapture();
