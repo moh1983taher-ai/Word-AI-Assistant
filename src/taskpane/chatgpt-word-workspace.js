@@ -1924,18 +1924,62 @@
           }
         });
         removalIndexes.reverse();
-        if (removalIndexes.length) {
-          if (!removalIndexes.every(index => typeof layout.items[index].delete === "function")) {
-            error("تعذر الوصول إلى الفقرات الأصلية في المرحلة الموثقة؛ لم تُحذف.");
+        const removedStagedIndexes = new Set();
+        for (const index of removalIndexes) {
+          const entry = staged[index];
+          const paragraph = layout.items[index];
+          const paragraphId = entry && entry.id || "فقرة";
+          const beforeTexts = layout.texts.slice();
+          const expectedAfter = beforeTexts.filter((_, position) => position !== index);
+          if (!paragraph || typeof paragraph.delete !== "function") {
+            skippedOperations.push({
+              paragraphId,
+              reason: "لا يتيح Word حذف هذه الفقرة؛ أُبقيت كما هي.",
+              preservedText: beforeTexts[index] || ""
+            });
+            continue;
           }
-          mutationStarted = true;
-          removalIndexes.forEach(index => {
-            layout.items[index].delete();
+
+          let deleteConfirmed = false;
+          let deleteFailure = null;
+          try {
+            mutationStarted = true;
+            paragraph.delete();
+            await context.sync();
+            layout = await readLiveLayout(context, body);
+            deleteConfirmed = !layoutDifference(layout.texts, expectedAfter) ||
+              (layout.texts.length === expectedAfter.length + 1 &&
+                layout.texts[layout.texts.length - 1] === "" &&
+                expectedAfter.every((value, position) => layout.texts[position] === value));
+          } catch (failure) {
+            deleteFailure = failure;
+            try {
+              layout = await readLiveLayout(context, body);
+              deleteConfirmed = !layoutDifference(layout.texts, expectedAfter) ||
+                (layout.texts.length === expectedAfter.length + 1 &&
+                  layout.texts[layout.texts.length - 1] === "" &&
+                  expectedAfter.every((value, position) => layout.texts[position] === value));
+            } catch (_) {
+              // Keep this deletion local; the next planned operation still gets a chance.
+            }
+          }
+
+          if (deleteConfirmed) {
+            removedStagedIndexes.add(index);
             changedParts += 1;
-          });
-          await context.sync();
+          } else {
+            skippedOperations.push({
+              paragraphId,
+              reason: String(deleteFailure && deleteFailure.message ||
+                "رفض Word حذف الفقرة؛ أُبقيت كما هي."),
+              preservedText: beforeTexts[index] || ""
+            });
+          }
         }
-        if (!changedParts) error("لا توجد تغييرات جديدة لإدراجها.");
+        expectedDocumentTexts = expectedRewritten.slice();
+        Array.from(removedStagedIndexes).sort((left, right) => right - left)
+          .forEach(index => expectedDocumentTexts.splice(index, 1));
+        if (!changedParts && !skippedOperations.length) error("لا توجد تغييرات جديدة لإدراجها.");
 
         layout = await readLiveLayout(context, body);
         issue = layoutDifference(layout.texts, expectedDocumentTexts);
