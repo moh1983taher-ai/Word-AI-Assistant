@@ -1435,7 +1435,54 @@
     return readLiveLayout(context, body);
   }
 
-  async function reconcileNativeGap(context, body, layout, before, position, entries, anchorIndex, location) {
+  function insertionMethods(paragraph, preferRange) {
+    const methods = [];
+    if (paragraph && typeof paragraph.insertParagraph === "function") methods.push("paragraph");
+    const range = paragraph && paragraph.getRange && paragraph.getRange("Whole");
+    if (range && typeof range.insertParagraph === "function") methods.push("range");
+    return preferRange ? methods.reverse() : methods;
+  }
+
+  function queueNativeInsertion(paragraph, value, location, method) {
+    if (method === "range") {
+      paragraph.getRange("Whole").insertParagraph(value, location);
+    } else {
+      paragraph.insertParagraph(value, location);
+    }
+  }
+
+  function rememberInsertionFailure(state, failure, method) {
+    state.lastError = failure;
+    if (method === "paragraph") state.preferRange = true;
+  }
+
+  function insertionFailureDetail(state) {
+    const failure = state.lastError;
+    if (!failure) return "";
+    const debug = failure.debugInfo || {};
+    return "؛ تفاصيل Word: " + String(failure.code || failure.message || failure) +
+      (debug.errorLocation ? " (" + debug.errorLocation + ")" : "");
+  }
+
+  // An Office.js sync may reject after executing some of its queued calls.
+  // Always reacquire the live layout before choosing a fallback. A failed
+  // read is not permission to repeat a potentially completed write.
+  async function attemptNativeInsertion(context, body, layout, index, values, location, method, state) {
+    try {
+      values.forEach(value => queueNativeInsertion(layout.items[index], value, location, method));
+      await context.sync();
+    } catch (failure) {
+      rememberInsertionFailure(state, failure, method);
+    }
+    try {
+      return await readLiveLayout(context, body);
+    } catch (failure) {
+      error("تعذر قراءة المستند بعد محاولة الإدراج؛ لم تُحذف الفقرات الأصلية." +
+        insertionFailureDetail(state) + "؛ تفاصيل القراءة: " + String(failure.message || failure));
+    }
+  }
+
+  async function reconcileNativeGap(context, body, layout, before, position, entries, anchorIndex, location, state) {
     // At this point only the native insertParagraph calls for this gap have
     // run. Repair a partially executed or reordered batch only if all
     // paragraphs outside this gap are still exactly as expected and the
@@ -1469,11 +1516,22 @@
     for (let i = delta; i < planned.length; i++) {
       const index = location === "Before" ? anchorIndex + i :
         i === 0 ? anchorIndex : position + i - 1;
-      layout.items[index].insertParagraph(planned[i], location);
-      expected.splice(position + i, 0, planned[i]);
-      await context.sync();
-      layout = await readLiveLayout(context, body);
-      if (layoutDifference(layout.texts, expected)) return layout;
+      const next = expected.slice();
+      next.splice(position + i, 0, planned[i]);
+      const methods = insertionMethods(layout.items[index], state.preferRange);
+      let done = false;
+      for (const method of methods) {
+        layout = await attemptNativeInsertion(context, body, layout, index, [planned[i]],
+          location, method, state);
+        if (!layoutDifference(layout.texts, next)) {
+          expected = next;
+          done = true;
+          break;
+        }
+        // Try another API only if the entire previous layout survived.
+        if (layoutDifference(layout.texts, expected)) return layout;
+      }
+      if (!done) return layout;
     }
     return layout;
   }
@@ -1648,7 +1706,7 @@
         gaps.forEach(gap => {
           const anchorRecord = sourceById.get(gap.anchorId);
           if (!anchorRecord || !anchorRecord.paragraph) error("تعذر تثبيت مرساة الفقرات قبل التطبيق.");
-          if (typeof anchorRecord.paragraph.insertParagraph !== "function") {
+          if (!insertionMethods(anchorRecord.paragraph, false).length) {
             error("لا يدعم Word إنشاء مواضع مستقلة للفقرات.");
           }
           gap.items.forEach(item => {
@@ -1719,6 +1777,7 @@
         const current = documentSnapshot.map(p => ({ id: p.id, original: true, text: p.text }));
         let layout = await readLiveLayout(context, body);
         let issue = "";
+        const insertionState = { preferRange: false, lastError: null };
         for (const gap of gaps) {
           // Reacquire the anchor by verified identity position after each
           // structural write, rather than retaining stale range endpoints.
@@ -1734,16 +1793,20 @@
           const after = before.slice();
           after.splice(position, 0, ...entries.map(entry => entry.text));
           mutationStarted = true;
-          ordered.forEach(entry => layout.items[anchorIndex].insertParagraph(entry.text, gap.location));
-          await context.sync();
-          layout = await readLiveLayout(context, body);
+          insertionState.lastError = null;
+          const methods = insertionMethods(layout.items[anchorIndex], insertionState.preferRange);
+          if (methods.length) {
+            layout = await attemptNativeInsertion(context, body, layout, anchorIndex,
+              ordered.map(entry => entry.text), gap.location, methods[0], insertionState);
+          }
           if (layoutDifference(layout.texts, after)) {
             layout = await reconcileNativeGap(context, body, layout, before, position,
-              entries, anchorIndex, gap.location);
+              entries, anchorIndex, gap.location, insertionState);
           }
           issue = layoutDifference(layout.texts, after);
           if (issue) error("لم يطابق إنشاء مواضع الفقرات المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
-            issue + " افحص المستند قبل المتابعة.");
+            issue + insertionFailureDetail(insertionState) +
+            "؛ مرساة الإدراج: " + gap.anchorId + ". افحص المستند قبل المتابعة.");
           current.splice(position, 0, ...entries);
           changedParts += entries.length;
         }
