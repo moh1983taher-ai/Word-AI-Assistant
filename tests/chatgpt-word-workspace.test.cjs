@@ -1965,7 +1965,7 @@ async function testNativeInsertionExceptions() {
       ], deletedParagraphIds: [] };
       global.ChatGPTWordBridge = { preparePrompt: async () => ({ answer: JSON.stringify(submitted) }) };
       const prepared = await workspace.prepareRevision("أعد الترتيب وأضف.", captured, { wordChatId: "exception-" + mode });
-      if (["sync-partial-corrupt", "sync-read-failure", "sync-range-failure"].includes(mode)) {
+      if (["sync-partial-corrupt", "sync-read-failure", "sync-range-failure", "sync-range-recovery"].includes(mode)) {
         await assert.rejects(() => workspace.applyRevision(prepared.documentRevision), error => {
           assert.equal(error.partialApply, true);
           assert.match(error.message, /GeneralException/);
