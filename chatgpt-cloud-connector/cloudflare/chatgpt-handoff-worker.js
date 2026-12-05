@@ -609,14 +609,19 @@ export default {
 
     const jobMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)$/i);
     if (request.method === "GET" && jobMatch) {
-      const expired = await env.DB.prepare(
-        "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='queued' AND updated_at<=?"
-      ).bind(OFFLINE_JOB_MESSAGE, now, jobMatch[1], now - QUEUED_JOB_TTL_MS).run();
-      if (Number(expired.meta && expired.meta.changes || 0) > 0) await deleteJobAttachment(env.DB, jobMatch[1]);
-      const job = await env.DB.prepare(
+      const loadJob = () => env.DB.prepare(
         "SELECT id,state,created_at,updated_at,error FROM chatgpt_handoff_jobs WHERE id=?"
       ).bind(jobMatch[1]).first();
+      let job = await loadJob();
       if (!job) return json({ error: "Job not found" }, 404, origin);
+      if (job.state === "queued" && Number(job.updated_at) <= now - QUEUED_JOB_TTL_MS) {
+        const expired = await env.DB.prepare(
+          "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='queued' AND updated_at<=?"
+        ).bind(OFFLINE_JOB_MESSAGE, now, jobMatch[1], now - QUEUED_JOB_TTL_MS).run();
+        if (Number(expired.meta && expired.meta.changes || 0) > 0) await deleteJobAttachment(env.DB, jobMatch[1]);
+        job = await loadJob();
+        if (!job) return json({ error: "Job not found" }, 404, origin);
+      }
 
       await ensureProgressTable(env.DB);
       const progressRow = await env.DB.prepare(
