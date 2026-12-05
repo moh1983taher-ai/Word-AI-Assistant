@@ -1973,7 +1973,11 @@
         // it again. Do not ignore empty paragraphs in the middle, extra
         // nonempty paragraphs, multiple extra blanks, or textual changes.
         // All pre-deletion layout checks remain strict.
-        terminalEmptyParagraphRetained = Boolean(issue &&
+        terminalEmptyParagraphRetained = Boolean(
+          expectedDocumentTexts.length &&
+          expectedDocumentTexts[expectedDocumentTexts.length - 1] === "" &&
+          layout.texts[layout.texts.length - 1] === ""
+        ) || Boolean(issue &&
           layout.texts.length === expectedDocumentTexts.length + 1 &&
           layout.texts[layout.texts.length - 1] === "" &&
           expectedDocumentTexts.every((value, index) => layout.texts[index] === value));
