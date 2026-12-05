@@ -38,6 +38,12 @@ function authorized(request, env) {
 // Keep the presence record separate from the legacy extension heartbeat table.
 // This also lets existing D1 databases upgrade without a manual ALTER TABLE.
 let presenceTableReady = false;
+let readinessTableReady = false;
+const READINESS_TTL_MS = 20000;
+const READY_PROOF_TTL_MS = 10000;
+const QUEUED_JOB_TTL_MS = 60000;
+const SESSION_NOT_READY = "CHATGPT_SESSION_NOT_READY";
+const OFFLINE_JOB_MESSAGE = "لم يستلم موصل Chrome الطلب في الوقت المحدد؛ أُلغي قبل الإرسال. افتح جلسة ChatGPT ثم أعد الطلب.";
 let resultsTableReady = false;
 let progressTableReady = false;
 let sessionTablesReady = false;
@@ -45,6 +51,25 @@ let attachmentTablesReady = false;
 // D1's documented maximum string/row size is 2 MB; keep a small margin
 // for the remaining job columns so the complete prompt is stored atomically.
 const MAX_JOB_PROMPT_BYTES = 1990000;
+async function ensureReadinessTable(db) {
+  if (readinessTableReady) return;
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS chatgpt_handoff_readiness (" +
+    "id TEXT PRIMARY KEY, word_chat_id TEXT NOT NULL, created_at INTEGER NOT NULL, " +
+    "expires_at INTEGER NOT NULL, confirmed_at INTEGER NOT NULL DEFAULT 0, " +
+    "consumed_at INTEGER NOT NULL DEFAULT 0)"
+  ).run();
+  readinessTableReady = true;
+}
+
+async function pendingReadiness(db, now) {
+  await ensureReadinessTable(db);
+  const rows = await db.prepare(
+    "SELECT id FROM chatgpt_handoff_readiness WHERE expires_at>? AND confirmed_at=0 AND consumed_at=0 ORDER BY created_at LIMIT 8"
+  ).bind(now).all();
+  return (rows.results || []).map(row => row.id);
+}
+
 async function ensureResultsTable(db) {
   if (resultsTableReady) return;
   await db.prepare(
@@ -240,7 +265,61 @@ export default {
       return json({ ok: true, composerReady, lastSeen: now }, 200, origin);
     }
 
+    // A heartbeat is only a diagnostic hint. Each submission needs a
+    // newly created, short-lived, single-use challenge confirmed by a live
+    // ChatGPT renderer AFTER the extension has received its identifier.
+    if (request.method === "POST" && path === "/v1/readiness") {
+      const body = await request.json().catch(() => ({}));
+      const wordChatId = String(body.wordChatId || "").trim();
+      if (!wordChatId || wordChatId.length > 128) {
+        return json({ error: "Invalid Word chat ID" }, 400, origin);
+      }
+      await ensureReadinessTable(env.DB);
+      await env.DB.prepare("DELETE FROM chatgpt_handoff_readiness WHERE expires_at<=?").bind(now).run();
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO chatgpt_handoff_readiness (id,word_chat_id,created_at,expires_at) VALUES (?,?,?,?)"
+      ).bind(id, wordChatId, now, now + READINESS_TTL_MS).run();
+      return json({ readinessId: id }, 201, origin);
+    }
+
+    if (request.method === "POST" && path === "/v1/readiness/confirm") {
+      if (origin && !isExtensionOrigin(origin)) return json({ error: "Extension confirmation required" }, 403, origin);
+      const body = await request.json().catch(() => ({}));
+      const ids = Array.isArray(body.readinessIds)
+        ? [...new Set(body.readinessIds.filter(id => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id)))].slice(0, 8)
+        : [];
+      if (body.composerReady !== true || !ids.length) return json({ confirmed: false }, 200, origin);
+      await ensureReadinessTable(env.DB);
+      await env.DB.batch(ids.map(id => env.DB.prepare(
+        "UPDATE chatgpt_handoff_readiness SET confirmed_at=? WHERE id=? AND expires_at>? AND confirmed_at=0 AND consumed_at=0"
+      ).bind(now, id, now)));
+      return json({ confirmed: true }, 200, origin);
+    }
+
+    const readinessMatch = path.match(/^\/v1\/readiness\/([a-f0-9-]{36})$/i);
+    if (request.method === "GET" && readinessMatch) {
+      await ensureReadinessTable(env.DB);
+      const row = await env.DB.prepare(
+        "SELECT expires_at,confirmed_at,consumed_at FROM chatgpt_handoff_readiness WHERE id=?"
+      ).bind(readinessMatch[1]).first();
+      const confirmedAt = Number(row && row.confirmed_at || 0);
+      const ready = Boolean(row && row.expires_at > now && !row.consumed_at &&
+        confirmedAt > 0 && now - confirmedAt < READY_PROOF_TTL_MS);
+      return json({
+        ready,
+        expired: !row || row.expires_at <= now || Boolean(row.consumed_at) ||
+          (confirmedAt > 0 && now - confirmedAt >= READY_PROOF_TTL_MS)
+      }, 200, origin);
+    }
+
     if (request.method === "GET" && path === "/v1/next") {
+      // New connectors probe the live composer before any job is admitted.
+      // Return the challenge without claiming a queued job in the same call.
+      if (url.searchParams.get("readiness") === "1") {
+        const readinessIds = await pendingReadiness(env.DB, now);
+        if (readinessIds.length) return json({ job: null, readinessIds }, 200, origin);
+      }
       await recordPresence(env.DB, now, true);
       // Retain the legacy heartbeat row for compatibility with older builds.
       await env.DB.prepare(
@@ -250,8 +329,8 @@ export default {
 
       await ensureSessionTables(env.DB);
       const job = await env.DB.prepare(
-        "SELECT id,prompt FROM chatgpt_handoff_jobs WHERE state='queued' ORDER BY created_at LIMIT 1"
-      ).first();
+        "SELECT id,prompt FROM chatgpt_handoff_jobs WHERE state='queued' AND updated_at>? ORDER BY created_at LIMIT 1"
+      ).bind(now - QUEUED_JOB_TTL_MS).first();
       if (!job) return json({ job: null }, 200, origin);
 
       // Old builds could leave queued jobs without a Word chat context. Retire
@@ -274,8 +353,8 @@ export default {
       // Multiple ChatGPT tabs may poll at nearly the same time. Only the poller
       // that actually changes the row from queued to delivered owns this job.
       const claim = await env.DB.prepare(
-        "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued'"
-      ).bind(now, job.id).run();
+        "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued' AND updated_at>?"
+      ).bind(now, job.id, now - QUEUED_JOB_TTL_MS).run();
       if (Number(claim.meta && claim.meta.changes || 0) !== 1) {
         return json({ job: null }, 200, origin);
       }
@@ -316,9 +395,19 @@ export default {
       }
       if (wordChatId.length > 128) return json({ error: "Word chat ID is too long" }, 400, origin);
 
+      const attachment = normalizeAttachment(body.attachment);
+      await ensureReadinessTable(env.DB);
+      // Consume the proof atomically. No legacy heartbeat, expired proof,
+      // or proof from another Word chat can create an executable job.
+      const admission = await env.DB.prepare(
+        "UPDATE chatgpt_handoff_readiness SET consumed_at=? WHERE id=? AND word_chat_id=? AND expires_at>? AND confirmed_at>? AND consumed_at=0"
+      ).bind(now, String(body.readinessId || ""), wordChatId, now, now - READY_PROOF_TTL_MS).run();
+      if (Number(admission.meta && admission.meta.changes || 0) !== 1) {
+        return json({ code: SESSION_NOT_READY,
+          error: "لم تؤكد جلسة ChatGPT الحالية جاهزيتها؛ لم يُدرج الطلب في قائمة الانتظار." }, 409, origin);
+      }
       const id = crypto.randomUUID();
       await ensureSessionTables(env.DB);
-      const attachment = normalizeAttachment(body.attachment);
       if (attachment) {
         await ensureAttachmentTables(env.DB);
         const chunks = splitAttachmentContent(attachment.content, 12000);
@@ -400,8 +489,8 @@ export default {
     const claimMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)\/claim$/i);
     if (request.method === "POST" && claimMatch) {
       const result = await env.DB.prepare(
-        "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued'"
-      ).bind(now, claimMatch[1]).run();
+        "UPDATE chatgpt_handoff_jobs SET state='delivered',updated_at=? WHERE id=? AND state='queued' AND updated_at>?"
+      ).bind(now, claimMatch[1], now - QUEUED_JOB_TTL_MS).run();
       return json({ claimed: Number(result.meta && result.meta.changes || 0) > 0 }, 200, origin);
     }
 
@@ -520,6 +609,10 @@ export default {
 
     const jobMatch = path.match(/^\/v1\/jobs\/([a-f0-9-]+)$/i);
     if (request.method === "GET" && jobMatch) {
+      const expired = await env.DB.prepare(
+        "UPDATE chatgpt_handoff_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='queued' AND updated_at<=?"
+      ).bind(OFFLINE_JOB_MESSAGE, now, jobMatch[1], now - QUEUED_JOB_TTL_MS).run();
+      if (Number(expired.meta && expired.meta.changes || 0) > 0) await deleteJobAttachment(env.DB, jobMatch[1]);
       const job = await env.DB.prepare(
         "SELECT id,state,created_at,updated_at,error FROM chatgpt_handoff_jobs WHERE id=?"
       ).bind(jobMatch[1]).first();
