@@ -450,8 +450,9 @@
         }
 
         if (freshContext.versionId === decision.versionId) {
-          const prepared = services.workspace.prepareRevisionFromAnswer(
-            text, fresh, decision.answer, freshContext.versionId
+          const prepared = await services.workspace.prepareRevisionFromAnswer(
+            text, fresh, decision.answer, freshContext.versionId,
+            { wordChatId, conversationUrl: actualUrl, onProgress: settings.onProgress }
           );
           // Rebuild a reference from the actual current snapshot, even if the
           // earlier cache was absent or the initial request sent no reference.
