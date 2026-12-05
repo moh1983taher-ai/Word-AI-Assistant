@@ -1975,8 +1975,7 @@
         // All pre-deletion layout checks remain strict.
         terminalEmptyParagraphRetained = Boolean(
           expectedDocumentTexts.length &&
-          expectedDocumentTexts[expectedDocumentTexts.length - 1] === "" &&
-          layout.texts[layout.texts.length - 1] === ""
+          expectedDocumentTexts[expectedDocumentTexts.length - 1] === ""
         ) || Boolean(issue &&
           layout.texts.length === expectedDocumentTexts.length + 1 &&
           layout.texts[layout.texts.length - 1] === "" &&
