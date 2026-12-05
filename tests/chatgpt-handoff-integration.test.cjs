@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.14");
+assert.equal(manifest.version, "0.4.15");
 assert.ok(manifest.permissions.includes("alarms"));
 assert.ok(!manifest.permissions.includes("debugger"));
 assert.ok(!manifest.permissions.includes("clipboardWrite"));
@@ -97,7 +97,7 @@ has(webpack, "chatgpt-word-workspace.js");
 lacks(webpack, "chatgpt-word-editor.js");
 lacks(bridge, "استخدم تلقائيًا التطبيقات المتصلة بهذا الحساب");
 lacks(bridge, "const routedPrompt");
-has(bridge, 'body: JSON.stringify({ prompt: text, wordChatId, attachment })');
+has(bridge, 'body: JSON.stringify({ prompt: text, wordChatId, attachment, readinessId })');
 lacks(bridge, 'MAX_PROMPT_CHARS');
 has(revision, "أضف|اضف|إضافة|أدرج|احذف|حذف|استبدل|استبدال");
 has(revision, "function isStructuralRequest(value)");
@@ -294,8 +294,14 @@ has(bridge, 'credentials: "omit"');
 has(bridge, "/v1/jobs");
 has(bridge, "const MAX_WAIT_MS = 960000");
 has(bridge, "const CHATGPT_PROJECT_URL = \"https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project\"");
-has(bridge, "const sessionStatus = await getStatus();");
-has(bridge, "if (!sessionStatus.extensionSeen || !sessionStatus.composerReady)");
+has(bridge, "const readinessId = await verifyLiveSession(wordChatId, onProgress);");
+has(bridge, 'request("/v1/readiness"');
+has(background, 'relay("/v1/next?readiness=1"');
+has(background, 'relay("/v1/readiness/confirm"');
+has(worker, "chatgpt_handoff_readiness");
+has(workerSchema, "chatgpt_handoff_readiness");
+has(worker, "consumed_at=0");
+has(worker, "QUEUED_JOB_TTL_MS");
 has(bridge, "CHATGPT_SESSION_NOT_READY");
 has(bridge, "لم أرسل السؤال ولم أضعه في قائمة الانتظار");
 has(bridge, 'target="_blank" rel="noopener noreferrer"');
@@ -480,7 +486,7 @@ has(wordTools, 'const delivery = reusable ? "reused"');
 has(bridge, "تعذر تحديد محادثة Word المرتبطة بهذا السؤال");
 has(bridge, "لم يؤكد العامل السحابي حفظ معرّف محادثة Word");
 has(bridge, "accepted.wordChatId");
-has(bridge, "wordChatId, attachment })");
+has(bridge, "wordChatId, attachment, readinessId })");
 has(routing, "wordChatId: chatId");
 has(worker, "chatgpt_handoff_job_context");
 has(worker, "chatgpt_handoff_sessions");
@@ -717,7 +723,56 @@ function testHiddenPageWakeAndWait() {
   });
 }
 
-testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundScheduler).then(testHiddenPageWakeAndWait).then(() => {
+async function testLiveReadinessConfirmation() {
+  const vm = require("node:vm");
+  const calls = [];
+  let listener, tabExists = true, ready = true, responseReceived = true;
+  const readinessIds = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+  const tab = { id: 1, url: "https://chatgpt.com/c/working", active: false, autoDiscardable: false };
+  const sandbox = {
+    URL, setTimeout, clearTimeout, console: { info() {}, warn() {} },
+    chrome: {
+      storage: { local: { get: async () => ({ relayUrl: "https://test.workers.dev", relayToken: "test-token" }) } },
+      runtime: { onMessage: { addListener: fn => { listener = fn; } } },
+      tabs: {
+        get: async () => { if (!tabExists) throw Error("Tab closed"); return tab; },
+        sendMessage: async (id, message) => {
+          assert.equal(id, 1);
+          assert.equal(message.type, "CHATGPT_HANDOFF_BACKGROUND_WAKE");
+          calls.push("live DOM check");
+          if (!responseReceived) throw Error("No renderer");
+          return { received: true, composerReady: ready, visibility: "hidden", focused: false };
+        }
+      }
+    },
+    fetch: async (url, init) => {
+      const endpoint = new URL(url).pathname;
+      calls.push(endpoint);
+      const data = endpoint === "/v1/next" ? { job: null, readinessIds } : { confirmed: true };
+      if (endpoint === "/v1/readiness/confirm") {
+        assert.deepEqual(JSON.parse(init.body), { readinessIds, composerReady: true });
+      }
+      return { ok: true, status: 200, json: async () => data };
+    }
+  };
+  vm.runInNewContext(background, sandbox);
+  const poll = () => new Promise(resolve => {
+    assert.equal(listener({ type: "CHATGPT_HANDOFF_NEXT" }, { tab }, resolve), true);
+  });
+  assert.equal((await poll()).job, null);
+  assert.deepEqual(calls, ["/v1/next", "live DOM check", "/v1/readiness/confirm"]);
+  calls.length = 0; tabExists = false;
+  assert.equal((await poll()).job, null);
+  assert.deepEqual(calls, ["/v1/next"]);
+  calls.length = 0; tabExists = true; ready = false;
+  assert.equal((await poll()).job, null);
+  assert.deepEqual(calls, ["/v1/next", "live DOM check"]);
+  calls.length = 0; ready = true; responseReceived = false;
+  assert.equal((await poll()).job, null);
+  assert.deepEqual(calls, ["/v1/next", "live DOM check"]);
+}
+
+testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundScheduler).then(testHiddenPageWakeAndWait).then(testLiveReadinessConfirmation).then(() => {
   console.log("ChatGPT automatic send-and-reply integration tests passed.");
 }).catch(error => {
   console.error(error);
