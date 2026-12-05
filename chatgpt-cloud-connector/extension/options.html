@@ -14,9 +14,9 @@
 </head>
 <body>
   <h2>موصل ChatGPT لأدوات الباحث</h2>
-  <p>تربط هذه الإضافة أدوات الباحث بجلسة ChatGPT المفتوحة في Chrome؛ ترسل السؤال تلقائيًا وتعيد الإجابة إلى Word. أدخل عنوان Worker ورمز الربط اللذين أعددتهما في Cloudflare. لا تضع كلمة مرور ChatGPT أو ملفات تعريف الارتباط هنا.</p>
-  <label for="relayUrl">عنوان Cloudflare Worker</label>
-  <input id="relayUrl" type="url" placeholder="https://...workers.dev">
+  <p>تربط هذه الإضافة أدوات الباحث بجلسة ChatGPT المفتوحة في Chrome؛ ترسل السؤال تلقائيًا وتعيد الإجابة إلى Word. أدخل عنوان الموصل المحلي ورمز الربط من ملف relay-token.txt. لا تضع كلمة مرور ChatGPT أو ملفات تعريف الارتباط هنا.</p>
+  <label for="relayUrl">عنوان الموصل</label>
+  <input id="relayUrl" type="url" placeholder="http://127.0.0.1:18083">
   <label for="relayToken">رمز الربط السري</label>
   <input id="relayToken" type="password" autocomplete="off">
   <button id="save">حفظ الإعدادات</button>

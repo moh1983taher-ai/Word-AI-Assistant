@@ -3,8 +3,8 @@
   "use strict";
   if (root.ChatGPTWordBridge) return;
 
-  const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V1";
-  const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V1";
+  const BASE_URL_KEY = "CHATGPT_HANDOFF_RELAY_URL_V2";
+  const TOKEN_KEY = "CHATGPT_HANDOFF_RELAY_TOKEN_V2";
   const POLL_INTERVAL_MS = 1500;
   const CHATGPT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project";
   // Keep Word's deadline slightly longer than the extension's response timeout.
@@ -39,11 +39,11 @@
       const title = document.createElement("strong");
       title.textContent = "ربط ChatGPT بأدوات الباحث";
       const help = document.createElement("p");
-      help.textContent = "أدخل عنوان Worker ورمز RELAY_TOKEN من إعدادات Cloudflare. لا تدخل كلمة مرور حساب ChatGPT.";
+      help.textContent = "أدخل عنوان الموصل المحلي ورمز الربط المحفوظ في ملف relay-token.txt. لا تدخل كلمة مرور حساب ChatGPT.";
       const urlInput = document.createElement("input");
       urlInput.type = "url";
-      urlInput.placeholder = "https://اسم-العامل.workers.dev";
-      urlInput.value = savedBaseUrl();
+      urlInput.placeholder = "http://127.0.0.1:18083";
+      urlInput.value = savedBaseUrl() || "http://127.0.0.1:18083";
       urlInput.style.cssText = "width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:8px";
       const input = document.createElement("input");
       input.type = "password";
@@ -61,7 +61,7 @@
         const rawUrl = urlInput.value.trim();
         let parsed;
         try { parsed = new URL(rawUrl); } catch (_) { status.textContent = "أدخل عنوان Worker صحيحًا."; return; }
-        if (parsed.protocol !== "https:") { status.textContent = "يجب أن يبدأ عنوان Worker بـ https://."; return; }
+        if (parsed.protocol !== "https:" && parsed.origin !== "http://127.0.0.1:18083") { status.textContent = "استخدم عنوان الموصل المحلي أو عنوان HTTPS."; return; }
         const baseUrl = parsed.href.endsWith("/") ? parsed.href.slice(0, -1) : parsed.href;
         const secret = input.value.trim();
         if (secret.length < 32) { status.textContent = "الرمز غير مكتمل."; return; }
