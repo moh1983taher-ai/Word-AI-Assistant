@@ -11,8 +11,8 @@ const originalSetTimeout = global.setTimeout;
 const originalClearTimeout = global.clearTimeout;
 
 const storage = new Map([
-  ["CHATGPT_HANDOFF_RELAY_URL_V1", "https://research-tools-test.workers.dev"],
-  ["CHATGPT_HANDOFF_RELAY_TOKEN_V1", "t".repeat(40)]
+  ["CHATGPT_HANDOFF_RELAY_URL_V2", "https://research-tools-test.workers.dev"],
+  ["CHATGPT_HANDOFF_RELAY_TOKEN_V2", "t".repeat(40)]
 ]);
 
 global.window = {

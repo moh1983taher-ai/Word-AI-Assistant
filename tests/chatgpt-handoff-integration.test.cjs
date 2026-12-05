@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.15");
+assert.equal(manifest.version, "0.4.16");
 assert.ok(manifest.permissions.includes("alarms"));
 assert.ok(!manifest.permissions.includes("debugger"));
 assert.ok(!manifest.permissions.includes("clipboardWrite"));
@@ -289,7 +289,7 @@ has(routing, "### إجابة ChatGPT");
 has(routing, "ينتظر عودة الإجابة إلى أدوات الباحث");
 has(webpack, "chatgpt-word-bridge.js");
 
-has(bridge, "CHATGPT_HANDOFF_RELAY_TOKEN_V1");
+has(bridge, "CHATGPT_HANDOFF_RELAY_TOKEN_V2");
 has(bridge, 'credentials: "omit"');
 has(bridge, "/v1/jobs");
 has(bridge, "const MAX_WAIT_MS = 960000");

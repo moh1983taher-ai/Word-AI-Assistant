@@ -320,12 +320,14 @@ export default {
         const readinessIds = await pendingReadiness(env.DB, now);
         if (readinessIds.length) return json({ job: null, readinessIds }, 200, origin);
       }
+      if (!env.LOCAL_RELAY) {
       await recordPresence(env.DB, now, true);
       // Retain the legacy heartbeat row for compatibility with older builds.
       await env.DB.prepare(
         "INSERT INTO chatgpt_handoff_extension (id,last_seen) VALUES (1,?) " +
         "ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen"
       ).bind(now).run();
+      }
 
       await ensureSessionTables(env.DB);
       const job = await env.DB.prepare(

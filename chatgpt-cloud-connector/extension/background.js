@@ -1,4 +1,4 @@
-const DEFAULT_RELAY = "https://chatgpt-handoff-relay.example.workers.dev";
+const DEFAULT_RELAY = "http://127.0.0.1:18083";
 
 async function settings() {
   const saved = await chrome.storage.local.get(["relayUrl", "relayToken"]);
