@@ -22291,25 +22291,68 @@ function renderChat() {
                         const result = msg.documentRevision.engine === "chatgpt-word-workspace-v1"
                             ? await window.ChatGPTWordWorkspace.applyRevision(msg.documentRevision)
                             : await window.DocumentRevision.applyWorkspace(msg.documentRevision);
-                        if (!result || result.applied !== true || Number(result.changedParts) < 1) {
+                        const skippedOperations = Array.isArray(result && result.skippedOperations)
+                            ? result.skippedOperations : [];
+                        if (!result || result.applied !== true ||
+                            (Number(result.changedParts) < 1 && skippedOperations.length === 0)) {
                             applyButton.disabled = true;
                             applyButton.textContent = "لم تُنفذ تغييرات في المستند";
                             applyButton.title = "لم تُرجع Word أي تغييرات فعلية؛ لم تُسجل الرسالة بوصفها مطبقة.";
                             return;
                         }
+                        if (Number(result.changedParts) < 1 && skippedOperations.length) {
+                            applyButton.disabled = false;
+                            applyButton.textContent = "تعذرت فقرات محددة؛ أعد المحاولة بعد مراجعتها";
+                            applyButton.title = skippedOperations.map(item =>
+                                String(item.paragraphId || "فقرة") + ": " + String(item.reason || "تعذر التطبيق")
+                            ).join("\n");
+                            return;
+                        }
                         msg.documentRevision.applied = true;
                         msg.documentRevision.appliedParts = Number(result.changedParts) || 0;
                         msg.documentRevision.appliedNotes = Number(result.appliedNotes) || 0;
+                        msg.documentRevision.skippedOperations = skippedOperations;
                         saveChat(currentChat);
-                        applyButton.textContent = "تم تطبيق التعديلات";
+                        applyButton.textContent = skippedOperations.length
+                            ? "طُبقت التعديلات مع تجاوز " + skippedOperations.length + " فقرة"
+                            : "تم تطبيق التعديلات";
                         applyButton.title = msg.documentRevision.mode === "structure"
                             ? "أكد Word تطبيق تنظيم وتحرير الفقرات: إضافة " +
                                 (Number(result.insertedParagraphs) || 0) + "، حذف " +
                                 (Number(result.deletedParagraphs) || 0) + "، نقل " +
                                 (Number(result.movedParagraphs) || 0) + "، إعادة صياغة " +
-                                (Number(result.rewrittenParagraphs) || 0) + "."
+                                (Number(result.rewrittenParagraphs) || 0) + "." +
+                                (skippedOperations.length ? "\nتجاوز: " + skippedOperations.map(item =>
+                                    String(item.paragraphId || "فقرة") + " — " + String(item.reason || "تعذر التطبيق")
+                                ).join("؛ ") : "")
                             : "أكد Word تطبيق " + result.changedParts +
-                                " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها.";
+                                " تغييرًا مع تتبع التعديلات في الحواشي عند وجودها." +
+                                (skippedOperations.length ? "\nتجاوز: " + skippedOperations.map(item =>
+                                    String(item.paragraphId || "فقرة") + " — " + String(item.reason || "تعذر التطبيق")
+                                ).join("؛ ") : "");
+                        if (skippedOperations.length) {
+                            let skippedNotice = div.querySelector(".document-revision-apply-skip-notice");
+                            if (!skippedNotice) {
+                                skippedNotice = document.createElement("div");
+                                skippedNotice.className = "document-revision-apply-skip-notice";
+                                skippedNotice.setAttribute("role", "status");
+                                skippedNotice.style.marginTop = "8px";
+                                skippedNotice.style.padding = "8px";
+                                skippedNotice.style.border = "1px solid #FEDF89";
+                                skippedNotice.style.borderRadius = "7px";
+                                skippedNotice.style.background = "rgba(220, 170, 20, 0.08)";
+                                skippedNotice.style.color = "#7A4D00";
+                                skippedNotice.style.fontSize = "12px";
+                                skippedNotice.style.lineHeight = "1.6";
+                                skippedNotice.style.whiteSpace = "pre-wrap";
+                                div.appendChild(skippedNotice);
+                            }
+                            skippedNotice.textContent = "طُبقت بقية التعديلات، وأُبقيت هذه الفقرات دون تغيير:" +
+                                "\n" + skippedOperations.map(item =>
+                                    String(item.paragraphId || "فقرة") + " — " +
+                                    String(item.reason || "تعذر تثبيت النص في Word")
+                                ).join("\n");
+                        }
                     } catch (error) {
                         const details = [];
                         const message = String(error && error.message || error || "تعذر تطبيق التعديلات");
