@@ -44,3 +44,12 @@ CREATE TABLE IF NOT EXISTS chatgpt_handoff_attachment_chunks (
   chunk_text TEXT NOT NULL,
   PRIMARY KEY (job_id, chunk_index)
 );
+
+CREATE TABLE IF NOT EXISTS chatgpt_handoff_readiness (
+  id TEXT PRIMARY KEY,
+  word_chat_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  confirmed_at INTEGER NOT NULL DEFAULT 0,
+  consumed_at INTEGER NOT NULL DEFAULT 0
+);
