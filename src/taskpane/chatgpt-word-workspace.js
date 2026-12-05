@@ -1425,12 +1425,57 @@
     const i = candidates[0];
     const residual = layout.items[i];
     if (!residual || typeof residual.delete !== "function") return layout;
-    if (layout.texts[i] === "" && !await isPlainEmptyParagraph(context, residual)) return layout;
+    if (layout.texts[i] === "" &&
+        (layout.texts[i - 1] === "" || layout.texts[i + 1] === "" ||
+          !await isPlainEmptyParagraph(context, residual))) return layout;
     // The marker was generated solely for this operation. An empty
     // residual must be unique and contain no nontext Word elements.
     residual.delete();
     await context.sync();
     return readLiveLayout(context, body);
+  }
+
+  async function reconcileNativeGap(context, body, layout, before, position, entries, anchorIndex, location) {
+    // At this point only the native insertParagraph calls for this gap have
+    // run. Repair a partially executed or reordered batch only if all
+    // paragraphs outside this gap are still exactly as expected and the
+    // inserted entries are a subset of those requested.
+    const delta = layout.texts.length - before.length;
+    const planned = entries.map(entry => entry.text);
+    if (delta < 0 || delta > planned.length ||
+        layoutDifference(layout.texts.slice(0, position), before.slice(0, position)) ||
+        layoutDifference(layout.texts.slice(position + delta), before.slice(position))) return layout;
+    const available = new Map();
+    planned.forEach(value => available.set(value, (available.get(value) || 0) + 1));
+    for (const value of layout.texts.slice(position, position + delta)) {
+      if (!available.get(value)) return layout;
+      available.set(value, available.get(value) - 1);
+    }
+    let rewritten = false;
+    for (let i = 0; i < delta; i++) {
+      if (layout.texts[position + i] === planned[i]) continue;
+      replaceParagraphText(layout.items[position + i], planned[i]);
+      rewritten = true;
+    }
+    let expected = before.slice();
+    expected.splice(position, 0, ...planned.slice(0, delta));
+    if (rewritten) {
+      await context.sync();
+      layout = await readLiveLayout(context, body);
+      if (layoutDifference(layout.texts, expected)) return layout;
+    }
+    // Complete missing entries using a fresh anchor after each insertion.
+    // Append within the gap, never over the content of an original.
+    for (let i = delta; i < planned.length; i++) {
+      const index = location === "Before" ? anchorIndex + i :
+        i === 0 ? anchorIndex : position + i - 1;
+      layout.items[index].insertParagraph(planned[i], location);
+      expected.splice(position + i, 0, planned[i]);
+      await context.sync();
+      layout = await readLiveLayout(context, body);
+      if (layoutDifference(layout.texts, expected)) return layout;
+    }
+    return layout;
   }
 
   async function fillMoveSlot(context, body, layout, stagedTexts, index, marker, item, markup) {
@@ -1668,26 +1713,14 @@
           ordered.forEach(entry => layout.items[anchorIndex].insertParagraph(entry.text, gap.location));
           await context.sync();
           layout = await readLiveLayout(context, body);
-          if (layoutDifference(layout.texts, after) && !layoutDifference(layout.texts, before)) {
-            // If the host did not execute the batch at all, retry via fresh
-            // paragraph references, one insertion at a time.
-            for (const entry of ordered) {
-              const singleIndex = gap.location === "After" ? anchorIndex :
-                anchorIndex + (current.length - before.length);
-              layout.items[singleIndex].insertParagraph(entry.text, gap.location);
-              current.splice(gap.location === "After" ? singleIndex + 1 : singleIndex, 0, entry);
-              await context.sync();
-              layout = await readLiveLayout(context, body);
-              const singleIssue = layoutDifference(layout.texts, current.map(p => p.text));
-              if (singleIssue) error("تعذر إدراج الفقرة " + entry.id +
-                "؛ لم تُحذف الفقرات الأصلية. " + singleIssue);
-            }
-          } else {
-            issue = layoutDifference(layout.texts, after);
-            if (issue) error("لم يطابق إنشاء مواضع الفقرات المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
-              issue + " افحص المستند قبل المتابعة.");
-            current.splice(position, 0, ...entries);
+          if (layoutDifference(layout.texts, after)) {
+            layout = await reconcileNativeGap(context, body, layout, before, position,
+              entries, anchorIndex, gap.location);
           }
+          issue = layoutDifference(layout.texts, after);
+          if (issue) error("لم يطابق إنشاء مواضع الفقرات المرحلة المتوقعة؛ لم تُحذف الفقرات الأصلية. " +
+            issue + " افحص المستند قبل المتابعة.");
+          current.splice(position, 0, ...entries);
           changedParts += entries.length;
         }
         issue = layoutDifference(layout.texts, slotTexts);
