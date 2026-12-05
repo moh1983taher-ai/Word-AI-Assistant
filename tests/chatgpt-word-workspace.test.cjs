@@ -1633,8 +1633,151 @@ async function testNativeTextMessagePartitioning() {
   assert.deepEqual(workspace.textContextMessages(prompt, { ...delivery, delivery: "reused" }), [prompt]);
 }
 
+async function testOmittedParagraphsAndConflictRecovery() {
+  const state = { items: [] };
+  state.items = Array.from({ length: 88 }, (_, i) =>
+    makeApplyParagraph("فقرة " + (i + 1), state,
+      i === 55 ? '<w:r><w:footnoteReference w:id="7"/></w:r>' : ""));
+  const retained = state.items[55];
+  const selection = { text: "", paragraphs: collection([]), load() { return this; } };
+  const body = {
+    get paragraphs() {
+      return {
+        get items() { return state.items; },
+        track() { return this; },
+        load() { return this; }
+      };
+    },
+    getRange() {
+      return {
+        get text() { return state.items.map(p => p.text).join("\r") + "\r"; },
+        load() { return this; }
+      };
+    }
+  };
+  global.Office = { context: { requirements: { isSetSupported: () => true } } };
+  global.Word = { run: async callback => callback({
+    document: { body, getSelection: () => selection },
+    sync: async () => {}
+  }) };
+  try {
+    const captured = await workspace.capture({ scope: "document" });
+    const ctx = await workspace.buildDocumentContext(captured);
+    const omittedId = "p00056";
+    const deletedIds = [32, 33, 35, 37, 50, 55, 57, 88].map(n => "p" + String(n).padStart(5, "0"));
+    const submitted = {
+      status: "ready", versionId: ctx.versionId,
+      paragraphs: captured.paragraphs
+        .filter(p => p.id !== omittedId && !deletedIds.includes(p.id))
+        .map(p => p.id === "p00007" ? { paragraphId: p.id, text: "نص محرر" } : { paragraphId: p.id })
+        .concat(Array.from({ length: 38 }, (_, i) => ({ newParagraphId: "new-" + (i + 1), text: "إضافة " + (i + 1) }))),
+      deletedParagraphIds: deletedIds
+    };
+    const plan = workspace.validatePlan(JSON.stringify(submitted), captured);
+    assert.deepEqual(plan.retainedOmittedParagraphIds, [omittedId]);
+    assert.equal(plan.paragraphs.length, 118);
+    assert.equal(plan.insertedParagraphCount, 38);
+    assert.equal(plan.deletedParagraphCount, 8);
+    assert.equal(plan.movedParagraphCount, 0);
+    assert.equal(plan.textChangedParagraphCount, 1);
+    const restoredIndex = plan.paragraphs.findIndex(p => p.paragraphId === omittedId);
+    assert.equal(plan.paragraphs[restoredIndex - 1].paragraphId, "p00054");
+    assert.equal(plan.paragraphs[restoredIndex + 1].paragraphId, "p00058");
+    assert.equal(plan.paragraphs[restoredIndex].text, "فقرة 56");
+    assert.equal(plan.editWarnings.some(warning => warning.paragraphId === omittedId), false);
+    const conversationUrl = "https://chatgpt.com/c/omission-test";
+    let requests = [];
+    global.ChatGPTWordBridge = {
+      preparePrompt: async (prompt, options) => {
+        requests.push({ prompt, options });
+        return { answer: JSON.stringify(submitted), conversationUrl };
+      }
+    };
+    const prepared = await workspace.prepareRevision("حرر المستند أكاديميًا.", captured,
+      { wordChatId: "omission-test" });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(prepared.documentRevision.retainedOmittedParagraphIds, [omittedId]);
+    assert.match(prepared.answer, /فقرات لم يحدد ChatGPT مصيرها.*p00056/);
+    const direct = await workspace.prepareRevisionFromAnswer("حرر المستند.", captured,
+      JSON.stringify(submitted), ctx.versionId, { wordChatId: "omission-test", conversationUrl });
+    assert.equal(requests.length, 1, "Omissions must not cause another ChatGPT request");
+    assert.deepEqual(direct.documentRevision.workspace.finalParagraphs, prepared.documentRevision.workspace.finalParagraphs);
+    const applied = await workspace.applyRevision(prepared.documentRevision);
+    assert.equal(applied.applied, true);
+    assert.equal(state.items.length, 118);
+    assert.equal(state.items[restoredIndex], retained, "Retain the original Word paragraph, not a copied one");
+    assert.equal(retained.text, "فقرة 56");
+    assert.deepEqual(state.items.map(p => p.text), plan.paragraphs.map(p => p.text));
+
+    // Explicit reordering always wins; omitted paragraphs remain anchored
+    // to the stable source sequence, including omissions at either boundary.
+    const short = { ...captured, paragraphs: captured.paragraphs.slice(0, 7) };
+    const moved = workspace.validatePlan(JSON.stringify({
+      status: "ready",
+      paragraphs: [{ paragraphId: "p00006" }, { newParagraphId: "new-a", text: "إضافة" },
+        { paragraphId: "p00002", text: "تعديل" }, { paragraphId: "p00004" }],
+      deletedParagraphIds: ["p00003"]
+    }), short);
+    assert.deepEqual(moved.paragraphs.filter(p => !moved.retainedOmittedParagraphIds.includes(p.paragraphId))
+      .map(p => p.paragraphId || p.newParagraphId), ["p00006", "new-a", "p00002", "p00004"]);
+    assert.deepEqual(moved.retainedOmittedParagraphIds, ["p00001", "p00005", "p00007"]);
+    assert.ok(moved.retainedOmittedParagraphIds.every(id => !moved.movedParagraphIds.includes(id)));
+    const newOnly = workspace.validatePlan(JSON.stringify({
+      status: "ready", paragraphs: [{ newParagraphId: "new-a", text: "إضافة" }],
+      deletedParagraphIds: ["p00003"]
+    }), short);
+    assert.deepEqual(newOnly.paragraphs.map(p => p.paragraphId || p.newParagraphId),
+      ["p00001", "p00002", "p00004", "p00005", "p00006", "p00007", "new-a"]);
+    const sparse = workspace.validatePlan(JSON.stringify({
+      status: "ready", paragraphs: [{ paragraphId: "p00002", text: "تعديل" }], deletedParagraphIds: []
+    }), short);
+    assert.equal(sparse.structureChanged, false);
+    assert.equal(sparse.textChangedParagraphCount, 1);
+
+    // Contradictory directions must be resolved by ChatGPT, not by guessing.
+    const conflict = { ...submitted, deletedParagraphIds: deletedIds.concat(["p00007"]) };
+    requests = [];
+    global.ChatGPTWordBridge.preparePrompt = async (prompt, options) => {
+      requests.push({ prompt, options });
+      return { answer: JSON.stringify(requests.length === 1 ? conflict : submitted), conversationUrl };
+    };
+    const recovered = await workspace.prepareRevision("حرر المستند.", captured, { wordChatId: "conflict-test" });
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].prompt, /تعارض.*p00007/);
+    assert.ok(!requests[1].prompt.includes("<WORD_DOCUMENT_CONTEXT>"));
+    assert.deepEqual(recovered.documentRevision.retainedOmittedParagraphIds, [omittedId]);
+    requests = [];
+    global.ChatGPTWordBridge.preparePrompt = async (prompt, options) => {
+      requests.push({ prompt, options });
+      return { answer: JSON.stringify(submitted), conversationUrl };
+    };
+    await workspace.prepareRevisionFromAnswer("حرر المستند.", captured, JSON.stringify(conflict), ctx.versionId,
+      { wordChatId: "conflict-test", conversationUrl });
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].prompt, /p00007/);
+    global.ChatGPTWordBridge.preparePrompt = async () => ({
+      answer: JSON.stringify(submitted), conversationUrl: "https://chatgpt.com/c/wrong"
+    });
+    await assert.rejects(() => workspace.prepareRevisionFromAnswer("حرر المستند.", captured,
+      JSON.stringify(conflict), ctx.versionId, { wordChatId: "conflict-test", conversationUrl }), /تغيرت المحادثة/);
+    global.ChatGPTWordBridge.preparePrompt = async () => ({
+      answer: JSON.stringify({ ...submitted, versionId: "wrong-version" }), conversationUrl
+    });
+    await assert.rejects(() => workspace.prepareRevisionFromAnswer("حرر المستند.", captured,
+      JSON.stringify(conflict), ctx.versionId, { wordChatId: "conflict-test", conversationUrl }), /لا تطابق نسخة المستند/);
+    global.ChatGPTWordBridge.preparePrompt = async () => ({ answer: JSON.stringify(conflict), conversationUrl });
+    await assert.rejects(() => workspace.prepareRevisionFromAnswer("حرر المستند.", captured,
+      JSON.stringify(conflict), ctx.versionId, { wordChatId: "conflict-test", conversationUrl }), /تكرر معرّف الفقرة/);
+  } finally {
+    delete global.Word;
+    delete global.Office;
+    delete global.ChatGPTWordBridge;
+  }
+}
+
 async function main() {
   await testNativeTextMessagePartitioning();
+  await testOmittedParagraphsAndConflictRecovery();
   await testStructuralApplyVerifiesLayoutBeforeRemoval();
   await testRetainedTerminalEmptyParagraph();
   await testEditorialAdvisoriesAllowChanges();
