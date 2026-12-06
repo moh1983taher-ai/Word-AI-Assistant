@@ -613,9 +613,7 @@
       let good = true;
       for (let n = 0; n < selected.length; n++) {
         if (all[start + n].text !== selected[n].text ||
-            Number(all[start + n].tableNestingLevel || 0) !== Number(selected[n].tableNestingLevel || 0) ||
-            (all[start + n].ooxml && selected[n].ooxml &&
-             all[start + n].ooxml !== selected[n].ooxml)) {
+            Number(all[start + n].tableNestingLevel || 0) !== Number(selected[n].tableNestingLevel || 0)) {
           good = false; break;
         }
       }
