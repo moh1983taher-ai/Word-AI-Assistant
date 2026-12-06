@@ -22314,7 +22314,7 @@ function renderChat() {
                         msg.documentRevision.skippedOperations = skippedOperations;
                         saveChat(currentChat);
                         applyButton.textContent = skippedOperations.length
-                            ? "طُبقت التعديلات مع تجاوز " + skippedOperations.length + " فقرة"
+                            ? "طُبقت التعديلات مع تعثر " + skippedOperations.length + " عملية"
                             : "تم تطبيق التعديلات";
                         applyButton.title = msg.documentRevision.mode === "structure"
                             ? "أكد Word تطبيق تنظيم وتحرير الفقرات: إضافة " +
@@ -22347,7 +22347,7 @@ function renderChat() {
                                 skippedNotice.style.whiteSpace = "pre-wrap";
                                 div.appendChild(skippedNotice);
                             }
-                            skippedNotice.textContent = "طُبقت بقية التعديلات، وأُبقيت هذه الفقرات دون تغيير:" +
+                            skippedNotice.textContent = "طُبقت التعديلات الممكنة، وتعذرت العمليات التالية:" +
                                 "\n" + skippedOperations.map(item =>
                                     String(item.paragraphId || "فقرة") + " — " +
                                     String(item.reason || "تعذر تثبيت النص في Word")
