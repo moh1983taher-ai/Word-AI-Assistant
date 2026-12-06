@@ -1991,7 +1991,66 @@ async function testNativeInsertionExceptions() {
   }
 }
 
+async function testIsolatedDeleteAndTextExceptions() {
+  for (const mode of ["immediate", "sync-before", "sync-after"]) {
+    const state = { items: [], pending: [] };
+    const originals = ["أصل أول", "حذف ممكن", "حذف متعثر", "نص متعثر", "نص قابل للتحرير", ""]
+      .map(value => makeApplyParagraph(value, state));
+    state.items = originals.slice();
+    const failure = location => Object.assign(new Error("GeneralException"), {
+      code: "GeneralException", debugInfo: { errorLocation: location }
+    });
+    const del = originals[2].delete.bind(originals[2]);
+    originals[2].delete = () => {
+      if (mode === "immediate") throw failure("Paragraph.delete");
+      state.pending.push(() => {
+        if (mode === "sync-after") del();
+        throw failure("Paragraph.delete");
+      });
+    };
+    const get = originals[3].getRange.bind(originals[3]);
+    originals[3].getRange = location => {
+      const range = get(location);
+      range.insertText = () => {
+        if (mode === "immediate") throw failure("Range.insertText");
+        state.pending.push(() => { throw failure("Range.insertText"); });
+      };
+      return range;
+    };
+    const body = {
+      get paragraphs() { return { get items() { return state.items; }, track() { return this; }, load() { return this; } }; },
+      getRange() { return { get text() { return state.items.map(p => p.text).join("\r") + "\r"; }, load() { return this; } }; }
+    };
+    global.Office = { context: { requirements: { isSetSupported: () => true } } };
+    global.Word = { run: async callback => callback({
+      document: { body, getSelection: () => ({ text: "", paragraphs: collection([]), load() { return this; } }) },
+      async sync() { for (const command of state.pending.splice(0)) command(); }
+    }) };
+    try {
+      const captured = await workspace.capture({ scope: "document" });
+      global.ChatGPTWordBridge = { preparePrompt: async () => ({ answer: JSON.stringify({
+        status: "ready", paragraphs: [
+          { paragraphId: "p00001" },
+          { paragraphId: "p00004", text: "تعديل متعثر" },
+          { paragraphId: "p00005", text: "تعديل ناجح" },
+          { paragraphId: "p00006" }
+        ], deletedParagraphIds: ["p00002", "p00003"]
+      }) }) };
+      const prepared = await workspace.prepareRevision("حرر واحذف", captured, { wordChatId: "isolated-" + mode });
+      const result = await workspace.applyRevision(prepared.documentRevision);
+      assert.equal(result.deletedParagraphs, mode === "sync-after" ? 2 : 1);
+      assert.equal(result.rewrittenParagraphs, 1);
+      assert.deepEqual(state.items.map(p => p.text), ["أصل أول",
+        ...(mode === "sync-after" ? [] : ["حذف متعثر"]), "نص متعثر", "تعديل ناجح", ""]);
+      assert.equal(originals[4].currentFontColor, "#FF0000");
+      assert.equal(originals[3].currentFontColor, "#202020");
+      assert.equal(result.skippedOperations.length, mode === "sync-after" ? 1 : 2);
+    } finally { delete global.Word; delete global.Office; delete global.ChatGPTWordBridge; }
+  }
+}
+
 async function main() {
+  await testIsolatedDeleteAndTextExceptions();
   await testNativeTextMessagePartitioning();
   await testOmittedParagraphsAndConflictRecovery();
   await testStructuralApplyVerifiesLayoutBeforeRemoval();

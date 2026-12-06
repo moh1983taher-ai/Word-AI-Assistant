@@ -48,10 +48,14 @@
           actual = text(paragraph.text);
           if (actual === desired) return { applied: true, actual: actual };
         } catch (_) {
-          // Keep the last confirmed text and try once more with a fresh range.
+          // Without a confirmed read, retrying could target an invalid range.
+          throw new Error("تعذر التحقق من النص بعد محاولة التعديل: " +
+            String(lastError.message || lastError));
         }
       }
-      if (actual !== original) break;
+      if (actual !== original) {
+        error("تغير نص الفقرة بصورة غير متوقعة؛ تعذر التحقق من سلامة التطبيق.");
+      }
     }
     return { applied: false, actual: actual, error: lastError };
   }
@@ -1651,6 +1655,23 @@
     const skippedOperations = [];
     const appliedTextParagraphIds = new Set();
     const pendingMoveMarkers = new Set();
+    let actualInserted = 0, actualDeleted = 0, actualMoved = 0;
+    function reportSkip(id, operation, failure, preservedText) {
+      const debug = failure && failure.debugInfo || {};
+      skippedOperations.push({ paragraphId: id, operation,
+        reason: operation + ": " + String(failure && (failure.message || failure.code) || "تعذر التطبيق") +
+          (debug.errorLocation ? " (" + debug.errorLocation + ")" : ""),
+        preservedText });
+    }
+    async function colorVerified(paragraph, id, context) {
+      try {
+        setParagraphContentColor(paragraph, REVISION_TEXT_COLOR);
+        await context.sync();
+      } catch (failure) {
+        reportSkip(id, "تلوين النص المعدل", failure);
+      }
+    }
+
 
     try {
       await Word.run(async context => {
@@ -1689,31 +1710,26 @@
             }
           });
           if (!updates.length) error("لا توجد تغييرات جديدة لإدراجها.");
-          const appliedUpdates = [];
+          const expected = documentSnapshot.map(p => p.text);
+          let layout = await readLiveLayout(context, body);
           for (const update of updates) {
+            const index = start + source.findIndex(p => p.id === update.paragraphId);
             mutationStarted = true;
             const outcome = await replaceParagraphTextWithFallback(
-              context, update.paragraph, update.source.text, update.expectedText
+              context, layout.items[index], update.source.text, update.expectedText
             );
+            expected[index] = outcome.actual;
+            layout = await readLiveLayout(context, body);
+            if (layoutDifference(layout.texts, expected)) error("تعذر التحقق من سلامة الفقرات بعد التعديل.");
             if (outcome.applied) {
-              appliedUpdates.push(update);
               appliedTextParagraphIds.add(update.paragraphId);
               changedParts += 1;
+              await colorVerified(layout.items[index], update.paragraphId, context);
+              layout = await readLiveLayout(context, body);
+              if (layoutDifference(layout.texts, expected)) error("تعذر التحقق من سلامة الفقرات بعد التلوين.");
             } else {
-              skippedOperations.push({ paragraphId: update.paragraphId,
-                reason: String(outcome.error && outcome.error.message || "تعذر تثبيت النص في Word"),
-                preservedText: outcome.actual });
+              reportSkip(update.paragraphId, "إعادة صياغة", outcome.error, outcome.actual);
             }
-          }
-          try {
-            appliedUpdates.forEach(item => setParagraphContentColor(item.paragraph, REVISION_TEXT_COLOR));
-            if (appliedUpdates.length) await context.sync();
-          } catch (formatError) {
-            const failure = new Error("طُبقت إعادة الصياغة، لكن تعذر تلوين النص المعدّل بالأحمر: " +
-              String(formatError && formatError.message || formatError));
-            failure.partialApply = true;
-            failure.changedParts = changedParts;
-            throw failure;
           }
           return;
         }
@@ -1885,6 +1901,10 @@
             context, layout.items[change.index], entry.text, change.text
           );
           expectedRewritten[change.index] = outcome.actual;
+          layout = await readLiveLayout(context, body);
+          if (layoutDifference(layout.texts, expectedRewritten)) {
+            error("لم يطابق المستند المرحلة التي تسبق حذف الأصول؛ لم تُحذف الفقرات الأصلية.");
+          }
           if (outcome.applied) {
             if (entry.original) changedParts += 1;
             const paragraphId = entry.original ? entry.id :
@@ -1893,17 +1913,7 @@
           } else {
             const paragraphId = entry.original ? entry.id :
               (entry.item && entry.item.paragraphId) || entry.id;
-            skippedOperations.push({ paragraphId: paragraphId,
-              reason: String(outcome.error && outcome.error.message || "تعذر تثبيت النص في Word"),
-              preservedText: outcome.actual });
-            const finalIndex = final.findIndex(item =>
-              item.paragraphId === paragraphId || item.newParagraphId === entry.id);
-            if (finalIndex >= 0) {
-              const finalItem = final[finalIndex];
-              const documentIndex = start + finalIndex;
-              expectedDocumentTexts[documentIndex] = outcome.actual;
-              finalItem.text = outcome.actual;
-            }
+            reportSkip(paragraphId, "إعادة صياغة", outcome.error, outcome.actual);
           }
         }
         layout = await readLiveLayout(context, body);
@@ -1916,72 +1926,86 @@
         // Deletions are resolved against the verified staged layout, not
         // stale pre-insertion proxies. Work backwards so earlier positions
         // do not shift when later originals are removed.
-        const removalIndexes = [];
-        staged.forEach((entry, index) => {
-          if (entry.original && entry.sourceIndex >= start &&
-              entry.sourceIndex < start + count && originalIdsToRemove.has(entry.id)) {
-            removalIndexes.push(index);
-          }
-        });
-        removalIndexes.reverse();
-        if (removalIndexes.length) {
-          if (!removalIndexes.every(index => typeof layout.items[index].delete === "function")) {
-            error("تعذر الوصول إلى الفقرات الأصلية في المرحلة الموثقة؛ لم تُحذف.");
-          }
-          mutationStarted = true;
-          removalIndexes.forEach(index => {
-            layout.items[index].delete();
-            changedParts += 1;
-          });
-          await context.sync();
-        }
-        if (!changedParts) error("لا توجد تغييرات جديدة لإدراجها.");
-
-        layout = await readLiveLayout(context, body);
-        issue = layoutDifference(layout.texts, expectedDocumentTexts);
-        // Word may retain an empty final paragraph after deleting the last
-        // original paragraph. It is not a textual discrepancy when every
-        // planned paragraph is present, in order, and exactly matches.
-        // Leave the terminal marker alone rather than attempting to delete
-        // it again. Do not ignore empty paragraphs in the middle, extra
-        // nonempty paragraphs, multiple extra blanks, or textual changes.
-        // All pre-deletion layout checks remain strict.
-        terminalEmptyParagraphRetained = Boolean(issue &&
-          layout.texts.length === expectedDocumentTexts.length + 1 &&
-          layout.texts[layout.texts.length - 1] === "" &&
-          expectedDocumentTexts.every((value, index) => layout.texts[index] === value));
-        if (issue && !terminalEmptyParagraphRetained) {
-          error("لم يطابق المستند الناتج خطة المعاينة كاملة. " + issue +
-            " تحقق من المستند قبل أي محاولة أخرى.");
-        }
-        const verifyItems = layout.items;
-
-        // Mark only genuinely new or rewritten paragraph contents in red.
-        // Unchanged paragraphs retain their original formatting, including
-        // paragraphs moved through OOXML.
-        const changedFinalIndexes = [];
-        final.forEach((item, index) => {
-          const original = item.isNew ? null : sourceById.get(item.paragraphId).data;
-          if (item.isNew || (original && item.text !== original.text &&
-              appliedTextParagraphIds.has(item.paragraphId))) {
-            changedFinalIndexes.push(index);
-          }
-        });
-        if (changedFinalIndexes.length) {
+        const verified = staged.map((entry, index) => ({ ...entry, text: expectedRewritten[index] }));
+        // An individual delete may fail before OR after Word commits it.
+        // Re-read the entire layout and only advance the identity ledger
+        // when the exact expected change is observed.
+        async function removeAt(index) {
+          const before = verified.map(entry => entry.text);
+          const after = before.filter((_, i) => i !== index);
+          let failure;
           try {
-            changedFinalIndexes.forEach(index => {
-              const paragraph = verifyItems[start + index];
-              setParagraphContentColor(paragraph, REVISION_TEXT_COLOR);
-            });
+            layout.items[index].delete();
             await context.sync();
-          } catch (formatError) {
-            const failure = new Error("اكتمل إدراج النصوص والتحقق منها، لكن تعذر تلوين النصوص الجديدة أو المعاد صياغتها بالأحمر: " +
-              String(formatError && formatError.message || formatError));
-            failure.partialApply = true;
-            failure.changedParts = changedParts;
-            throw failure;
+          } catch (err) { failure = err; }
+          layout = await readLiveLayout(context, body);
+          if (!layoutDifference(layout.texts, after)) {
+            verified.splice(index, 1);
+            return { done: true };
+          }
+          if (!layoutDifference(layout.texts, before)) {
+            if (index === before.length - 1 && before[index] === "") {
+              terminalEmptyParagraphRetained = true;
+            }
+            return { done: false, failure: failure || new Error("أبقى Word الفقرة في موضعها") };
+          }
+          if (index === before.length - 1 && layout.texts.length === after.length + 1 &&
+              layout.texts[after.length] === "" &&
+              after.every((value, i) => layout.texts[i] === value)) {
+            verified.splice(index, 1);
+            verified.push({ id: "__terminal__", original: true, text: "" });
+            terminalEmptyParagraphRetained = true;
+            return { done: true };
+          }
+          error("لم يطابق المستند الناتج خطة المعاينة كاملة. " +
+            layoutDifference(layout.texts, after));
+        }
+
+        for (const id of staged.filter(entry => entry.original && entry.sourceIndex >= start &&
+          entry.sourceIndex < start + count && originalIdsToRemove.has(entry.id)).map(entry => entry.id).reverse()) {
+          const index = verified.findIndex(entry => entry.original && entry.id === id);
+          const moving = movedIds.has(id);
+          // If a move's rewritten copy failed, do not discard its source.
+          const rewriteFailed = moving && skippedOperations.some(item => item.paragraphId === id);
+          mutationStarted = true;
+          const outcome = rewriteFailed ? { done: false, failure: new Error("تعذر تحرير النسخة المنقولة") } :
+            await removeAt(index);
+          if (outcome.done) {
+            if (moving) actualMoved++;
+            else actualDeleted++;
+            changedParts++;
+          } else {
+            reportSkip(id, moving ? "نقل" : "حذف", outcome.failure, verified[index].text);
+            if (moving) {
+              const copyIndex = verified.findIndex(entry => !entry.original && entry.id === id);
+              if (copyIndex >= 0) {
+                const cleanup = await removeAt(copyIndex);
+                if (cleanup.done) {
+                  changedParts--;
+                  appliedTextParagraphIds.delete(id);
+                } else {
+                  reportSkip(id, "إزالة نسخة النقل الزائدة", cleanup.failure);
+                }
+              }
+            }
           }
         }
+        actualInserted = verified.filter(entry => !entry.original && entry.item.isNew).length;
+        // Derive positions from the observed ledger, never from the ideal
+        // plan: a skipped deletion shifts every subsequent paragraph.
+        for (let index = 0; index < verified.length; index++) {
+          const entry = verified[index];
+          const original = sourceById.get(entry.id);
+          const changed = !entry.original && entry.item.isNew ||
+            original && entry.text !== original.data.text && appliedTextParagraphIds.has(entry.id);
+          if (!changed) continue;
+          await colorVerified(layout.items[index], entry.id, context);
+          layout = await readLiveLayout(context, body);
+          if (layoutDifference(layout.texts, verified.map(item => item.text))) {
+            error("تعذر التحقق من سلامة المستند بعد تلوين التعديلات.");
+          }
+        }
+
       });
     } catch (failure) {
       if (mutationStarted && pendingMoveMarkers.size) {
@@ -2004,9 +2028,9 @@
       changedParts: changedParts,
       skippedOperations: skippedOperations,
       terminalEmptyParagraphRetained,
-      insertedParagraphs: Number(revision.insertedParagraphCount) || 0,
-      deletedParagraphs: Number(revision.deletedParagraphCount) || 0,
-      movedParagraphs: Number(revision.movedParagraphCount) || 0,
+      insertedParagraphs: actualInserted,
+      deletedParagraphs: actualDeleted,
+      movedParagraphs: actualMoved,
       rewrittenParagraphs: appliedTextParagraphIds.size
     };
   }
