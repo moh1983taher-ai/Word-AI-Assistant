@@ -204,7 +204,7 @@
         bubbles: true, cancelable: true, composed: true, clipboardData: clipboard
       });
       const handled = !element.dispatchEvent(event) || event.defaultPrevented;
-      if (await waitForCondition(inspect, handled ? 30000 : 2500)) return result;
+      if (await waitForCondition(inspect, handled ? 120000 : 2500)) return result;
       const current = findComposer() || (element.isConnected !== false ? element : null);
       // Do not insert again after a handled paste or partial insertion.
       if (handled || !current || composerDraft(current) ||
@@ -214,7 +214,7 @@
       element = current;
     }
     insertComposerText(element, prompt);
-    if (await waitForCondition(inspect, 30000)) return result;
+    if (await waitForCondition(inspect, 120000)) return result;
     throw new Error("لم يؤكد ChatGPT إدراج الرسالة كاملة أو تحويل النص تلقائيًا؛ لم يُرسل الطلب.");
   }
 
@@ -1407,21 +1407,38 @@
       });
       if (!ready.ready) throw new Error("لم يؤكد العامل السحابي تجهيز الطلب.");
 
-      if (attachment && !await waitForCondition(
-        () => attachedFileReady(composer, attachment.fileName), 10000
-      )) throw new Error("تغيرت حالة المرفق قبل الإرسال؛ لم يُرسل الطلب.");
-      composer = findComposer() || composer;
-      const sendButton = await waitForSendButton(composer, 10000);
-      const liveComposer = findComposer() || composer;
-      const liveDraft = normalizedMessage(composerDraft(liveComposer));
-      if (insertion.mode === "native_text") {
-        const labels = composerTextAttachmentLabels(liveComposer);
-        if (liveDraft !== insertion.draft || !insertion.labels.some(label => labels.includes(label)) ||
-            !nativeTextReady(liveComposer, new Set())) {
-          throw new Error("تغيرت حالة النص الملصق قبل الإرسال؛ لم يُرسل الطلب.");
+      // Wait for the live editor, attachment and enabled send control together.
+      // React can replace any of them while converting a long paste.
+      let sendButton = null;
+      let stableSince = 0;
+      const readyToSend = await waitForCondition(() => {
+        const liveComposer = findComposer();
+        const liveDraft = liveComposer && normalizedMessage(composerDraft(liveComposer));
+        let valid = Boolean(liveComposer);
+        if (valid && insertion.mode === "native_text") {
+          const labels = composerTextAttachmentLabels(liveComposer);
+          valid = liveDraft === insertion.draft &&
+            insertion.labels.some(label => labels.includes(label)) &&
+            Boolean(nativeTextReady(liveComposer, new Set()));
+        } else if (valid) {
+          valid = liveDraft === normalizedMessage(prompt);
         }
-      } else if (liveDraft !== normalizedMessage(prompt)) {
-        throw new Error("تغير نص السؤال في مربع ChatGPT قبل الإرسال؛ لم أرسل طلبًا مختلفًا.");
+        if (valid && attachment) valid = attachedFileReady(liveComposer, attachment.fileName);
+        const candidate = valid ? findSendButton(liveComposer) : null;
+        if (!candidate || candidate.isConnected === false) {
+          sendButton = null;
+          stableSince = 0;
+          return false;
+        }
+        if (candidate !== sendButton) {
+          sendButton = candidate;
+          stableSince = Date.now();
+          return false;
+        }
+        return Date.now() - stableSince >= 750;
+      }, 120000);
+      if (!readyToSend || !sendButton || sendButton.isConnected === false) {
+        throw new Error("لم يستقر النص والمرفق وزر الإرسال خلال مهلة التجهيز؛ لم يُرسل الطلب.");
       }
       // For native pasted-text cards the displayed user bubble may omit the
       // payload. Match the newly created user turn rather than its hidden text.
