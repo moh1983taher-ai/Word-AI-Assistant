@@ -1154,6 +1154,30 @@
     }
   }
 
+  // Only protocol-shaped responses enter the strict plan validator.
+  // Ordinary analysis, including prose containing JSON examples, is a final answer.
+  function classifyRevisionReply(answer) {
+    const source = String(answer || "").trim();
+    const final = source.match(/^<FINAL>([\s\S]*?)<\/FINAL>\s*$/i);
+    if (final) return { final: true, answer: final[1].trim() };
+    const tick = String.fromCharCode(96).repeat(3);
+    const stripped = source.replace(new RegExp("^" + tick + "(?:json)?\\s*", "i"), "")
+      .replace(new RegExp("\\s*" + tick + "\\s*$"), "")
+      .replace(/^~~~(?:json)?\s*/i, "").replace(/\s*~~~\s*$/, "").trim();
+    const protocol = /(?:^|\n)[ \t]*\{\s*"(?:status|versionId|paragraphs|deletedParagraphIds)"\s*:/;
+    let data;
+    try { data = JSON.parse(stripped); } catch (_) {
+      if (protocol.test(stripped)) return { data: parseJson(source) };
+      return { final: true, answer: source };
+    }
+    if (data && data.type === "final" && typeof data.answer === "string") {
+      return { final: true, answer: data.answer };
+    }
+    if (data && (["ready", "clarify", "context_missing"].includes(String(data.status || "").toLowerCase()) ||
+        "paragraphs" in Object(data) || "deletedParagraphIds" in Object(data))) return { data };
+    return { final: true, answer: source };
+  }
+
   async function prepareRevision(instruction, captured, options) {
     const settings = options || {}, bridge = root.ChatGPTWordBridge;
     if (!captured || captured.engine !== ENGINE || !captured.paragraphs || !captured.paragraphs.length) {
@@ -1176,11 +1200,19 @@
     if (typeof TextEncoder !== "undefined" && new TextEncoder().encode(prompt).byteLength > 1990000) {
       error("تجاوزت رسالة مرجع سياق المستند الحد الآمن للوسيط.");
     }
-    if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT سياق المستند ويعد خطة تحرير موحدة..." });
+    if (typeof settings.onProgress === "function") settings.onProgress({ progress: "يراجع ChatGPT سياق المستند ويحدد الاستجابة المناسبة..." });
     let response = await sendContextPrompt(bridge, prompt, delivery, settings);
     let answer = String(response && response.answer || "").trim();
     if (!answer) error("لم يرجع ChatGPT خطة تحرير قابلة للتحقق.");
-    let responseData = parseJson(answer);
+    let classified = classifyRevisionReply(answer);
+    const finalOutcome = async () => {
+      if (typeof settings.onContextConfirmed === "function") {
+        await settings.onContextConfirmed(delivery, response);
+      }
+      return { ready: true, answer: classified.answer, documentRevision: null };
+    };
+    if (classified.final) return finalOutcome();
+    let responseData = classified.data;
     if (String(responseData.status || "").toLowerCase() === "context_missing") {
       if (delivery.delivery !== "reused" || typeof settings.onContextMissing !== "function") {
         error("لم يتمكن ChatGPT من قراءة سياق Word النصي؛ لم تُعتمد أي خطة.");
@@ -1189,7 +1221,9 @@
       response = await sendContextPrompt(bridge, delivery.prompt, delivery, settings);
       answer = String(response && response.answer || "").trim();
       if (!answer) error("لم يرجع ChatGPT خطة بعد إعادة إرسال سياق Word.");
-      responseData = parseJson(answer);
+      classified = classifyRevisionReply(answer);
+      if (classified.final) return finalOutcome();
+      responseData = classified.data;
       if (String(responseData.status || "").toLowerCase() === "context_missing") {
         error("أُعيد إرسال سياق Word نصيًا، لكن ChatGPT لم يتمكن من قراءته.");
       }
@@ -2041,7 +2075,7 @@
     buildReadResult: readResult,
     buildStructureResult: structureResult, prepareRevision: prepareRevision,
     prepareRevisionFromAnswer: prepareRevisionFromAnswer,
-    validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
+    classifyRevisionReply: classifyRevisionReply, validatePlan: validatePlan, rewriteParagraphOoxml: rewriteParagraphOoxml,
     buildParagraphInsertionPackage: buildParagraphInsertionPackage,
     applyRevision: applyRevision
   });
