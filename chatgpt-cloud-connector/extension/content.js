@@ -3,6 +3,9 @@
   if (window.__researchToolsChatGptHandoff) return;
   window.__researchToolsChatGptHandoff = true;
 
+  const CONNECTOR_BUILD = "2026.12.07.192";
+  console.info("Research Tools ChatGPT connector build", CONNECTOR_BUILD);
+
   const COMPOSER_SELECTORS = [
     "#prompt-textarea",
     '[data-testid="prompt-textarea"]',
@@ -736,7 +739,7 @@
     if (old) old.remove();
     const notice = document.createElement("div");
     notice.id = "research-tools-chatgpt-handoff-notice";
-    notice.textContent = message;
+    notice.textContent = message + " | " + CONNECTOR_BUILD;
     notice.dir = "rtl";
     notice.setAttribute("role", "status");
     notice.style.cssText =
@@ -783,6 +786,7 @@
       "white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;" +
       "padding:12px;border-radius:8px;font:13px/1.7 Segoe UI,Tahoma,sans-serif";
     details.textContent = [
+      "إصدار الموصل العامل: " + CONNECTOR_BUILD,
       "عناصر الإجابة المكتشفة: " + report.assistantCount,
       "العناصر المرئية: " + report.visibleAssistantCount,
       "محددات الواجهة: " + JSON.stringify(report.selectorCounts || {}),
@@ -879,7 +883,7 @@
     } finally {
       if (button) {
         button.disabled = false;
-        button.textContent = "اختبار التقاط الرد";
+        button.textContent = "اختبار التقاط الرد | " + CONNECTOR_BUILD;
       }
     }
   }
@@ -889,7 +893,7 @@
     const button = document.createElement("button");
     button.id = "research-tools-chatgpt-capture-test";
     button.type = "button";
-    button.textContent = "اختبار التقاط الرد";
+    button.textContent = "اختبار التقاط الرد | " + CONNECTOR_BUILD;
     button.title = "يفحص هل تستطيع الإضافة قراءة آخر إجابة ظاهرة والاتصال بالعامل السحابي";
     button.style.cssText =
       "position:fixed;left:18px;bottom:78px;z-index:2147483000;" +
