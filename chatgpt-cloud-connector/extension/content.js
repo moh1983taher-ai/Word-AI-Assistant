@@ -1363,6 +1363,57 @@
     return null;
   }
 
+  function draftRemovalButtons(composer) {
+    const result = new Set();
+    let scope = composer.closest("form") || composer.closest('[data-testid="composer"]') || composer.parentElement;
+    while (scope && scope !== document.body && scope !== document.documentElement &&
+           !scope.matches("main, [role=main]")) {
+      for (const button of scope.querySelectorAll("button")) {
+        if (!isVisible(button) || button.disabled ||
+            button.closest('[data-message-author-role], [contenteditable="true"]')) continue;
+        const label = [button.getAttribute("aria-label"), button.getAttribute("title"),
+          button.getAttribute("data-testid")].filter(Boolean).join(" ");
+        if (/remove[-_ ]?(?:file|attachment|upload|pasted[-_ ]?text)|delete[-_ ]?(?:file|attachment)|إزالة (?:الملف|المرفق|النص الملصق)|حذف (?:الملف|المرفق|النص الملصق)/i.test(label)) result.add(button);
+      }
+      if (scope.querySelector('[data-message-author-role]')) break;
+      scope = scope.parentElement;
+    }
+    return Array.from(result);
+  }
+
+  async function clearComposerDraft() {
+    const clicked = new WeakSet();
+    let clearedEditor = null;
+    let stableSince = 0;
+    const clean = await waitForCondition(() => {
+      const current = findComposer();
+      if (!current || isGenerating(current)) { stableSince = 0; return false; }
+      const buttons = draftRemovalButtons(current);
+      const pending = buttons.find(button => !clicked.has(button));
+      if (pending) {
+        clicked.add(pending);
+        pending.click();
+        stableSince = 0;
+        return false;
+      }
+      if (composerDraft(current)) {
+        if (clearedEditor !== current) {
+          clearedEditor = current;
+          insertComposerText(current, "");
+        }
+        stableSince = 0;
+        return false;
+      }
+      if (buttons.length || composerTextAttachmentLabels(current).length) {
+        stableSince = 0;
+        return false;
+      }
+      if (!stableSince) stableSince = Date.now();
+      return Date.now() - stableSince >= 750;
+    }, 15000);
+    if (!clean) throw new Error("تعذر تنظيف المسودة السابقة بأمان؛ لم يُرسل الطلب الجديد.");
+  }
+
   async function processJob(job, composer) {
     const jobId = String(job && job.id || "");
     if (!jobId) throw new Error("استلمت الإضافة طلبًا بلا معرّف.");
@@ -1375,23 +1426,16 @@
       composer = await ensureWordChatConversation(job, composer);
       if (!composer) return; // A full-page navigation will reload and reclaim the queued job.
       // Wait until the target conversation is idle. Never overwrite another
-      // generation or a draft entered in ChatGPT by the researcher.
+      // generation. Clear unsent drafts only after the target chat is idle.
       if (!await waitForCondition(() => Boolean(findComposer()) && !isGenerating(findComposer()), 30000)) {
         throw new Error("محادثة ChatGPT مشغولة بتوليد إجابة أخرى؛ لم يُرسل الطلب.");
       }
       composer = findComposer();
-      const existingDraft = composerDraft(composer);
-      if (existingDraft && normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
-        throw new Error("توجد مسودة أخرى في محادثة ChatGPT؛ لم أستبدلها بطلب Word.");
-      }
-      if (!job.attachment && composerTextAttachmentLabels(composer).length) {
-        throw new Error("يوجد نص أو ملف سابق في مربع ChatGPT. أزله قبل إرسال مستند Word حتى لا تختلط المسودات.");
-      }
+      await clearComposerDraft();
+      composer = findComposer();
+      if (!composer) throw new Error("تعذر العثور على مربع الكتابة بعد تنظيف المسودة.");
       const before = snapshotAssistantMessages();
-      let insertion = { mode: "text" };
-      if (normalizedMessage(existingDraft) !== normalizedMessage(prompt)) {
-        insertion = await fillComposer(composer, prompt);
-      }
+      const insertion = await fillComposer(composer, prompt);
       let attachment = null;
       if (job.attachment) {
         showNotice("يُنقل ملف المستند النصي إلى ChatGPT على أجزاء، ثم يُرفق كاملًا قبل الإرسال…", false);
