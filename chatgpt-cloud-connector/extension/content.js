@@ -101,16 +101,22 @@
     // earlier user/assistant turn. Ignore the editor and its ancestor text.
     while (scope && scope !== document.body && scope !== document.documentElement &&
            !scope.matches("main, [role=main]")) {
-      for (const node of scope.querySelectorAll(selectors)) {
+      for (const node of scope.querySelectorAll(selectors + ',span,div,p')) {
         if (seen.has(node)) continue;
         seen.add(node);
         if (node === current || node.contains(current) || current.contains(node) ||
             node.closest('[data-message-author-role], [contenteditable="true"]') ||
             !isVisible(node)) continue;
+        const visibleText = String(node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
+        const semanticMatch = node.matches(selectors);
+        // Localized native cards can expose only a visible caption, without
+        // attachment-specific attributes. Match the caption, not arbitrary
+        // ancestor text or the pasted payload.
+        if (!semanticMatch && !/^(?:pasted text|نص ملصق|النص الملصق)$/i.test(visibleText)) continue;
         const label = [
           node.getAttribute("aria-label"), node.getAttribute("title"),
           node.getAttribute("data-testid"),
-          String(node.innerText || node.textContent || "").slice(0, 300)
+          visibleText.slice(0, 300)
         ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
         if (/\.txt(?:\b|$)|text file|pasted[-_\s]+text|show in text field|ملف نصي|ملف txt|النص الملصق|نص ملصق|إظهار في حقل النص/i.test(label)) {
           labels.add(label);
