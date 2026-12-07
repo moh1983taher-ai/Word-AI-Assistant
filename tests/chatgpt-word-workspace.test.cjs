@@ -2229,6 +2229,21 @@ async function main() {
   assert.ok(split.includes("123"));
   assert.ok(split.includes("456"));
 
+  // A review can be final prose even after the revision tool was selected.
+  const analytical = "المستند يحتاج إلى ضبط الترابط وتوثيق بعض الأفكار.";
+  assert.deepEqual(workspace.classifyRevisionReply(analytical), { final: true, answer: analytical });
+  assert.deepEqual(workspace.classifyRevisionReply("<FINAL>" + analytical + "</FINAL>"), { final: true, answer: analytical });
+  assert.deepEqual(workspace.classifyRevisionReply(JSON.stringify({type:"final",answer:analytical})), { final: true, answer: analytical });
+  assert.equal(workspace.classifyRevisionReply('{"status":"ready","paragraphs":[],"deletedParagraphIds":[]}').data.status, "ready");
+  assert.throws(() => workspace.classifyRevisionReply('{"status":"ready","paragraphs":'));
+  const previousBridge = global.ChatGPTWordBridge;
+  global.ChatGPTWordBridge = { preparePrompt: async () => ({answer: analytical}) };
+  try {
+    const review = await workspace.prepareRevision("راجع المستند مراجعة شاملة", sampleCapture(), {wordChatId:"analytical-review"});
+    assert.equal(review.answer, analytical);
+    assert.equal(review.documentRevision, null);
+  } finally { global.ChatGPTWordBridge = previousBridge; }
+
   delete global.Word;
   delete global.Office;
   process.stdout.write("Independent ChatGPT Word workspace tests passed.\n");
