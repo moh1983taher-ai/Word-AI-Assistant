@@ -569,6 +569,8 @@ async function testNativeTextPaste() {
     DataTransfer, ClipboardEvent,
     document: { hidden: true, hasFocus: () => false },
     findComposer: () => editor,
+    findSendButton: () => null,
+    console: { warn() {} },
     composerDraft: () => draft,
     composerTextAttachmentLabels: () => labels,
     normalizedMessage: value => String(value || "").replace(/\s+/g, " ").trim(),
@@ -595,7 +597,7 @@ async function testNativeTextPaste() {
   assert.equal((await context.fill(editor, prompt)).mode, "text");
   assert.equal(fallbackCalls, 1);
   behavior = "partial"; draft = ""; labels = [];
-  await assert.rejects(() => context.fill(editor, prompt), /لم يؤكد ChatGPT قبول النص الملصق كاملًا/);
+  await assert.rejects(() => context.fill(editor, prompt), /تعذر تجهيز النص الملصق؛ المرفقات المكتشفة: 0، الجديدة: 0، زر الإرسال: غير مكتشف/);
   assert.equal(fallbackCalls, 1);
 }
 

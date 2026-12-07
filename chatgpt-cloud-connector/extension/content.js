@@ -100,12 +100,12 @@
     // The native pasted-text card may sit beside the form, but not in an
     // earlier user/assistant turn. Ignore the editor and its ancestor text.
     while (scope && scope !== document.body && scope !== document.documentElement &&
-           !scope.matches("main, [role=main]")) {
-      for (const node of scope.querySelectorAll(selectors + ',span,div,p')) {
+           true) {
+      for (const node of scope.querySelectorAll(selectors + ',span,div,p,small,label,button,[role="button"]')) {
         if (seen.has(node)) continue;
         seen.add(node);
         if (node === current || node.contains(current) || current.contains(node) ||
-            node.closest('[data-message-author-role], [contenteditable="true"]') ||
+            node.closest('[data-message-author-role], [data-testid^="conversation-turn-"], [contenteditable="true"]') ||
             !isVisible(node)) continue;
         const visibleText = String(node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
         const semanticMatch = node.matches(selectors);
@@ -122,7 +122,7 @@
           labels.add(label);
         }
       }
-      if (scope.querySelector('[data-message-author-role]')) break;
+      if (scope.matches('main, [role=main]') || scope.querySelector('[data-message-author-role]')) break;
       scope = scope.parentElement;
     }
     return Array.from(labels);
@@ -210,12 +210,25 @@
         bubbles: true, cancelable: true, composed: true, clipboardData: clipboard
       });
       const handled = !element.dispatchEvent(event) || event.defaultPrevented;
-      if (await waitForCondition(inspect, handled ? 120000 : 2500)) return result;
+      // React can consume a paste without cancelling its DOM event.
+      // Do not infer rejection from defaultPrevented or a short timer.
+      if (await waitForCondition(inspect, 120000)) return result;
       const current = findComposer() || (element.isConnected !== false ? element : null);
       // Do not insert again after a handled paste or partial insertion.
       if (handled || !current || composerDraft(current) ||
           composerTextAttachmentLabels(current).some(label => !existingTextFiles.has(label))) {
-        throw new Error("لم يؤكد ChatGPT قبول النص الملصق كاملًا؛ لم يُرسل الطلب.");
+        const diagnostic = {
+          handled,
+          editorFound: Boolean(current),
+          draftLength: composerDraft(current).length,
+          attachmentCount: composerTextAttachmentLabels(current).length,
+          newAttachmentCount: composerTextAttachmentLabels(current).filter(label => !existingTextFiles.has(label)).length,
+          sendButtonFound: Boolean(findSendButton(current))
+        };
+        console.warn("Research Tools paste readiness", diagnostic);
+        throw new Error("تعذر تجهيز النص الملصق؛ المرفقات المكتشفة: " +
+          diagnostic.attachmentCount + "، الجديدة: " + diagnostic.newAttachmentCount +
+          "، زر الإرسال: " + (diagnostic.sendButtonFound ? "مكتشف" : "غير مكتشف") + ".");
       }
       element = current;
     }
@@ -1031,7 +1044,7 @@
         if (now - lastCheckAt < 100) return;
         lastCheckAt = now;
         let ready = false;
-        try { ready = Boolean(predicate()); } catch (_) {}
+        try { ready = Boolean(predicate()); } catch (error) { console.warn("Research Tools readiness check failed", error); }
         if (ready || now - started >= timeoutMs) finish(ready);
       };
       // DOM updates, background messages and a fallback timer can all make
