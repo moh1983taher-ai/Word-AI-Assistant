@@ -991,6 +991,16 @@ global.Word = {
     assert.equal(documentTrackingMode, "Off");
 
     const {DocumentExecutionEngine} = require("../src/taskpane/document-execution-engine");
+    // The tracked selection in these fixtures spans the entire mock document.
+    selectedRange.load = function(){ this.text = documentText; };
+    selectedRange.split = function(){
+        const items=Array.from(documentText.matchAll(/[^\r\n]+/g), m=>{
+            const segment=makeRange(()=>m[0],()=>m.index);
+            segment.insertText=value=>makeRangeSegment(m.index,m.index+m[0].length,this.context).insertText(value);
+            return segment;
+        });
+        return {context:this.context,load(){},items};
+    };
     const editor = new DocumentExecutionEngine({revision,approve:async()=>true});
     noteTrackedChanges = false;
     documentText = selectionText = "هذا خطا واضح.\rقول قديم(\u0002) ونقل آخر(\u0002).\r";
@@ -1015,6 +1025,19 @@ global.Word = {
     assert.equal(searchQueries.length,count);
     await revision.release(other.id);
 
+    documentText = selectionText = "قديم\rقديم\r";
+    const snap=await editor.readSelection(async()=>({}));
+    const priorQueries=searchQueries.length;
+    const multi=await editor.propose({target:"selection",selectionId:snap.selectionId,replacement:"جديد\nبديل"});
+    await editor.apply(multi);
+    assert.equal(documentText,"جديد\rبديل\r");
+    assert.equal(searchQueries.length,priorQueries);
+    documentText=selectionText="هذا نص قديم";
+    const next=await editor.readSelection(async()=>({}));
+    const pending=await editor.propose({target:"selection",selectionId:next.selectionId,replacement:"هذا نص جديد"});
+    documentText="تغيّر النص";
+    await assert.rejects(editor.apply(pending),/تغير النص/);
+    assert.equal(documentText,"تغيّر النص");
     process.stdout.write("document-revision-officejs: collection loading, selection, paragraph targeting, batched note capture, tracked application, and stale-note protection tests passed\n");
 })().catch(error => {
     process.stderr.write(String(error && error.stack || error) + "\n");
