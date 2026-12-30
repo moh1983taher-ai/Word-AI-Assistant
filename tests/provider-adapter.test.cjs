@@ -4,6 +4,9 @@ const {createProviderAdapter,parseDecision}=require("../src/taskpane/provider-ad
 const {AgentEngine}=require("../src/taskpane/agent-engine");
 (async()=>{
     assert.throws(()=>parseDecision("not JSON"));
+    assert.deepEqual(parseDecision('Here is the decision: {"type":"answer","text":"ok"}'),{type:"answer",text:"ok"});
+    assert.throws(()=>parseDecision('prefix {"type":"answer","text":"a"} {"type":"answer","text":"b"}'));
+    assert.throws(()=>parseDecision('prefix {"type":"answer","text":"a"'));
     assert.throws(()=>parseDecision('{"type":"tool","name":"read","args":[]}'));
     for(const provider of ["gemini","duckai"]){
         let count=0;

@@ -3,7 +3,23 @@
 function parseDecision(text) {
     const raw = String(text || "").trim().replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"");
     let d;
-    try { d = JSON.parse(raw); } catch { throw new Error("Provider returned invalid agent JSON"); }
+    try { d = JSON.parse(raw); } catch {
+        // Accept a single balanced JSON object surrounded by commentary, never repair its contents.
+        const candidates = [];
+        let start = -1, depth = 0, quoted = false, escaped = false;
+        for (let i=0;i<raw.length;i++) {
+            const c=raw[i];
+            if (!depth) { if(c==="{"){start=i;depth=1;} continue; }
+            if (quoted) { if(escaped) escaped=false; else if(c==="\\") escaped=true; else if(c==='"') quoted=false; continue; }
+            if(c==='"') quoted=true;
+            else if(c==="{") depth++;
+            else if(c==="}" && --depth===0) {
+                try { candidates.push(JSON.parse(raw.slice(start,i+1))); } catch {}
+            }
+        }
+        if(depth || candidates.length!==1) throw new Error("Provider returned invalid agent JSON");
+        d=candidates[0];
+    }
     if (!d || typeof d !== "object" || Array.isArray(d)) throw new Error("Invalid decision");
     if (["answer","clarify"].includes(d.type) && typeof d.text === "string" && d.text.trim()) return {type:d.type,text:d.text};
     if (d.type === "tool" && typeof d.name === "string" && d.args && typeof d.args === "object" && !Array.isArray(d.args))
@@ -31,9 +47,9 @@ function createProviderAdapter({ provider, model, key = "", endpoint, fetchImpl 
             body = {model,messages:[{role:"system",content:system},...previous,{role:"user",content:current}],temperature:0.2,max_tokens:maxOutputTokens,stream:false};
         }
         let lastError;
-        for (let attempt=0;attempt<2;attempt++) {
+        for (let attempt=0;attempt<3;attempt++) {
         if(attempt){
-            const reminder="Return ONLY a valid JSON decision object matching the examples. Do not output prose outside the JSON. Reconsider the original request and tool results.";
+            const reminder="Return ONLY a valid JSON decision object matching the examples. Do not output prose outside the JSON. Reconsider the original request and tool results. For an edit, emit the propose_edit tool decision with the complete replacement as a JSON string; do not describe the edit instead.";
             if(gemini) body.systemInstruction.parts.push({text:reminder});
             else body.messages[0].content+="\n"+reminder;
         }
@@ -49,7 +65,7 @@ function createProviderAdapter({ provider, model, key = "", endpoint, fetchImpl 
         if (choice?.finish_reason && choice.finish_reason !== "stop") throw new Error("Provider incomplete response: " + choice.finish_reason);
         try { return parseDecision(choice?.message?.content); } catch(error){lastError=error;}
         }
-        throw new Error("تعذر الحصول على قرار منظم من النموذج بعد محاولتين. جرّب نموذجًا آخر أو عطّل المحرك التجريبي. ("+lastError.message+")");
+        throw new Error("تعذر الحصول على قرار منظم من النموذج بعد ثلاث محاولات؛ لم يُنفّذ قرار غير صالح. ("+lastError.message+")");
     };
 }
 module.exports = { createProviderAdapter, parseDecision };
