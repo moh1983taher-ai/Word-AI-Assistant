@@ -62,6 +62,8 @@ class DocumentExecutionEngine {
                 });
                 if (replacement.includes("[[NOTE:")) throw new Error("Invalid note placeholder");
                 const breaks = original.match(/\r\n?|\n/g) || [];
+                if(!/[\r\n]$/.test(original) && (replacement.match(/\r\n?|\n/g)||[]).length===breaks.length+1)
+                    replacement=replacement.replace(/(?:\r\n?|\n)$/,"");
                 let index = 0;
                 replacement = replacement.replace(/\r\n?|\n/g, () => breaks[index++] || "\n");
                 if (index === breaks.length-1 && /[\r\n]$/.test(original)) replacement += breaks[index];
@@ -93,7 +95,8 @@ class DocumentExecutionEngine {
                 if (!selectionId && source.indexOf(original,start+1) >= 0) throw new Error("Original passage occurs more than once");
                 const text = source.slice(0,start)+replacement+source.slice(start+original.length);
                 const revision = {id:capture.id,targetType:capture.targetType,originalText:source,text,mode:"rewrite",requireTrackedTarget:true};
-                await this.revision.apply({...revision,preflightOnly:true,retainCapture:true});
+                const check=await this.revision.apply({...revision,preflightOnly:true,retainCapture:true});
+                if(check?.preflight===false || check?.unchanged) throw new Error("لم يكتمل فحص التعديل");
                 const previewId = capture.id + "-preview-" + (++this.sequence);
                 if (selectionId) {
                     original = displayNotes(original);
@@ -102,7 +105,8 @@ class DocumentExecutionEngine {
                 this.pending = {previewId,revision,original,replacement};
                 return {previewId,original,replacement,target,applied:false};
             } catch(error) {
-                await this.clear();
+                // The tracked range is revalidated by Word on every preflight and write.
+                if (!snapshot) await this.clear();
                 throw error;
             }
         });
