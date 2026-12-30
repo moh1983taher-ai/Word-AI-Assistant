@@ -44986,6 +44986,10 @@ async function sendMessage() {
             endpoint: DUCKAI_CHAT_COMPLETIONS_URL,
             librarySearch: searchLibrary,
             memorySearch: buildResearchMemoryContext,
+            revision: window.DocumentRevision,
+            approveEdit: async preview => currentChat === agentChat &&
+                window.confirm("هل تأذن بتطبيق هذا التعديل داخل المستند؟\n\nالنص الأصلي:\n" +
+                    preview.original + "\n\nالنص المقترح:\n" + preview.replacement),
             word: typeof Word !== "undefined" ? Word : null,
             document: currentDocument,
             project: currentProject,
