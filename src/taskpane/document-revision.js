@@ -2001,7 +2001,8 @@
         return operations;
     }
 
-    async function releasePendingTarget() {
+    async function releasePendingTarget(expectedId) {
+        if (typeof expectedId === "string" && pendingTarget && pendingTarget.id !== expectedId) return;
         if (!pendingTarget || !pendingTarget.range) return;
         const previous = pendingTarget;
         pendingTarget = null;
@@ -2414,6 +2415,9 @@
             return pendingTarget.range;
         }
 
+        if (revision.requireTrackedTarget) {
+            throw new Error("انتهت صلاحية نطاق التعديل. أعد قراءة التحديد قبل المعاينة.");
+        }
         const matches = body.search(String(revision.originalText || ""), {
             matchCase: true,
             matchWholeWord: false
