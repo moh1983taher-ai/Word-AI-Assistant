@@ -2556,6 +2556,10 @@
   }
   // Reuse the existing cloud provider validation and read-only server allowlists.
   window.researchAgentSearch = async function (server, query) {
+    if (server === "shamela_direct" && window.ShamelaWordBridge?.askShamela) {
+      const result = await window.ShamelaWordBridge.askShamela(query, {threadId:null});
+      return {answer:String(result.answer || "").slice(0,8000),sources:formatShamelaSources(result.sources).slice(0,3000)};
+    }
     if (!["aljam3","shamela","internet_archive"].includes(server)) throw new Error("Unknown source");
     const result = await callCloudResearch([{role:"user",text:query,content:query}], loadSettings(), [server]);
     return {answer:result.answer.slice(0,8000), sources:normalizeToolCalls(result.toolCalls).slice(0,20)};
