@@ -44984,6 +44984,8 @@ async function sendMessage() {
             messages: agentChat.messages.slice(),
             settings: agentSettings,
             endpoint: DUCKAI_CHAT_COMPLETIONS_URL,
+            librarySearch: searchLibrary,
+            memorySearch: buildResearchMemoryContext,
             word: typeof Word !== "undefined" ? Word : null,
             document: currentDocument,
             project: currentProject,
@@ -46042,6 +46044,14 @@ async function sendMessage() {
 
 }
 
+
+const agentToggle = document.getElementById("agent-engine-enabled");
+if (agentToggle) {
+    agentToggle.checked = localStorage.getItem("researchTools.agent.enabled") === "true";
+    agentToggle.addEventListener("change", () => {
+        localStorage.setItem("researchTools.agent.enabled", String(agentToggle.checked));
+    });
+}
 
 // =====================================================
 // Send Button
