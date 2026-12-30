@@ -990,6 +990,31 @@ global.Word = {
     assert.equal(endnoteText, beforeStaleApplyEndnote);
     assert.equal(documentTrackingMode, "Off");
 
+    const {DocumentExecutionEngine} = require("../src/taskpane/document-execution-engine");
+    const editor = new DocumentExecutionEngine({revision,approve:async()=>true});
+    noteTrackedChanges = false;
+    documentText = selectionText = "هذا خطا واضح.\rقول قديم(\u0002) ونقل آخر(\u0002).\r";
+    const read = await editor.readSelection(async()=>({}));
+    assert.equal(read.text,"هذا خطا واضح.\rقول قديم([[NOTE:1]]) ونقل آخر([[NOTE:2]]).\r");
+    const args = {target:"selection",selectionId:read.selectionId,
+        replacement:"هذا خطأ واضح.\nقول جديد([[NOTE:1]]) ونقل آخر([[NOTE:2]])."};
+    await assert.rejects(editor.propose({...args,replacement:args.replacement.replace("NOTE:1","NOTE:2")}),/order/);
+    await assert.rejects(editor.propose({...args,replacement:args.replacement.replace("[[NOTE:1]]","")}));
+    await assert.rejects(editor.propose({...args,selectionId:"stale"}),/Expired/);
+    const preview = await editor.propose(args);
+    assert.equal(documentText,selectionText);
+    assert.equal((await editor.apply(preview)).applied,true);
+    assert.equal(documentText,"هذا خطأ واضح.\rقول جديد(\u0002) ونقل آخر(\u0002).\r");
+    selectionText = documentText;
+    const second = await editor.readSelection(async()=>({}));
+    const stale = await editor.propose({...args,selectionId:second.selectionId,
+        replacement:second.text.replace("جديد","مختلف")});
+    const other = await revision.capture({scope:"selection"});
+    const count = searchQueries.length;
+    await assert.rejects(editor.apply(stale),/صلاحية/);
+    assert.equal(searchQueries.length,count);
+    await revision.release(other.id);
+
     process.stdout.write("document-revision-officejs: collection loading, selection, paragraph targeting, batched note capture, tracked application, and stale-note protection tests passed\n");
 })().catch(error => {
     process.stderr.write(String(error && error.stack || error) + "\n");
