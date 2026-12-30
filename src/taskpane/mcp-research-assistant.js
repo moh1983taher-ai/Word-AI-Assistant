@@ -2554,6 +2554,12 @@
     state.initialized = true;
     state.initializing = false;
   }
+  // Reuse the existing cloud provider validation and read-only server allowlists.
+  window.researchAgentSearch = async function (server, query) {
+    if (!["aljam3","shamela","internet_archive"].includes(server)) throw new Error("Unknown source");
+    const result = await callCloudResearch([{role:"user",text:query,content:query}], loadSettings(), [server]);
+    return {answer:result.answer.slice(0,8000), sources:normalizeToolCalls(result.toolCalls).slice(0,20)};
+  };
   window.addEventListener("word-ai-chat-ready", initialize);
 
   if (document.readyState === "loading") {
