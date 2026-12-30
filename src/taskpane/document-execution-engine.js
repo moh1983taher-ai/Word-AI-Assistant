@@ -1,5 +1,10 @@
 "use strict";
 
+function displayNotes(text) {
+    let n = 0;
+    return text.replace(/\u0002/g, () => "[[NOTE:" + (++n) + "]]");
+}
+
 // One pending preview per session, because DocumentRevision owns one tracked target.
 // Approval must come from the host UI, never from a model tool argument.
 class DocumentExecutionEngine {
@@ -8,6 +13,7 @@ class DocumentExecutionEngine {
         this.approve = approve;
         this.maxChars = maxChars;
         this.pending = null;
+        this.capture = null;
         this.busy = false;
         this.sequence = 0;
     }
@@ -16,9 +22,52 @@ class DocumentExecutionEngine {
         this.busy = true;
         try { return await fn(); } finally { this.busy = false; }
     }
-    async propose({target,original,replacement}) {
+    async clear() {
+        const capture = this.capture;
+        this.capture = this.pending = null;
+        if (capture) await this.revision.release(capture.id);
+    }
+    async readSelection(readOnly) {
+        return this.exclusive(async () => {
+            await this.clear();
+            try {
+                this.capture = await this.revision.capture({scope:"selection"});
+            } catch (error) {
+                return {...await readOnly(), editError:error.message};
+            }
+            const {id,originalText} = this.capture;
+            if (displayNotes(originalText).length > this.maxChars || originalText.includes("[[NOTE:")) {
+                await this.clear();
+                return {text:originalText.slice(0,this.maxChars),truncated:originalText.length>this.maxChars,
+                    editError:"Selection too long or contains reserved note placeholders"};
+            }
+            const text = displayNotes(originalText);
+            return {text,selectionId:id,truncated:false};
+        });
+    }
+    async propose({target,selectionId,original,replacement}) {
         return this.exclusive(async () => {
             if (!["selection","document"].includes(target)) throw new Error("Unsupported edit target");
+            const snapshot = target === "selection" ? this.capture : null;
+            if (selectionId !== undefined) {
+                if (!snapshot || snapshot.targetType !== "selection" || selectionId !== snapshot.id || original !== undefined)
+                    throw new Error("Expired or invalid selectionId. Call read_selection again.");
+                original = snapshot.originalText;
+                if (typeof replacement !== "string" || !replacement || replacement.includes("\u0002"))
+                    throw new Error("Use the numbered note placeholders from read_selection");
+                let n = 0;
+                replacement = replacement.replace(/\[\[NOTE:\d+\]\]/g, token => {
+                    if (token !== "[[NOTE:" + (++n) + "]]") throw new Error("Preserve note order");
+                    return "\u0002";
+                });
+                if (replacement.includes("[[NOTE:")) throw new Error("Invalid note placeholder");
+                const breaks = original.match(/\r\n?|\n/g) || [];
+                let index = 0;
+                replacement = replacement.replace(/\r\n?|\n/g, () => breaks[index++] || "\n");
+                if (index === breaks.length-1 && /[\r\n]$/.test(original)) replacement += breaks[index];
+            }
+            if (selectionId === undefined && typeof replacement === "string" && replacement.includes("[[NOTE:"))
+                throw new Error("Numbered note placeholders require selectionId");
             if (typeof original !== "string" || typeof replacement !== "string" || !original || !replacement ||
                 original.length > this.maxChars || replacement.length > this.maxChars) throw new Error("Invalid edit size");
             if (original === replacement) return {unchanged:true};
@@ -32,19 +81,28 @@ class DocumentExecutionEngine {
                 throw new Error("Preserve every original note marker in its paragraph and in citation order");
             this.pending = null;
             try {
-                const capture = await this.revision.capture({scope:target});
+                if (!snapshot || snapshot.targetType !== target) {
+                    await this.clear();
+                    this.capture = await this.revision.capture({scope:target});
+                }
+                const capture = this.capture;
                 const source = capture.originalText;
                 if (typeof source !== "string" || source.length > this.maxChars) throw new Error("Target exceeds safe preview size");
-                const start = source.indexOf(original);
-                if (start < 0 || source.indexOf(original,start+1) >= 0) throw new Error("Original passage must match uniquely");
+                const start = selectionId ? 0 : source.indexOf(original);
+                if (start < 0) throw new Error("Original passage not found. For selection, call read_selection and use selectionId.");
+                if (!selectionId && source.indexOf(original,start+1) >= 0) throw new Error("Original passage occurs more than once");
                 const text = source.slice(0,start)+replacement+source.slice(start+original.length);
-                const revision = {id:capture.id,targetType:capture.targetType,originalText:source,text,mode:"rewrite"};
+                const revision = {id:capture.id,targetType:capture.targetType,originalText:source,text,mode:"rewrite",requireTrackedTarget:true};
                 await this.revision.apply({...revision,preflightOnly:true,retainCapture:true});
                 const previewId = capture.id + "-preview-" + (++this.sequence);
+                if (selectionId) {
+                    original = displayNotes(original);
+                    replacement = displayNotes(replacement);
+                }
                 this.pending = {previewId,revision,original,replacement};
                 return {previewId,original,replacement,target,applied:false};
             } catch(error) {
-                await this.revision.release();
+                await this.clear();
                 throw error;
             }
         });
@@ -57,11 +115,11 @@ class DocumentExecutionEngine {
                 return {applied:false,error:"Host approval required"};
             this.pending = null;
             try { return await this.revision.apply(p.revision); }
-            finally { await this.revision.release(); }
+            finally { await this.clear(); }
         });
     }
     async dispose() {
-        return this.exclusive(async () => { this.pending=null; await this.revision.release(); });
+        return this.exclusive(async () => { await this.clear(); });
     }
     handlers() {
         return {propose_edit:args=>this.propose(args),apply_edit:args=>this.apply(args)};
