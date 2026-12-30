@@ -3,9 +3,10 @@ const {AgentEngine}=require("./agent-engine");
 const {ContextEngine}=require("./context-engine");
 const {InstructionManager}=require("./instruction-manager");
 const {ToolRegistry,registerResearchTools}=require("./tool-registry");
+const {DocumentExecutionEngine}=require("./document-execution-engine");
 const {createProviderAdapter}=require("./provider-adapter");
 
-async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,librarySearch,memorySearch}) {
+async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,librarySearch,memorySearch,revision,approveEdit}) {
     const manager=new InstructionManager({preferences});
     const registry=new ToolRegistry();
     registry.register("instructions",manager.asTool());
@@ -36,12 +37,24 @@ async function runAgentChat({request,messages,settings,endpoint,word,preferences
         }))};
     };
     if(typeof memorySearch==="function")handlers.search_memory=async({query})=>({text:String(await memorySearch(query)||"").slice(0,12000)});
+    const editor=revision && typeof approveEdit==="function" ? new DocumentExecutionEngine({revision,approve:approveEdit}) : null;
+    if(editor) Object.assign(handlers,editor.handlers());
+    if(word && typeof word.run==="function") handlers.read_footnotes=async({offset,limit})=>word.run(async ctx=>{
+        const notes=ctx.document.body.getRange().footnotes;
+        if(!notes)throw new Error("Footnotes unavailable");
+        notes.load("items");await ctx.sync();
+        const items=notes.items.slice(offset,offset+limit).map(n=>n.body.getRange());
+        items.forEach(range=>range.load("text"));await ctx.sync();
+        return {total:notes.items.length,offset,notes:items.map((range,i)=>({index:offset+i+1,text:String(range.text||"").slice(0,4000)}))};
+    });
     registerResearchTools(registry,handlers);
     const input=new ContextEngine().build({request,messages,currentMessageIndex:messages.length-1,selection,document,project});
-    const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nThis experimental route is read-only. For document edits, offer a suggestion in chat and explain that applying changes is unavailable in this mode."});
-    const agent=new AgentEngine({tools:registry.toAgentTools(),decide:async args=>{if(onProgress)onProgress(args.transcript.length);return decide(args);}});
-    const result=await agent.run({...input,signal});
-    if(result.status==="limit")throw new Error("بلغت المهمة الحد الأقصى لدورات الأدوات دون إجابة مكتملة.");
-    return result.text;
+    const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nFor document edits, propose only when requested. Apply only after explicit user intent and host approval. If editing tools are unavailable, explain the limitation."});
+    const agent=new AgentEngine({tools:registry.toAgentTools(),authorize:async({decision})=>!!editor && decision.name==="apply_edit",decide:async args=>{if(onProgress)onProgress(args.transcript.length);return decide(args);}});
+    try {
+        const result=await agent.run({...input,signal});
+        if(result.status==="limit")throw new Error("بلغت المهمة الحد الأقصى لدورات الأدوات دون إجابة مكتملة.");
+        return result.text;
+    } finally { if(editor)await editor.dispose(); }
 }
 module.exports={runAgentChat};
