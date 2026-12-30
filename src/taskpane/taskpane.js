@@ -1,6 +1,7 @@
 // ======================================
 require("./orama-runtime");
 const CitationWorkflow = require("./citation-workflow");
+const { runAgentChat } = require("./agent-chat-runtime");
 
 // Word AI Assistant
 // Main Application Controller
@@ -44971,6 +44972,31 @@ async function sendMessage() {
             "FULL:",
             researchScope
         );
+
+    // Experimental agent route: opt-in, read-only, before legacy intent routing.
+    const agentSettings = getActiveAISettings();
+    if (localStorage.getItem("researchTools.agent.enabled") === "true" &&
+        ["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
+        const agentChat = currentChat;
+        currentCitationSources = [];
+        const answer = await runAgentChat({
+            request: text,
+            messages: agentChat.messages.slice(),
+            settings: agentSettings,
+            endpoint: DUCKAI_CHAT_COMPLETIONS_URL,
+            word: typeof Word !== "undefined" ? Word : null,
+            document: currentDocument,
+            project: currentProject,
+            onProgress: count => { loading.textContent = "جاري التفكير... (" + count + ")"; }
+        });
+        addAIMessage(agentChat, answer, []);
+        loading.remove();
+        requestFinished = true;
+        renderChat();
+        renderSidebarChats();
+        renderRecentChats();
+        return;
+    }
 
     // =================================================
     // البحث في المكتبة عند اختيار نطاق المكتبة
