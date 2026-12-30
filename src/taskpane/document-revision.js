@@ -2912,8 +2912,14 @@
             // text outside a partial first or last paragraph. Verify every segment.
             if (revision.requireTrackedTarget && revision.targetType === "selection" &&
                 /[\r\n]/.test(originalText) && typeof range.split === "function") {
-                const pieces = await loadOfficeCollectionItems(context,
-                    range.split(["\r", "\n"], false, true, false), "text", "مقاطع التحديد");
+                let pieces = [];
+                try {
+                    pieces = await loadOfficeCollectionItems(context,
+                        range.split(["\r", "\n"], false, true, false), "text", "مقاطع التحديد");
+                } catch (error) {
+                    if (error.code !== "InvalidArgument" && error.message !== "InvalidArgument") throw error;
+                    // Search within the original tracked selection instead; all matches remain verified.
+                }
                 const lines = Array.from(originalText.matchAll(/[^\r\n]+/g));
                 const spans = pieces.filter(piece => piece.text.length > 0);
                 if (lines.length === spans.length && lines.every((line,i) => line[0] === spans[i].text)) {
@@ -2966,7 +2972,7 @@
                 const seen = new Set();
 
                 function add(text, start, location) {
-                    if (!text || !text.trim() || text.includes("\u0002")) return;
+                    if (!text || !text.trim() || text.length > 200 || /[\x00-\x1f]/.test(text)) return;
                     const key = location + "|" + start + "|" + text;
                     if (seen.has(key)) return;
                     seen.add(key);
@@ -3185,7 +3191,7 @@
                     // Keep direct Word searches well below the documented
                     // 255-character Body.search ceiling. Longer spans use
                     // short anchors and are verified after range expansion.
-                    const search = oldText.length <= 200
+                    const search = oldText.length <= 200 && !/[\x00-\x1f]/.test(oldText) && oldText.trim()
                         ? searchRange.search(oldText, { matchCase: true, matchWholeWord: false })
                         : null;
                     if (search) search.load("items");
@@ -3449,7 +3455,17 @@
                 range.load("text");
                 await context.sync();
                 if (range.text !== safeRevisedText) {
-                    throw new Error("نُفّذت الكتابة وتعذّر تأكيد تطابق النطاق بالمعاينة. راجع المستند قبل أي إعادة.");
+                    // Boundary insertions may be outside the original tracked range.
+                    // Expand only to ranges returned by the actual writes, then verify exactly.
+                    let verified = false;
+                    try {
+                        let expanded = range;
+                        for (const item of insertedRanges) expanded = expanded.expandTo(item.range);
+                        expanded.load("text");
+                        await context.sync();
+                        verified = expanded.text === safeRevisedText;
+                    } catch (_) { /* Writing already occurred; never replay. */ }
+                    if (!verified) throw new Error("نُفّذت الكتابة وتعذّر تأكيد تطابق النطاق بالمعاينة. راجع المستند قبل أي إعادة.");
                 }
             }
             appliedCount = resolved.length;
@@ -3474,10 +3490,16 @@
         // Reuse the captured target's owning RequestContext for both
         // selection and document scopes. The target proxy was tracked during
         // capture; all ranges and collections in this batch now share its context.
-        if (trackedTarget) {
-            await Word.run(trackedTarget, applyBatch);
-        } else {
-            await Word.run(applyBatch);
+        try {
+            if (trackedTarget) await Word.run(trackedTarget, applyBatch);
+            else await Word.run(applyBatch);
+        } catch (error) {
+            const location = error?.debugInfo?.errorLocation;
+            if (error?.code || location) {
+                throw new Error((revision.preflightOnly ? "فحص المعاينة" : "التطبيق أو التحقق") + ": " + String(error.message || error) +
+                    (error.code ? " [" + error.code + "]" : "") + (location ? " (" + location + ")" : ""));
+            }
+            throw error;
         }
 
         if (revision.preflightOnly) {
