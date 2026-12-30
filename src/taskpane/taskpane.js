@@ -44973,10 +44973,9 @@ async function sendMessage() {
             researchScope
         );
 
-    // Experimental agent route: opt-in, host-approved edits, before legacy intent routing.
+    // Default agent route for supported providers, with host-approved edits.
     const agentSettings = getActiveAISettings();
-    if (localStorage.getItem("researchTools.agent.enabled") !== "false" &&
-        ["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
+    if (["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
         const agentChat = currentChat;
         const agentDocument = currentDocument;
         const agentProject = currentProject;
@@ -46059,13 +46058,6 @@ async function sendMessage() {
 }
 
 
-const agentToggle = document.getElementById("agent-engine-enabled");
-if (agentToggle) {
-    agentToggle.checked = localStorage.getItem("researchTools.agent.enabled") !== "false";
-    agentToggle.addEventListener("change", () => {
-        localStorage.setItem("researchTools.agent.enabled", String(agentToggle.checked));
-    });
-}
 
 // =====================================================
 // Send Button
