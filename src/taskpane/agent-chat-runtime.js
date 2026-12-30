@@ -5,7 +5,7 @@ const {InstructionManager}=require("./instruction-manager");
 const {ToolRegistry,registerResearchTools}=require("./tool-registry");
 const {createProviderAdapter}=require("./provider-adapter");
 
-async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress}) {
+async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,librarySearch,memorySearch}) {
     const manager=new InstructionManager({preferences});
     const registry=new ToolRegistry();
     registry.register("instructions",manager.asTool());
@@ -27,6 +27,15 @@ async function runAgentChat({request,messages,settings,endpoint,word,preferences
             return matches;
         };
     }
+    if(typeof librarySearch==="function") handlers.search_library=async({query,provider,limit=10})=>{
+        if(!["all","shamela","aljam3"].includes(provider))throw new Error("Unsupported library provider");
+        const data=await librarySearch(query,provider,100,limit);
+        return {results:(Array.isArray(data?.results)?data.results:[]).slice(0,limit).map(r=>({
+            title:r.title,book:r.book,author:r.author,source:r.source,part:r.part,page:r.page,
+            text:String(r.text||r.snippet||r.content||"").slice(0,2000)
+        }))};
+    };
+    if(typeof memorySearch==="function")handlers.search_memory=async({query})=>({text:String(await memorySearch(query)||"").slice(0,12000)});
     registerResearchTools(registry,handlers);
     const input=new ContextEngine().build({request,messages,currentMessageIndex:messages.length-1,selection,document,project});
     const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nThis experimental route is read-only. For document edits, offer a suggestion in chat and explain that applying changes is unavailable in this mode."});
