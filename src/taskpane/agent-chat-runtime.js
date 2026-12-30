@@ -1,0 +1,38 @@
+"use strict";
+const {AgentEngine}=require("./agent-engine");
+const {ContextEngine}=require("./context-engine");
+const {InstructionManager}=require("./instruction-manager");
+const {ToolRegistry,registerResearchTools}=require("./tool-registry");
+const {createProviderAdapter}=require("./provider-adapter");
+
+async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress}) {
+    const manager=new InstructionManager({preferences});
+    const registry=new ToolRegistry();
+    registry.register("instructions",manager.asTool());
+    const handlers={};
+    let selection=null;
+    if(word && typeof word.run==="function"){
+        const read=async(scope)=>word.run(async ctx=>{
+            const range=scope==="selection"?ctx.document.getSelection():ctx.document.body.getRange();
+            range.load("text");await ctx.sync();return String(range.text||"");
+        });
+        // Only length leaves the host before the model chooses a read tool.
+        try { const length=(await read("selection")).length; if(length)selection={length}; } catch {}
+        handlers.read_selection=async()=>{const text=await read("selection");return {text:text.slice(0,24000),truncated:text.length>24000};};
+        handlers.read_document=async({offset,length})=>{const text=await read("document");return {text:text.slice(offset,offset+length),totalLength:text.length,offset};};
+        handlers.search_document=async({query,limit=10})=>{
+            const text=await read("document"), matches=[];
+            let at=0;const needle=query.toLowerCase(), hay=text.toLowerCase();
+            while(matches.length<limit && (at=hay.indexOf(needle,at))>=0){matches.push({offset:at,text:text.slice(Math.max(0,at-300),at+query.length+300)});at+=needle.length;}
+            return matches;
+        };
+    }
+    registerResearchTools(registry,handlers);
+    const input=new ContextEngine().build({request,messages,currentMessageIndex:messages.length-1,selection,document,project});
+    const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nThis experimental route is read-only. For document edits, offer a suggestion in chat and explain that applying changes is unavailable in this mode."});
+    const agent=new AgentEngine({tools:registry.toAgentTools(),decide:async args=>{if(onProgress)onProgress(args.transcript.length);return decide(args);}});
+    const result=await agent.run({...input,signal});
+    if(result.status==="limit")throw new Error("بلغت المهمة الحد الأقصى لدورات الأدوات دون إجابة مكتملة.");
+    return result.text;
+}
+module.exports={runAgentChat};
