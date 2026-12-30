@@ -51,11 +51,17 @@ function registerResearchTools(registry, handlers = {}) {
         ["read_footnotes", "Read a bounded range of footnotes.", object({offset:{type:"integer",minimum:0},limit},["offset","limit"]), false],
         ["search_library", "Search an available research library and return source records.", object({query,provider:{type:"string",minLength:1,maxLength:80},limit},["query","provider"]), false],
         ["search_memory", "Retrieve relevant saved conversation or research context.", object({query,limit},["query"]), false],
-        ["propose_edit", "Prepare an edit preview without changing Word. Use target selection for selected text, or document only for an explicitly requested document scope. Copy original verbatim from the read tool, including paragraph breaks and U+0002 note markers. Preserve paragraph count and each original note marker in its paragraph, in citation order, attached to the supported passage. Never delete or invent note markers. If validation fails, correct arguments and retry.", object({target:{type:"string",enum:["selection","document"]},original:{type:"string",minLength:1,maxLength:24000},replacement:{type:"string",maxLength:24000}},["target","original","replacement"]), false],
+        ["propose_edit", "Preview only. For selected text send selectionId from read_selection and full replacement, omit original. Preserve paragraphs and every [[NOTE:n]] in order in its paragraph at the citation. Only for explicit document scope or a unique partial passage use exact original instead of selectionId, preserving U+0002 markers.",
+            object({target:{type:"string",enum:["selection","document"]},selectionId:{type:"string",minLength:1,maxLength:200},
+                original:{type:"string",minLength:1,maxLength:24000},replacement:{type:"string",minLength:1,maxLength:24000}},["target","replacement"]), false],
         ["apply_edit", "Apply an authorized, validated edit preview by its identifier.", object({previewId:{type:"string",minLength:1,maxLength:200}},["previewId"]), true]
     ];
     for (const [name,description,schema,writes] of specs) {
-        if (typeof handlers[name] === "function") registry.register(name,{description,schema,writes,execute:handlers[name]});
+        if (typeof handlers[name] === "function") registry.register(name,{description,schema,writes,execute:handlers[name],
+            validate:name==="propose_edit" ? args => args.selectionId
+                ? args.target==="selection" && !args.original
+                : !!args.original : undefined
+        });
     }
     return registry;
 }
