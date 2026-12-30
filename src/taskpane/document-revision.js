@@ -2908,6 +2908,22 @@
                 }
             }
 
+            // Split the tracked selection itself: a paragraph collection may include
+            // text outside a partial first or last paragraph. Verify every segment.
+            if (revision.requireTrackedTarget && revision.targetType === "selection" &&
+                /[\r\n]/.test(originalText) && typeof range.split === "function") {
+                const pieces = await loadOfficeCollectionItems(context,
+                    range.split(["\r", "\n"], false, true, false), "text", "مقاطع التحديد");
+                const lines = Array.from(originalText.matchAll(/[^\r\n]+/g));
+                const spans = pieces.filter(piece => piece.text.length > 0);
+                if (lines.length === spans.length && lines.every((line,i) => line[0] === spans[i].text)) {
+                    paragraphTargets = lines.map((line,i) => ({
+                        paragraphIndex:i, start:line.index, end:line.index+line[0].length,
+                        text:line[0], paragraph:spans[i], verified:true
+                    }));
+                }
+            }
+
             function findParagraphTarget(start, length) {
                 const mapping = DocumentRevisionPreflight.findParagraphRange(
                     paragraphTargets,
@@ -3161,6 +3177,11 @@
                         throw new Error("تعذر تعيين التصحيح إلى فقرة واحدة في المستند؛ أُلغي التطبيق دون إجراء تغيير.");
                     }
                     const searchRange = paragraphTarget ? paragraphTarget.paragraph : range;
+                    if (paragraphTarget?.verified && operation.start === paragraphTarget.start &&
+                        oldText === paragraphTarget.text) {
+                        prepared.push({operation,kind:"verified-selection",segment:searchRange});
+                        continue;
+                    }
                     // Keep direct Word searches well below the documented
                     // 255-character Body.search ceiling. Longer spans use
                     // short anchors and are verified after range expansion.
@@ -3253,7 +3274,7 @@
             const fallbackPlans = [];
             for (const item of prepared) {
                 if (item.kind === "verified-selection") {
-                    resolved.push({ ...item, target: range, replacement: item.operation.replacement });
+                    resolved.push({ ...item, target: item.segment || range, replacement: item.operation.replacement });
                     continue;
                 }
                 if (item.kind === "boundary-start") {
@@ -3423,6 +3444,13 @@
             });
             if (unverifiable) {
                 throw new Error("لم يجتز أحد التعديلات التحقق بعد إدراجه في Word؛ راجع المستند قبل متابعة العمل.");
+            }
+            if (revision.requireTrackedTarget) {
+                range.load("text");
+                await context.sync();
+                if (range.text !== safeRevisedText) {
+                    throw new Error("نُفّذت الكتابة وتعذّر تأكيد تطابق النطاق بالمعاينة. راجع المستند قبل أي إعادة.");
+                }
             }
             appliedCount = resolved.length;
 

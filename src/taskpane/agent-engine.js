@@ -11,7 +11,7 @@ class AgentEngine {
         this.maxSteps = maxSteps;
     }
 
-    async run({ request, history = [], context = {}, signal }) {
+    async run({ request, history = [], context = {}, signal, onActivity = () => {}, onStep = () => {} }) {
         const transcript = [];
         const catalog = Array.from(this.tools, ([name, tool]) => ({
             name, description: tool.description, schema: tool.schema,
@@ -30,11 +30,14 @@ class AgentEngine {
             if (!decision || decision.type !== "tool" || typeof decision.name !== "string")
                 throw new Error("Invalid agent decision");
             const tool = this.tools.get(decision.name);
+            const name=tool?decision.name:"unknown";
+            onActivity(name,"running");
             let result;
             if (!tool || typeof tool.execute !== "function" || typeof tool.validate !== "function") {
                 result = { error: "Unknown or unavailable tool" };
             } else if (!tool.validate(decision.args)) {
-                result = { error: "Invalid tool arguments" };
+                result = { error: decision.name==="propose_edit" ?
+                    "Use target selection, current selectionId and full replacement without original, or exact original for a partial edit." : "Invalid tool arguments" };
             } else if (tool.writes !== false && !(await this.authorize({ request, decision, context }))) {
                 result = { error: "Write permission denied" };
             } else {
@@ -42,6 +45,10 @@ class AgentEngine {
                 try { result = await tool.execute(decision.args, { signal, context }); }
                 catch (error) { result = { error: String(error.message || error) }; }
             }
+            onActivity(name,result?.error?"failed":"done");
+            onStep(name,result);
+            if(name==="propose_edit" && result?.hostApprovalPending===true)
+                return {status:"preview",preview:result,transcript};
             transcript.push({ name: decision.name, args: decision.args, result });
         }
         return { status: "limit", transcript };

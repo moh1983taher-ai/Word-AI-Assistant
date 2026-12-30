@@ -44973,27 +44973,37 @@ async function sendMessage() {
             researchScope
         );
 
-    // Experimental agent route: opt-in, read-only, before legacy intent routing.
+    // Experimental agent route: opt-in, host-approved edits, before legacy intent routing.
     const agentSettings = getActiveAISettings();
     if (localStorage.getItem("researchTools.agent.enabled") === "true" &&
         ["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
         const agentChat = currentChat;
+        const agentDocument = currentDocument;
+        const agentProject = currentProject;
+        const activeAgent = () => currentChat === agentChat && currentDocument === agentDocument && currentProject === agentProject;
         currentCitationSources = [];
         const answer = await runAgentChat({
             request: text,
             messages: agentChat.messages.slice(),
+            chatId: agentChat.id,
+            storage: agentChat.isTemporary ? null : localStorage,
+            isCurrent: activeAgent,
+            searchSource: window.researchAgentSearch,
+            approveSearch: (server, query) => activeAgent() && window.confirm("إرسال الاستعلام إلى " + server + "؟\n" + query),
+            onActivity: (name, status) => {
+                if (activeAgent()) loading.textContent = name + " · " +
+                    ({running:"جارٍ التنفيذ",done:"اكتمل",cancelled:"أُلغي",failed:"تعذّر التنفيذ"}[status] || "");
+            },
             settings: agentSettings,
             endpoint: DUCKAI_CHAT_COMPLETIONS_URL,
             librarySearch: searchLibrary,
             memorySearch: buildResearchMemoryContext,
             revision: window.DocumentRevision,
-            approveEdit: async preview => currentChat === agentChat &&
-                window.confirm("هل تأذن بتطبيق هذا التعديل داخل المستند؟\n\nالنص الأصلي:\n" +
-                    preview.original + "\n\nالنص المقترح:\n" + preview.replacement),
+            approveEdit: preview => require("./agent-session").confirmEdit(window.document, preview, activeAgent),
             word: typeof Word !== "undefined" ? Word : null,
             document: currentDocument,
             project: currentProject,
-            onProgress: count => { loading.textContent = "جاري التفكير... (" + count + ")"; }
+            onProgress: count => { if (!count) loading.textContent = "جارٍ فهم الطلب…"; }
         });
         addAIMessage(agentChat, answer, []);
         loading.remove();
