@@ -6,7 +6,7 @@ const {ToolRegistry,registerResearchTools}=require("./tool-registry");
 const {DocumentExecutionEngine}=require("./document-execution-engine");
 const {createProviderAdapter}=require("./provider-adapter");
 
-const pendingEditors = new WeakMap();
+// Approval belongs to the host, not to the provider.
 
 async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,librarySearch,memorySearch,revision,approveEdit}) {
     const manager=new InstructionManager({preferences});
@@ -39,10 +39,15 @@ async function runAgentChat({request,messages,settings,endpoint,word,preferences
         }))};
     };
     if(typeof memorySearch==="function")handlers.search_memory=async({query})=>({text:String(await memorySearch(query)||"").slice(0,12000)});
-    const editor=revision && typeof approveEdit==="function" ? (pendingEditors.get(revision) || new DocumentExecutionEngine({revision,approve:approveEdit})) : null;
-    if(editor) { editor.approve=approveEdit; pendingEditors.delete(revision); }
+    const editor=revision && typeof approveEdit==="function" ? new DocumentExecutionEngine({revision,approve:approveEdit}) : null;
     if(editor) {
-        Object.assign(handlers,editor.handlers());
+        handlers.propose_edit=async args=>{
+            const preview=await editor.propose(args);
+            if(!preview.previewId)return preview;
+            // A successful proposal is the terminal model step. Host confirmation
+            // displays the original and replacement, including for preview-only requests.
+            return {...preview,hostApprovalPending:true};
+        };
         const readOnly=handlers.read_selection;
         if(readOnly) handlers.read_selection=()=>editor.readSelection(readOnly);
     }
@@ -56,17 +61,17 @@ async function runAgentChat({request,messages,settings,endpoint,word,preferences
     });
     registerResearchTools(registry,handlers);
     const input=new ContextEngine().build({request,messages,currentMessageIndex:messages.length-1,selection,document,project});
-    if(editor?.pending) input.context={...input.context,pendingPreview:{previewId:editor.pending.previewId,target:editor.pending.revision.targetType}};
-    const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nFor document edits, propose only when requested. For selection edits call read_selection first, then propose_edit with target selection, selectionId and the complete replacement only. Keep numbered note placeholders in order. If editError is returned explain it. Never switch to document scope to retry a selection edit. For a direct request to edit, call propose_edit then apply_edit to display the host approval dialog in the same turn. For preview-only requests stop after propose_edit. A pendingPreview in context may be applied only when the user explicitly requests approval/application. Apply only after explicit user intent and host approval. If editing tools are unavailable, explain the limitation."});
-    const agent=new AgentEngine({tools:registry.toAgentTools(),authorize:async({decision})=>!!editor && decision.name==="apply_edit",decide:async args=>{if(onProgress)onProgress(args.transcript.length);return decide(args);}});
+    const decide=createProviderAdapter({...settings,endpoint,fetchImpl,instructions:manager.initial()+"\nFor document edits, propose only when requested. For selection edits call read_selection first, then propose_edit with target selection, selectionId and the complete replacement only. Keep numbered note placeholders in order. If editError is returned explain it. Never switch to document scope to retry a selection edit. The host displays and manages approval immediately after a successful proposal. Do not call an apply tool or claim that a proposal is already applied. If editing tools are unavailable, explain the limitation."});
+    const agent=new AgentEngine({tools:registry.toAgentTools(),authorize:async({decision})=>!!editor && decision.name==="apply_edit",decide:async args=>{if(onProgress)onProgress(args.transcript.length);if(editor?.pending)return {type:"answer",text:""};return decide(args);}});
     try {
         const result=await agent.run({...input,signal});
         if(result.status==="limit")throw new Error("بلغت المهمة الحد الأقصى لدورات الأدوات دون إجابة مكتملة.");
         if(editor?.pending) {
-            pendingEditors.set(revision,editor);
-            return result.text + "\n\nمعاينة محفوظة بانتظار الموافقة؛ لم يُطبّق التعديل.";
+            if(signal?.aborted)throw new Error("Agent cancelled");
+            const applied=await editor.apply({previewId:editor.pending.previewId});
+            return applied?.applied===true ? "تم تطبيق التعديل داخل المستند." : "لم يُطبّق التعديل: "+(applied?.error||"لم يؤكد محرك التحرير نجاح التطبيق.");
         }
         return result.text;
-    } finally { if(editor && pendingEditors.get(revision)!==editor)await editor.dispose(); }
+    } finally { if(editor)await editor.dispose(); }
 }
 module.exports={runAgentChat};

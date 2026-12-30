@@ -35,6 +35,7 @@ const {runAgentChat}=require("../src/taskpane/agent-chat-runtime");
             const {toolResults:steps}=JSON.parse(body.contents?.at(-1).parts[0].text??body.messages.at(-1).content);
             const last=steps.at(-1)?.result;
             assert.equal(last?.error,undefined);
+            assert(steps.length<2,"Host must apply without another provider decision");
             const decision=[
                 ()=>({type:"tool",name:"read_selection",args:{}}),
                 ()=>({type:"tool",name:"propose_edit",args:{target:"selection",selectionId:last.selectionId,
@@ -46,7 +47,7 @@ const {runAgentChat}=require("../src/taskpane/agent-chat-runtime");
             return {ok:true,json:async()=>provider==="gemini"?{candidates:[{content:{parts:[{text}]}}]}:
                 {choices:[{message:{content:text}}]}};
         }});
-    assert.equal(result,"true");
+    assert.equal(result,"تم تطبيق التعديل داخل المستند.");
     assert.deepEqual([captures,preflight,approvals,writes],[1,1,1,1]);
  }
  console.log("Agent chat runtime tests passed");
