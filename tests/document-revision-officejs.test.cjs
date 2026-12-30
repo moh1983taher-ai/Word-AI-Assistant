@@ -1038,6 +1038,15 @@ global.Word = {
     documentText="تغيّر النص";
     await assert.rejects(editor.apply(pending),/تغير النص/);
     assert.equal(documentText,"تغيّر النص");
+    assert.deepEqual(revision.tokenize("مُحَمَّدٌ").map(t=>t.value), ["مُحَمَّدٌ"]);
+    assert.deepEqual(revision.diffText("قال مُحَمَّدٌ هنا", "قال مُحَمَّدًا هنا"),
+        [{start:4,length:"مُحَمَّدٌ".length,replacement:"مُحَمَّدًا"}]);
+    documentText = selectionText = "قال مُحَمَّدٌ هنا";
+    const marked = await editor.readSelection(async()=>({}));
+    const markedPreview = await editor.propose({target:"selection",selectionId:marked.selectionId,replacement:"قال مُحَمَّدًا هنا"});
+    assert.equal(documentText,selectionText);
+    assert.equal((await editor.apply(markedPreview)).applied,true);
+    assert.equal(documentText,"قال مُحَمَّدًا هنا");
     process.stdout.write("document-revision-officejs: collection loading, selection, paragraph targeting, batched note capture, tracked application, and stale-note protection tests passed\n");
 })().catch(error => {
     process.stderr.write(String(error && error.stack || error) + "\n");
