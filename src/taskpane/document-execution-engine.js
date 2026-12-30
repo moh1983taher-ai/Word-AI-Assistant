@@ -22,7 +22,14 @@ class DocumentExecutionEngine {
             if (typeof original !== "string" || typeof replacement !== "string" || !original || !replacement ||
                 original.length > this.maxChars || replacement.length > this.maxChars) throw new Error("Invalid edit size");
             if (original === replacement) return {unchanged:true};
-            if (/[\r\n\u0002]/.test(original + replacement)) throw new Error("Only single-paragraph edits without note markers are supported by this adapter");
+            // Preserve paragraph boundaries and native note anchors; the revision engine
+            // computes text-only changes between these protected anchors.
+            const paragraphs = value => value.split(/\r\n|\r|\n/);
+            const before = paragraphs(original), after = paragraphs(replacement);
+            if (before.length !== after.length) throw new Error("Preserve the number of paragraphs in this text-edit preview");
+            const notes = value => (value.match(/\u0002/g) || []).length;
+            if (before.some((part,index) => notes(part) !== notes(after[index])))
+                throw new Error("Preserve every original note marker in its paragraph and in citation order");
             this.pending = null;
             try {
                 const capture = await this.revision.capture({scope:target});
