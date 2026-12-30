@@ -31,7 +31,7 @@ class DocumentExecutionEngine {
                 const start = source.indexOf(original);
                 if (start < 0 || source.indexOf(original,start+1) >= 0) throw new Error("Original passage must match uniquely");
                 const text = source.slice(0,start)+replacement+source.slice(start+original.length);
-                const revision = {id:capture.id,targetType:capture.targetType,originalText:source,text,mode:"correction",edits:[{start,original,replacement}]};
+                const revision = {id:capture.id,targetType:capture.targetType,originalText:source,text,mode:"rewrite"};
                 await this.revision.apply({...revision,preflightOnly:true,retainCapture:true});
                 const previewId = capture.id + "-preview-" + (++this.sequence);
                 this.pending = {previewId,revision,original,replacement};
