@@ -2253,3 +2253,20 @@ main().catch(error => {
   process.stderr.write(String(error && error.stack || error) + "\n");
   process.exitCode = 1;
 });
+
+{
+  const selection = { targetType: "selection", paragraphs: [
+    { id: "p1", text: "أصل\u0002" }, { id: "p2", text: "ثان" }
+  ] };
+  const batch = (text, id = "p1", target = selection) => workspace.validatePlan(JSON.stringify({
+    status: "ready", paragraphs: [{ paragraphId: id, text }], deletedParagraphIds: []
+  }), target);
+  const plan = batch("أول\u0002\r\nآخر\r");
+  assert.deepEqual(plan.textChangedParagraphIds, ["p1", "p2"]);
+  assert.equal(plan.structureChanged, false);
+  assert.deepEqual(plan.paragraphs.map(p => p.text), ["أول\u0002", "آخر"]);
+  assert.throws(() => batch("أول\nآخر\u0002"), /الحواشي/);
+  assert.throws(() => batch("أول\u0002\nآخر\nزائد"), /عدد فقرات/);
+  assert.throws(() => batch("أول\u0002\nآخر", "p2"));
+  assert.throws(() => batch("أول\u0002\nآخر", "p1", { ...selection, targetType: "document" }));
+}
