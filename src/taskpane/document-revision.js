@@ -1713,7 +1713,7 @@
 
     function tokenize(value) {
         const text = String(value || "");
-        const regex = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
+        const regex = /\s+|[\p{L}\p{N}\p{M}_]+|[^\s\p{L}\p{N}\p{M}_]/gu;
         const tokens = [];
         let match;
         while ((match = regex.exec(text)) !== null) {
@@ -3001,7 +3001,7 @@
                     return token.start === position && !/^\s+$/.test(token.value);
                 });
                 const isWord = function (token) {
-                    return !!token && /[\p{L}\p{N}_]/u.test(token.value);
+                    return !!token && /[\p{L}\p{N}\p{M}_]/u.test(token.value);
                 };
 
                 if (isWord(previous)) add(previous.value, previous.start, "After");
@@ -3060,7 +3060,7 @@
                     return !/^\s+$/.test(token.value);
                 });
                 const wordTokens = nonWhitespace.filter(function (token) {
-                    return /[\p{L}\p{N}_]/u.test(token.value);
+                    return /[\p{L}\p{N}\p{M}_]/u.test(token.value);
                 });
                 const anchors = wordTokens.length ? wordTokens : nonWhitespace;
                 const before = anchors.filter(function (token) {
