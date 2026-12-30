@@ -956,7 +956,25 @@
       if (!id || !byId.has(id)) error("معرّف حذف غير موجود: " + id);
       deleted.add(id);
     });
-    data.paragraphs.forEach((item, index) => {
+    // A single replacement may cover the entire selection. Expand only
+    // unambiguous, non-structural plans before validating each paragraph.
+    let entries = data.paragraphs;
+    const first = entries[0];
+    if (captured.targetType === "selection" && source.length > 1 &&
+        entries.length === 1 && !deleted.size && first && !first.newParagraphId &&
+        first.paragraphId === source[0].id && typeof first.text === "string" &&
+        /\n/.test(text(first.text))) {
+      const parts = first.text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+      if (parts.length !== source.length) error("عدد فقرات الصياغة لا يطابق التحديد.");
+      entries = source.map((p, i) => {
+        const part = parts[i];
+        if (!part.trim() && p.text.trim()) error("لا يجوز إفراغ فقرة ضمن الصياغة المجمعة.");
+        if (part.split("\u0002").length !== p.text.split("\u0002").length)
+          error("تغيّر عدد علامات الحواشي في إحدى الفقرات المحددة.");
+        return { paragraphId: p.id, text: part };
+      });
+    }
+    entries.forEach((item, index) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) error("عنصر فقرة غير صالح في الموضع " + (index + 1));
       const id = String(item.paragraphId || "").trim();
       const newId = String(item.newParagraphId || "").trim();
