@@ -82,7 +82,7 @@ module.exports.confirmEdit=function confirmEdit(doc,preview,current){
         const dialog=doc.createElement("dialog");
         dialog.dir="rtl";
         dialog.setAttribute?.("aria-label","معاينة التعديل");
-        dialog.style.cssText="box-sizing:border-box;width:calc(100% - 24px);max-width:760px;max-height:88vh;overflow:auto;border:1px solid #cbd5e1;border-radius:12px;padding:16px;background:Canvas;color:CanvasText;font-family:inherit;text-align:right;box-shadow:0 12px 36px #0003";
+        dialog.style.cssText="box-sizing:border-box;width:calc(100% - 24px);max-width:760px;max-height:88vh;overflow:auto;border:1px solid #E9E1D1;border-radius:12px;padding:16px;background:#FFFCF6;color:#063F40;font-family:inherit;text-align:right;box-shadow:0 12px 36px rgba(6,63,64,0.12)";
         function add(tag,text){
             const node=doc.createElement(tag);
             node.textContent=text;
@@ -94,14 +94,14 @@ module.exports.confirmEdit=function confirmEdit(doc,preview,current){
             add("strong",label).style.cssText="display:block;font-size:13px;margin:12px 0 6px";
             const block=add("p",value);
             block.dir="auto";
-            block.style.cssText="box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95;font-family:Tahoma,Arial,sans-serif;font-size:14px;text-align:start;padding:12px;margin:0 0 14px;border:1px solid #94a3b866;border-inline-start:3px solid "+(label==="النص الأصلي"?"#94a3b8":"#39866a")+";border-radius:8px;background:color-mix(in srgb, CanvasText 4%, Canvas);max-height:32vh;overflow:auto";
+            block.style.cssText="box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95;font-family:inherit;font-size:14px;text-align:start;padding:12px;margin:0 0 14px;border:1px solid #E9E1D1;border-inline-start:3px solid "+(label==="النص الأصلي"?"#D9D0BE":"#0B5553")+";border-radius:8px;background:#F5F0E5;max-height:32vh;overflow:auto";
         }
         const finish=accepted=>{dialog.remove();resolve(accepted && current());};
         const reject=add("button","رفض التعديل");
-        reject.style.cssText="font:inherit;padding:9px 14px;border:1px solid #94a3b8;border-radius:6px;background:Canvas;color:CanvasText;cursor:pointer";
+        reject.style.cssText="font:inherit;padding:9px 14px;border:1px solid #D9D0BE;border-radius:6px;background:#FFFCF6;color:#063F40;cursor:pointer";
         reject.onclick=()=>finish(false);
         const accept=add("button","اعتماد التعديل");
-        accept.style.cssText="font:inherit;background:#185682;color:white;border:0;border-radius:6px;padding:9px 14px;margin:6px;cursor:pointer";
+        accept.style.cssText="font:inherit;background:#0B5553;color:white;border:0;border-radius:6px;padding:9px 14px;margin:6px;cursor:pointer";
         accept.onclick=()=>finish(true);
         dialog.oncancel=()=>finish(false);
         doc.body.appendChild(dialog);
