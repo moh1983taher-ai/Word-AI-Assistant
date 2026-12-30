@@ -7,9 +7,13 @@ const labels={
     plan_task:"تخطيط المهمة",approval:"مراجعة التعديل",apply:"التطبيق والتحقق"
 };
 
+// Retain bounded research results in this pane only. Word reads must be refreshed.
+const evidence=new WeakMap();
 // Persist only an explicit plan and its read-only milestones. Never replay a write.
 function session({storage,chatId,project,document,settings,request,onActivity}){
     const active=storage && chatId!=null;
+    if(active && !evidence.has(storage)) evidence.set(storage,new Map());
+    const cache=active?evidence.get(storage):null;
     const projectKey=project?.id??null;
     const scope=JSON.stringify([settings.provider,projectKey,document?.id??null,chatId]);
     const key="agent.task."+scope;
@@ -31,7 +35,7 @@ function session({storage,chatId,project,document,settings,request,onActivity}){
     const resume=/^(استأنف|تابع المهمة|resume)$/i.test(request.trim());
     if(active && request.trim()==="حالة المهمة")response=task?task.steps.map((item,i)=>
         (i<task.next?"✓ ":"○ ")+item.goal).join("\\n"):"لا توجد مهمة محفوظة.";
-    if(active && request.trim()==="ألغ المهمة"){ storage.removeItem(key); response="أُلغيت المهمة."; }
+    if(active && request.trim()==="ألغ المهمة"){ storage.removeItem(key); cache.delete(key); response="أُلغيت المهمة."; }
     if(resume && !task) response="لا توجد مهمة محفوظة في هذه المحادثة.";
     if(!resume) task=null;
     const save=()=>{if(active)storage.setItem(key,JSON.stringify(task));};
@@ -45,7 +49,7 @@ function session({storage,chatId,project,document,settings,request,onActivity}){
             execute:async({steps})=>{
                 if(!task){
                     if(get(key)) throw new Error("استأنف المهمة المحفوظة أو ألغها أولًا.");
-                    task={steps,next:0,completed:[]}; save();
+                    cache.delete(key); task={steps,next:0,completed:[]}; save();
                 }
                 return task;
             }
@@ -53,14 +57,20 @@ function session({storage,chatId,project,document,settings,request,onActivity}){
     }
     return {response,register,activity,scope,preferences:get(keys.عام),
         memory:Object.entries(keys).filter(([k])=>k!=="عام").map(([k,v])=>({scope:k,text:get(v)})).filter(x=>x.text),
-        get task(){return task;},
+        get task(){return task?{...task,recentEvidence:cache.get(key)||[]}:null;},
         step(name,result){
             if(task?.steps?.[task.next]?.tool===name && result && !result.error && !result.editError){
+                if(["search_library","research_source"].includes(name)){
+                    const entries=cache.get(key)||[];
+                    entries.push({step:task.next,excerpt:JSON.stringify(result).slice(0,3000)});
+                    if(cache.size>=8 && !cache.has(key))cache.delete(cache.keys().next().value);
+                    cache.set(key,entries.slice(-4));
+                }
                 task.completed.push({tool:name,goal:task.steps[task.next].goal});
                 task.next++; save();
             }
         },
-        finish(){if(task && task.next===task.steps.length)storage.removeItem(key);}
+        finish(){if(task && task.next===task.steps.length){storage.removeItem(key);cache.delete(key);}}
     };
 }
 module.exports={session};
