@@ -1,6 +1,7 @@
 // ======================================
 require("./orama-runtime");
 const CitationWorkflow = require("./citation-workflow");
+const { runAgentChat } = require("./agent-chat-runtime");
 
 // Word AI Assistant
 // Main Application Controller
@@ -44972,6 +44973,37 @@ async function sendMessage() {
             researchScope
         );
 
+    // Experimental agent route: opt-in, read-only, before legacy intent routing.
+    const agentSettings = getActiveAISettings();
+    if (localStorage.getItem("researchTools.agent.enabled") === "true" &&
+        ["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
+        const agentChat = currentChat;
+        currentCitationSources = [];
+        const answer = await runAgentChat({
+            request: text,
+            messages: agentChat.messages.slice(),
+            settings: agentSettings,
+            endpoint: DUCKAI_CHAT_COMPLETIONS_URL,
+            librarySearch: searchLibrary,
+            memorySearch: buildResearchMemoryContext,
+            revision: window.DocumentRevision,
+            approveEdit: async preview => currentChat === agentChat &&
+                window.confirm("هل تأذن بتطبيق هذا التعديل داخل المستند؟\n\nالنص الأصلي:\n" +
+                    preview.original + "\n\nالنص المقترح:\n" + preview.replacement),
+            word: typeof Word !== "undefined" ? Word : null,
+            document: currentDocument,
+            project: currentProject,
+            onProgress: count => { loading.textContent = "جاري التفكير... (" + count + ")"; }
+        });
+        addAIMessage(agentChat, answer, []);
+        loading.remove();
+        requestFinished = true;
+        renderChat();
+        renderSidebarChats();
+        renderRecentChats();
+        return;
+    }
+
     // =================================================
     // البحث في المكتبة عند اختيار نطاق المكتبة
     // =================================================
@@ -46016,6 +46048,14 @@ async function sendMessage() {
 
 }
 
+
+const agentToggle = document.getElementById("agent-engine-enabled");
+if (agentToggle) {
+    agentToggle.checked = localStorage.getItem("researchTools.agent.enabled") === "true";
+    agentToggle.addEventListener("change", () => {
+        localStorage.setItem("researchTools.agent.enabled", String(agentToggle.checked));
+    });
+}
 
 // =====================================================
 // Send Button
