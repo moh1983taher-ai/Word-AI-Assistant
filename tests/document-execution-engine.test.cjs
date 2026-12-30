@@ -22,5 +22,16 @@ const {DocumentExecutionEngine}=require("../src/taskpane/document-execution-engi
  source="changed "+source;
  await assert.rejects(engine.apply({previewId:p2.previewId}));
  assert.equal(writes,1);
+ await engine.dispose();
+ source="first paragraph\rsecond\u0002 text\u0002";
+ const original=source, replacement="revised first\rrevised second\u0002 wording\u0002";
+ const p3=await engine.propose({target:"selection",original,replacement});
+ assert.equal(writes,1);
+ await assert.rejects(engine.propose({target:"selection",original,replacement:"merged\u0002\u0002"}));
+ await assert.rejects(engine.propose({target:"selection",original,replacement:"first\u0002\rsecond\u0002"}));
+ await assert.rejects(engine.propose({target:"selection",original,replacement:"first\rsecond\u0002"}));
+ assert.equal((await engine.apply({previewId:p3.previewId})).applied,true);
+ assert.equal(source,replacement);
+ assert.equal(writes,2);
  console.log("Document execution engine tests passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
