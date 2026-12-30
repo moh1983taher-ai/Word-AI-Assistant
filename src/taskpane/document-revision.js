@@ -3145,6 +3145,13 @@
                     if (/[\r\n]/.test(oldText)) {
                         throw new Error("تتضمن النتيجة تغييرًا في فواصل الفقرات؛ أُلغي التطبيق حتى لا تتغير بنية المستند.");
                     }
+                    // A verified captured range already identifies an entire-range replacement.
+                    // Do not ask Word.search to rediscover that same range.
+                    if (operation.start === 0 && operation.length === originalText.length &&
+                        revision.targetType === "selection") {
+                        prepared.push({ operation: operation, kind: "verified-selection" });
+                        continue;
+                    }
                     const paragraphTarget = findParagraphTarget(operation.start, operation.length);
                     if (revision.targetType === "document" && revision.mode === "correction" && !paragraphTarget) {
                         throw new Error("تعذر تعيين التصحيح إلى فقرة واحدة في المستند؛ أُلغي التطبيق دون إجراء تغيير.");
@@ -3241,6 +3248,10 @@
             const resolved = [];
             const fallbackPlans = [];
             for (const item of prepared) {
+                if (item.kind === "verified-selection") {
+                    resolved.push({ ...item, target: range, replacement: item.operation.replacement });
+                    continue;
+                }
                 if (item.kind === "boundary-start") {
                     resolved.push({ ...item, target: range.getRange("Start"), replacement: item.operation.replacement });
                     continue;
