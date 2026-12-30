@@ -3371,6 +3371,9 @@
                 fallbackPlans.forEach(function (plan) {
                     const expectedExpandedText = plan.source.slice(plan.sourceStart, plan.sourceEnd);
                     const actualExpandedText = String(plan.target.text || "");
+                    if (expectedExpandedText.includes("\u0002") || actualExpandedText.includes("\u0002")) {
+                        throw new Error("يمتد نطاق الاستبدال السياقي إلى علامة حاشية؛ أُلغي التطبيق حمايةً للإحالة.");
+                    }
                     if (actualExpandedText !== expectedExpandedText) {
                         throw new Error(
                             "لم يتطابق النطاق السياقي في Word مع النص الأصلي حرفيًا؛ أُلغي التطبيق دون تعديل."
