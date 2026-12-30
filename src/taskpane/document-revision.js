@@ -1861,19 +1861,18 @@
     }
 
     function fallbackDiff(oldText, newText) {
-        let start = 0;
-        const maxPrefix = Math.min(oldText.length, newText.length);
-        while (start < maxPrefix && oldText[start] === newText[start]) start++;
-
-        let oldEnd = oldText.length;
-        let newEnd = newText.length;
-        while (oldEnd > start && newEnd > start && oldText[oldEnd - 1] === newText[newEnd - 1]) {
-            oldEnd--;
-            newEnd--;
+        const a = tokenize(oldText), b = tokenize(newText);
+        let prefix = 0, oldEnd = a.length, newEnd = b.length;
+        while (prefix < oldEnd && prefix < newEnd && a[prefix].value === b[prefix].value) prefix++;
+        while (oldEnd > prefix && newEnd > prefix && a[oldEnd - 1].value === b[newEnd - 1].value) {
+            oldEnd--; newEnd--;
         }
-
-        if (oldEnd === start && newEnd === start) return [];
-        return [{ start: start, length: oldEnd - start, replacement: newText.slice(start, newEnd) }];
+        const start = a[prefix]?.start ?? oldText.length;
+        const end = a[oldEnd]?.start ?? oldText.length;
+        const newStart = b[prefix]?.start ?? newText.length;
+        const newStop = b[newEnd]?.start ?? newText.length;
+        if (end === start && newStop === newStart) return [];
+        return [{start, length:end-start, replacement:newText.slice(newStart,newStop)}];
     }
 
     function diffTextPreservingNoteReferences(oldValue, newValue, baseOffset) {
