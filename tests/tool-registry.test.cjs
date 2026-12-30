@@ -9,11 +9,15 @@ const { InstructionManager } = require("../src/taskpane/instruction-manager");
     const registry = registerResearchTools(new ToolRegistry(), {
         read_selection: async () => "selected text",
         search_document: async ({query}) => query,
+        propose_edit: async args => args,
         apply_edit: async () => { writes++; }
     });
     registry.register("instructions", new InstructionManager().asTool());
     const tools = registry.toAgentTools();
     assert(!tools.search_library);
+    assert(tools.propose_edit.validate({target:"selection",original:"a",replacement:"b"}));
+    assert(tools.propose_edit.validate({target:"document",original:"a",replacement:"b"}));
+    assert(!tools.propose_edit.validate({target:"paragraph 1",original:"a",replacement:"b"}));
     assert(tools.search_document.validate({query:"test",limit:2}));
     assert(!tools.search_document.validate({query:"test",limit:31}));
     assert(!tools.read_selection.validate({unexpected:true}));
