@@ -25,6 +25,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Build read-only library transport
+        working-directory: installer/library
+        shell: pwsh
+        run: |
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Library reader tests failed' }
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o ../ResearchToolsReader.exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Library reader build failed' }
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -70,7 +78,7 @@ jobs:
 
           & cscript.exe //nologo 'installer/ResearchTools-DuckAI-Provider.vbs' --self-test
           if ($LASTEXITCODE -ne 0) { throw 'DuckAI provider launcher self-test failed.' }
-          Write-Host 'Cloud-only MCP source routing, preserved DuckAI provider and cleanup scripts validated.'
+          Write-Host 'MCP source routing, preserved DuckAI provider and cleanup scripts validated.'
 
       - name: Install Inno Setup
         shell: pwsh
@@ -106,12 +114,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = 'researchtools-setup-v1.3.1'
-          $title = 'ResearchTools Cloud MCP Setup v1.3.1'
+          $tag = 'researchtools-setup-v1.4.0'
+          $title = 'ResearchTools Cloud MCP Setup v1.4.0'
           $notes = @'
-          جعل البحث في الجامع والمكتبة الشاملة سحابيًا بالكامل عبر Groq وGemini، وأزيل مضيف MCP المحلي وجسر DuckAI-MCP ووكيل DuckAgent.
-          حافظ هذا الإصدار على مزود Duck.ai العام المستخدم في وظائف Word الأخرى؛ واستبدل المشغّل الموحد القديم بمشغّل خفيف لنقطة Duck2API العامة فقط على 127.0.0.1:18080.
-          لا يثبت هذا الإصدار حزمة DuckAI جديدة ولا يعيد تثبيت أي طبقة MCP محلية.
+          يدعم البحث في الجامع والشاملة وأرشيف الإنترنت عبر DuckAI باستخدام قارئ محلي للقراءة فقط يعمل تلقائيًا مع محرك Duck2API المثبت مسبقًا. يبقى البحث السحابي مع Gemini وGroq متاحًا.
           لا يغيّر هذا الإصدار ملفات التطوير في C:\Word AI Assistant v2.
           '@
           Set-Content -LiteralPath 'release-notes.txt' -Value $notes -Encoding UTF8

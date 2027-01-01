@@ -15,6 +15,11 @@ runtimeDir = rootDir & "\DuckAI"
 duckExe = runtimeDir & "\duck2api-main.exe"
 
 If Not fso.FileExists(duckExe) Then WScript.Quit 0
+Dim reader
+reader = rootDir & "\ResearchToolsReader.exe"
+If fso.FileExists(reader) Then
+    If Not ProcessExistsAtPath(reader) Then shell.Run Chr(34) & reader & Chr(34), 0, False
+End If
 If ApiReady() Then WScript.Quit 0
 
 If Not ProcessExistsAtPath(duckExe) Then
@@ -36,7 +41,7 @@ Function ProcessExistsAtPath(executablePath)
     ProcessExistsAtPath = False
     On Error Resume Next
     Set service = GetObject("winmgmts:\\.\root\cimv2")
-    Set processes = service.ExecQuery("SELECT * FROM Win32_Process WHERE Name='duck2api-main.exe'")
+    Set processes = service.ExecQuery("SELECT * FROM Win32_Process WHERE Name='duck2api-main.exe' OR Name='ResearchToolsReader.exe'")
     If Err.Number = 0 Then
         For Each process In processes
             If LCase(CStr(process.ExecutablePath)) = LCase(CStr(executablePath)) Then
