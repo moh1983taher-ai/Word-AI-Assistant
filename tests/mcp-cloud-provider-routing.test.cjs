@@ -428,10 +428,7 @@ assert.deepEqual(
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
 assert.equal(JSON.stringify(selectionHelpers.getGeminiTools(["shamela"]).map(function (tool) { return tool.name; })), JSON.stringify(["shamela"]));
 assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3", "shamela"]));
-assert.equal(JSON.stringify(selectionHelpers.normalizeSelectedServerIds(["shamela_direct", "unknown"])), JSON.stringify(["shamela_direct"]));
-assert.equal(selectionHelpers.getSelectedMcpServers(["shamela_direct"]).length, 0,
-  "The direct Shamela browser session must not be sent to a cloud MCP provider.");
-assert.equal(JSON.stringify(selectionHelpers.getGroqTools(["aljam3", "shamela_direct"]).map(function (tool) { return tool.server_label; })), JSON.stringify(["aljam3"]));
+assert.deepEqual(Array.from(selectionHelpers.normalizeSelectedServerIds(["shamela_direct","unknown"])), []);
 
 
 const buildStart = source.indexOf("  function buildResearchInput(messages, selectedServerIds, model, archiveFtsResults) {");

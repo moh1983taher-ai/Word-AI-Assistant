@@ -4,9 +4,7 @@
 
   const AI_SETTINGS_KEY = "AI_SETTINGS";
   const LEGACY_THREAD_KEY = "AR_MCP_RESEARCH_THREAD";
-  const SHAMELA_THREAD_MAP_KEY = "AR_SHAMELA_DIRECT_THREADS_V1";
   const CHAT_SOURCE_MAP_KEY = "AR_MCP_CHAT_SOURCES_V1";
-  const FALLBACK_SHAMELA_RUNS_PER_THREAD = 5;
   const DEFAULT_TIMEOUT_MS = 300000;
   const GROQ_RESPONSES_URL = "https://api.groq.com/openai/v1/responses";
   const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
@@ -60,14 +58,6 @@
         "ia_get_item",
         "ia_get_text"
       ])
-    }),
-    Object.freeze({
-      id: "shamela_direct",
-      label: "الشاملة المباشرة",
-      mentionLabel: "الشاملة المباشرة",
-      transport: "local",
-      description: "بحث الشاملة عبر إضافة Chrome والجلسة المفتوحة فيها، باستخدام وسيط Cloudflare السحابي.",
-      tools: Object.freeze([])
     }),
     Object.freeze({
       id: "chatgpt_handoff",
@@ -161,60 +151,6 @@
         "المحادثة العادية — اكتب @ لاختيار مصدر بحث";
       state.activeSourceIndicator.classList.remove("has-source");
     }
-  }
-
-  // Store only the Shamela thread ID and local turn counters per Word chat.
-  // Authentication data, cookies, CSRF values and passwords are never stored here.
-  function readShamelaThreadMap() {
-    try {
-      const saved = safeJson(localStorage.getItem(SHAMELA_THREAD_MAP_KEY), {});
-      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function getShamelaThreadRecord(chatId) {
-    if (!chatId) return null;
-    const record = readShamelaThreadMap()[String(chatId)];
-    if (!record || typeof record.threadId !== "string" || !record.threadId.trim()) return null;
-    return {
-      threadId: record.threadId.trim(),
-      runsUsed: Math.max(0, Number(record.runsUsed) || 0),
-      lastMessageCount: Math.max(0, Number(record.lastMessageCount) || 0)
-    };
-  }
-
-  function saveShamelaThreadRecord(chatId, record) {
-    if (!chatId || !record || !record.threadId) return;
-    try {
-      const map = readShamelaThreadMap();
-      map[String(chatId)] = {
-        threadId: String(record.threadId),
-        runsUsed: Math.max(1, Number(record.runsUsed) || 1),
-        lastMessageCount: Math.max(0, Number(record.lastMessageCount) || 0),
-        updatedAt: Date.now()
-      };
-      localStorage.setItem(SHAMELA_THREAD_MAP_KEY, JSON.stringify(map));
-    } catch (error) {
-      console.warn("تعذر حفظ معرّف محادثة الشاملة:", error);
-    }
-  }
-
-  function persistShamelaThreadRecord(chatId, plan, outcome, bridge) {
-    const threadId = String(outcome && outcome.threadId || "").trim();
-    if (!chatId || !plan || !threadId) return;
-    let messageCount = 0;
-    try {
-      const messages = bridge && typeof bridge.getMessages === "function" ? bridge.getMessages(chatId) : [];
-      messageCount = Array.isArray(messages) ? messages.length : 0;
-    } catch (_) { /* The thread ID is still worth preserving after a completed run. */ }
-    const priorRuns = plan.previous ? plan.previous.runsUsed : 0;
-    saveShamelaThreadRecord(chatId, {
-      threadId: threadId,
-      runsUsed: plan.startsNewThread ? 1 : priorRuns + 1,
-      lastMessageCount: messageCount
-    });
   }
 
   // Reuse the provider, API key and model already saved by the main AI settings.
@@ -2130,73 +2066,6 @@
     return "\n\n---\n\n**المصادر التي جرى الرجوع إليها والأدوات المستخدمة:**\n\n" + lines.join("\n");
   }
 
-  function showShamelaConnectionNotice(message) {
-    showNotice(message);
-    if (!state.notice) return;
-    const link = document.createElement("a");
-    link.href = "https://shamela.ws/ai";
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = "فتح الشاملة وتسجيل الدخول";
-    link.style.display = "inline-block";
-    link.style.marginInlineStart = "7px";
-    link.style.textDecoration = "underline";
-    state.notice.appendChild(document.createTextNode(" "));
-    state.notice.appendChild(link);
-  }
-
-  function buildShamelaPrompt(messages, currentQuestion) {
-    const history = Array.isArray(messages) ? messages : [];
-    const previous = history.slice(0, -1).slice(-8).map(function (message) {
-      const role = message && message.role === "assistant" ? "المساعد" : "الباحث";
-      return role + ": " + String(message && message.text || "").trim();
-    }).filter(Boolean).join("\n\n");
-    const question = String(currentQuestion || "").trim();
-    if (!previous) return question;
-    const prefix = "سياق المحادثة السابقة للاستفادة منه عند الحاجة، مع تقديم السؤال الحالي بوصفه المطلوب الأساسي:\n";
-    const suffix = "\n\nالسؤال الحالي:\n" + question;
-    const availableContext = Math.max(0, 11500 - prefix.length - suffix.length);
-    return prefix + previous.slice(-availableContext) + suffix;
-  }
-
-  function formatShamelaSources(sources) {
-    const rows = Array.isArray(sources) ? sources : [];
-    if (!rows.length) return "\n\n**المصادر المسترجعة:** لم تُرجع الشاملة سجلات مصادر.";
-    const lines = rows.map(function (source) {
-      const citation = String(source.citation || (source.ref_id ? "[#" + source.ref_id + "]" : ""));
-      const title = String(source.title || source.book_name || "مصدر غير معنون");
-      const author = String(source.author_name || source.attribution || "");
-      const volume = String(source.volume || "");
-      const page = String(source.printed_page || source.page || "");
-      const location = [volume ? "ج " + volume : "", page ? "ص " + page : ""].filter(Boolean).join("، ");
-      let readerUrl = "";
-      const readerPath = String(source.reader_path || "");
-      if (/^\/book\/\d+(?:\/\d+)?(?:\?.*)?$/.test(readerPath)) {
-        readerUrl = "https://shamela.ws" + readerPath;
-      } else if (source.url) {
-        try {
-          const parsed = new URL(String(source.url));
-          if (parsed.hostname === "shamela.ws" || parsed.hostname === "www.shamela.ws") readerUrl = parsed.href;
-        } catch (_) { /* Ignore untrusted or malformed source URLs. */ }
-      }
-      const details = [author, location].filter(Boolean).join("؛ ");
-      const link = readerUrl ? " — [فتح موضع المصدر](" + readerUrl + ")" : "";
-      return "- " + (citation ? citation + " — " : "") + "**" + title + "**" +
-        (details ? "، " + details : "") + link;
-    });
-    return "\n\n**المصادر المسترجعة من الشاملة:**\n\n" + lines.join("\n");
-  }
-
-  function formatShamelaSourceAudit(audit) {
-    if (!audit || typeof audit !== "object") return "";
-    if (audit.passed === true) return "\n\n**فحص مطابقة الإحالات والمصادر:** اجتاز الفحص الأولي.";
-    const issues = Array.isArray(audit.issues) ? audit.issues : [];
-    if (!issues.length) return "";
-    return "\n\n**ملاحظات توثيقية للمراجعة:**\n" + issues.map(function (issue) {
-      return "- " + String(issue);
-    }).join("\n");
-  }
-
   async function sendMessage(rawText) {
     const rawPrompt = String(rawText || "");
     const visiblePrompt = rawPrompt.trim();
@@ -2218,10 +2087,9 @@
     const question = stripSelectedSourceLabels(visiblePrompt, submissionTokens);
     if (!question) { showNotice("اكتب السؤال بعد اختيار مصدر البحث."); return; }
 
-    const useShamelaDirect = selectedServerIds.indexOf("shamela_direct") >= 0;
     const useChatGPTDirect = selectedServerIds.indexOf("chatgpt_handoff") >= 0;
     const cloudServerIds = selectedServerIds.filter(function (id) {
-      return id !== "shamela_direct" && id !== "chatgpt_handoff";
+      return id !== "chatgpt_handoff";
     });
     const settings = loadSettings();
 
@@ -2230,33 +2098,9 @@
     if (sendButton) sendButton.disabled = true;
     let chatId = "";
     let pending = null;
-    let shamelaStatus = null;
-    let shamelaThreadPlan = null;
     let chatgptStatus = null;
     try {
       if (cloudServerIds.length) validateProviderSettings(settings);
-      if (useShamelaDirect) {
-        const directBridge = window.ShamelaWordBridge;
-        if (!directBridge || typeof directBridge.getStatus !== "function" ||
-            typeof directBridge.askShamela !== "function") {
-          showShamelaConnectionNotice("موصل الشاملة المباشرة غير محمّل في هذه النسخة من أدوات الباحث.");
-          return;
-        }
-        let status;
-        try { status = await directBridge.getStatus(); shamelaStatus = status; }
-        catch (_) {
-          showShamelaConnectionNotice("تعذر الاتصال بوسيط الشاملة السحابي. تحقق من اتصال Cloudflare ورمز الربط ثم أعد المحاولة.");
-          return;
-        }
-        if (!status || status.extensionSeen !== true) {
-          showShamelaConnectionNotice("افتح الشاملة في Chrome، وتأكد من تثبيت إضافة موصل الشاملة السحابي وترك التبويب مفتوحًا.");
-          return;
-        }
-        if (status.shamelaAuthenticated !== true) {
-          showShamelaConnectionNotice("جلسة الشاملة غير مسجلة الدخول أو انتهت. سجّل الدخول ثم أعد المحاولة.");
-          return;
-        }
-      }
       if (useChatGPTDirect) {
         const chatgptBridge = window.ChatGPTWordBridge;
         if (!chatgptBridge || typeof chatgptBridge.getStatus !== "function" ||
@@ -2293,33 +2137,8 @@
       hideNotice();
 
       const history = bridge.getMessages(chatId);
-      let shamelaQuery = question;
-      if (useShamelaDirect) {
-        const previousThread = getShamelaThreadRecord(chatId);
-        const advertisedLimit = Number(shamelaStatus && shamelaStatus.limits && shamelaStatus.limits.runsPerThread);
-        const maxRunsPerThread = Number.isFinite(advertisedLimit) && advertisedLimit > 0
-          ? Math.floor(advertisedLimit)
-          : FALLBACK_SHAMELA_RUNS_PER_THREAD;
-        const startsNewThread = !previousThread || previousThread.runsUsed >= maxRunsPerThread;
-        const hasInterveningMessages = Boolean(previousThread &&
-          previousThread.lastMessageCount > 0 &&
-          history.length > previousThread.lastMessageCount + 1);
-        shamelaThreadPlan = {
-          previous: previousThread,
-          threadId: startsNewThread ? null : previousThread.threadId,
-          startsNewThread: startsNewThread,
-          maxRunsPerThread: maxRunsPerThread
-        };
-        // Reuse Shamela's own history for normal follow-ups. Only copy recent
-        // Word context when starting/rolling over a Shamela thread or when
-        // messages in Word occurred without sending them to Shamela.
-        if (startsNewThread || hasInterveningMessages) {
-          shamelaQuery = buildShamelaPrompt(history, question);
-        }
-      }
       const selectedServerLabels = getSelectedSourceLabels(selectedServerIds).join(" + ");
       const directNames = [];
-      if (useShamelaDirect) directNames.push("الشاملة المباشرة");
       if (useChatGPTDirect) directNames.push("جلسة ChatGPT");
       const providerName = cloudServerIds.length
         ? (directNames.length ? directNames.join(" و") + " و" : "") +
@@ -2330,12 +2149,6 @@
           ? "يرسل السؤال إلى ChatGPT وينتظر عودة الإجابة إلى أدوات الباحث…"
           : "يُنفّذ البحث في " + selectedServerLabels + " عبر " + providerName + "…");
 
-      const onShamelaProgress = function (update) {
-        if (!pending || typeof bridge.updatePendingMessage !== "function") return;
-        const progress = String(update && update.progress || "تبحث الشاملة...");
-        const answer = String(update && update.answer || "");
-        bridge.updatePendingMessage(pending, answer ? progress + "\n\n" + answer : progress);
-      };
       const onChatGPTProgress = function (update) {
         if (!pending || typeof bridge.updatePendingMessage !== "function") return;
         const progress = String(update && update.progress || "ChatGPT ينشئ الإجابة...");
@@ -2351,12 +2164,6 @@
       const cloudPromise = cloudServerIds.length
         ? callCloudResearch(history, settings, cloudServerIds)
         : Promise.resolve(null);
-      const directPromise = useShamelaDirect
-        ? window.ShamelaWordBridge.askShamela(shamelaQuery, {
-            threadId: shamelaThreadPlan ? shamelaThreadPlan.threadId : null,
-            onProgress: onShamelaProgress
-          })
-        : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
         ? (async function () {
             const wordTools = window.ChatGPTWordTools;
@@ -2371,40 +2178,22 @@
         : Promise.resolve(null);
       const outcomes = await Promise.all([
         Promise.resolve(cloudPromise).then(value => ({ value }), error => ({ error })),
-        Promise.resolve(directPromise).then(value => ({ value }), error => ({ error })),
         Promise.resolve(chatgptPromise).then(value => ({ value }), error => ({ error }))
       ]);
       const cloudOutcome = outcomes[0];
-      const directOutcome = outcomes[1];
-      const chatgptOutcome = outcomes[2];
-      const directError = directOutcome.error || null;
-      const directResult = directOutcome.value || null;
-      const partialAnswer = directError ? String(directError.partialAnswer || "") : "";
-      const partialSources = directError && Array.isArray(directError.sources) ? directError.sources : [];
+      const chatgptOutcome = outcomes[1];
 
       const chatgptAnswer = String(chatgptOutcome.value && chatgptOutcome.value.answer || "").trim();
       const chatgptPartialAnswer = String(chatgptOutcome.error && chatgptOutcome.error.partialAnswer || "").trim();
       const chatgptCompleted = Boolean(chatgptOutcome.value && chatgptOutcome.value.ready && chatgptAnswer);
       const chatgptHasAnswer = chatgptCompleted || Boolean(chatgptPartialAnswer);
-      if (!cloudOutcome.value && !directResult && !partialAnswer && !chatgptHasAnswer) {
-        throw chatgptOutcome.error || directError || cloudOutcome.error ||
+      if (!cloudOutcome.value && !chatgptHasAnswer) {
+        throw chatgptOutcome.error || cloudOutcome.error ||
           new Error("تعذر إكمال الطلب في المصادر المختارة.");
       }
 
       const sections = [];
       const allSources = [];
-      if (directResult) {
-        sections.push("### إجابة الشاملة المباشرة\n\n" +
-          String(directResult.answer || "").trim() +
-          formatShamelaSources(directResult.sources) +
-          formatShamelaSourceAudit(directResult.sourceAudit));
-        allSources.push({ server: "shamela_direct", label: "الشاملة المباشرة", tool: "Shamela AI" });
-      } else if (partialAnswer) {
-        sections.push("### إجابة جزئية من الشاملة المباشرة\n\n" + partialAnswer +
-          formatShamelaSources(partialSources) +
-          "\n\n**تنبيه:** لم يصل حدث اكتمال الإجابة من الشاملة: " + String(directError.message || directError));
-        allSources.push({ server: "shamela_direct", label: "الشاملة المباشرة", tool: "Shamela AI" });
-      }
       if (chatgptCompleted) {
         sections.push("### إجابة ChatGPT\n\n" + chatgptAnswer);
         allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
@@ -2418,13 +2207,10 @@
         allSources.push.apply(allSources, normalizeToolCalls(cloudOutcome.value.toolCalls));
       }
       const warnings = [];
-      if (directError && !partialAnswer && cloudOutcome.value) {
-        warnings.push("تعذر إكمال طلب الشاملة المباشرة: " + String(directError.message || directError));
-      }
-      if (cloudOutcome.error && directResult) {
+      if (cloudOutcome.error && chatgptHasAnswer) {
         warnings.push("تعذر إكمال مصدر البحث السحابي: " + String(cloudOutcome.error.message || cloudOutcome.error));
       }
-      if (chatgptOutcome.error && (cloudOutcome.value || directResult || chatgptPartialAnswer)) {
+      if (chatgptOutcome.error && (cloudOutcome.value || chatgptPartialAnswer)) {
         warnings.push("تعذر إكمال استقبال إجابة ChatGPT: " + String(chatgptOutcome.error.message || chatgptOutcome.error));
       }
       if (warnings.length) sections.push("**تنبيهات:**\n" + warnings.map(item => "- " + item).join("\n"));
@@ -2436,26 +2222,22 @@
         sources: allSources,
         provider: chatgptHasAnswer
           ? "chatgpt-handoff"
-          : (directResult || partialAnswer
-            ? (cloudOutcome.value ? "mixed" : "shamela-direct")
-            : (cloudOutcome.value ? (cloudOutcome.value.provider || settings.provider) : settings.provider)),
+          : (cloudOutcome.value?.provider || settings.provider),
         model: cloudOutcome.value ? (cloudOutcome.value.model || settings.model) : "",
-        isError: Boolean(partialAnswer && !directResult),
+        isError: Boolean(chatgptPartialAnswer && !chatgptCompleted && !cloudOutcome.value),
         documentRevision: chatgptOutcome.value && chatgptOutcome.value.documentRevision
           ? chatgptOutcome.value.documentRevision
           : null
       });
-      if (useShamelaDirect) persistShamelaThreadRecord(chatId, shamelaThreadPlan, directResult || directError, bridge);
     } catch (error) {
       if (pending) bridge.removePendingMessage(pending);
       const message = error && error.message ? error.message : "حدث خطأ غير متوقع أثناء البحث في المصادر.";
       if (chatId) {
         bridge.appendAssistantMessage(chatId, message, {
-          provider: useChatGPTDirect ? "chatgpt-handoff" : (useShamelaDirect ? "shamela-direct" : settings.provider),
+          provider: useChatGPTDirect ? "chatgpt-handoff" : settings.provider,
           model: cloudServerIds.length ? settings.model : "",
           isError: true
         });
-        if (useShamelaDirect) persistShamelaThreadRecord(chatId, shamelaThreadPlan, error, bridge);
       } else if (!state.notice || state.notice.hidden) showNotice(message);
     } finally {
       state.busy = false;
@@ -2556,10 +2338,6 @@
   }
   // Reuse the existing cloud provider validation and read-only server allowlists.
   window.researchAgentSearch = async function (server, query) {
-    if (server === "shamela_direct" && window.ShamelaWordBridge?.askShamela) {
-      const result = await window.ShamelaWordBridge.askShamela(query, {threadId:null});
-      return {answer:String(result.answer || "").slice(0,8000),sources:formatShamelaSources(result.sources).slice(0,3000)};
-    }
     if (!["aljam3","shamela","internet_archive"].includes(server)) throw new Error("Unknown source");
     const result = await callCloudResearch([{role:"user",text:query,content:query}], loadSettings(), [server]);
     return {answer:result.answer.slice(0,8000), sources:normalizeToolCalls(result.toolCalls).slice(0,20)};

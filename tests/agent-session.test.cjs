@@ -123,14 +123,12 @@ test("no external request without approval",async()=>{
     await f.run("بحث");
     assert.equal(calls,0);
 });
-test("DuckAI direct source, scoped evidence and task cleanup",async()=>{
-    globalThis.ShamelaWordBridge={askShamela:async()=>{}};
-    try{
-        const f=fixture();
+test("Gemini MCP source, scoped evidence and task cleanup",async()=>{
+        const f=fixture("gemini");
         f.options.approveSearch=async()=>true;
         f.options.searchSource=async()=>({answer:"مرجع خاص"});
         f.queue.push(tool("plan_task",{steps:[{tool:"research_source",goal:"توثيق"}]}),
-            tool("research_source",{server:"shamela_direct",query:"دليل"}),()=>{throw Error("offline");});
+            tool("research_source",{server:"shamela",query:"دليل"}),()=>{throw Error("offline");});
         await assert.rejects(f.run("ابحث"),/offline/);
         assert(!JSON.stringify([...f.store]).includes("مرجع خاص"));
         f.queue.push(({context})=>{
@@ -139,5 +137,4 @@ test("DuckAI direct source, scoped evidence and task cleanup",async()=>{
         });
         await f.run("استأنف");
         assert.equal(f.store.size,0);
-    }finally{delete globalThis.ShamelaWordBridge;}
 });
