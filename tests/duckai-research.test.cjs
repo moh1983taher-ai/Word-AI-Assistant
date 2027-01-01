@@ -146,3 +146,20 @@ test("DuckAI does not retry an invalid request",async t=>{
     await assert.rejects(research(messages,settings,[servers[0]],stub([])),/400/);
     assert.equal(global.fetch.mock.calls.length,1);
 });
+
+test("explicit Shamela book request skips planning and avoids duplicate broad evidence",async t=>{
+    const calls=[];
+    const send=libraryStub(calls);
+    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    const question="ابحث عن قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي";
+    for(const prefix of ["الشاملة ",""]){
+        await research([{text:prefix+question}],{...settings,approvedQuery:false},[library],send);
+        const input=JSON.parse(global.fetch.mock.calls.at(-1).arguments[1].body);
+        const results=JSON.parse(input.messages.at(-1).content).toolResults;
+        assert.deepEqual(results.map(e=>e.tool),["shamela_find_scoped"]);
+        assert.match(results[0].text,/بناء القوي على الضعيف/);
+        assert.deepEqual(calls.at(-1)[1],{query:"بناء القوي على الضعيف",book_names:["المبسوط"],author_names:["السرخسي"],difficulty:"hard"});
+        t.mock.restoreAll();
+        mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    }
+});
