@@ -295,7 +295,7 @@
     return {
       ready: false,
       title: "المزود الحالي غير مفعّل للبحث عبر MCP",
-      detail: "المسار السحابي متاح حالياً مع Groq وGemini. غيّر المزود من إعدادات الذكاء الاصطناعي العامة."
+      detail: "اختر DuckAI أو Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة."
     };
   }
 
@@ -450,10 +450,10 @@
         const description = document.createElement("span");
         description.className = "mcp-mention-description";
         description.textContent = server.transport === "local"
-          ? "عبر إضافة Chrome والجلسة المفتوحة في الشاملة والوسيط السحابي"
+          ? server.description
           : server.transport === "normal"
             ? "إيقاف توجيه المصادر والعودة إلى الدردشة المعتادة"
-            : "استدعاء خادم MCP السحابي لهذا المصدر";
+            : "البحث عبر MCP في " + server.label;
         copy.appendChild(name);
         copy.appendChild(description);
         option.appendChild(symbol);
@@ -2145,6 +2145,9 @@
       hideNotice();
 
       const history = bridge.getMessages(chatId);
+      if (settings.provider === "duckai" && history.length) {
+        history[history.length - 1] = { role: "user", text: question };
+      }
       const selectedServerLabels = getSelectedSourceLabels(selectedServerIds).join(" + ");
       const directNames = [];
       if (useChatGPTDirect) directNames.push("جلسة ChatGPT");

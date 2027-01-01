@@ -8,6 +8,25 @@ const search={
     internet_archive:q=>["ia_search_items",{query:q,mediatype:"texts",rows:5}]
 };
 
+// Follow-ups may reference returned records, never send arbitrary extra text.
+const lookups={
+    get_page:["file_id","page_number","offset","max_chars"],
+    get_book:["id"],
+    shamela_open:["book_id","page_id","max_chars"],
+    ia_get_item:["identifier","max_files"],
+    ia_get_text:["identifier","leaf","char_offset","max_chars"]
+};
+function validLookup(name,args,entries){
+    const keys=lookups[name];
+    if(!keys || !args[keys[0]]) return false;
+    if(Object.entries(args).some(([key,value])=>!keys.includes(key) ||
+        (key==="identifier"?typeof value!=="string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(value)
+        :!Number.isSafeInteger(value) || value<0))) return false;
+    const key=keys[0];
+    const marker=JSON.stringify(key)+":"+JSON.stringify(args[key]);
+    return entries.some(entry=>entry.text.split(marker).slice(1).some(rest=>/^[,}]/.test(rest)));
+}
+
 function decode(text){
     // Streamable HTTP may send progress events before the actual response.
     const frames=text.trimStart().startsWith("{")?[text]:text.split(/\r?\n\r?\n/)
@@ -47,7 +66,8 @@ async function connect(server,send){
     const {tools}=await send(server,"tools/list");
     const catalog=tools.filter(t=>server.tools.includes(t.name)).map(t=>{
         const schema=t.inputSchema;
-        const properties=Object.fromEntries(Object.entries(schema.properties).map(([key,p])=>
+        const properties=Object.fromEntries(Object.entries(schema.properties)
+            .filter(([key])=>!lookups[t.name] || lookups[t.name].includes(key)).map(([key,p])=>
             [key,{type:p.type,items:p.items?.type?{type:p.items.type}:undefined,enum:p.enum}]));
         return {name:t.name,schema:{type:"object",properties,required:schema.required||[]}};
     });
@@ -113,7 +133,7 @@ async function research(messages,settings,servers,send=rpc){
         });
         if(!entries.length) throw new Error(warnings.join("\n"));
         const catalog=connections.flatMap(c=>c.catalog.filter(t=>
-            ["get_page","get_book","shamela_open","ia_get_item","ia_get_text"].includes(t.name)));
+            Object.hasOwn(lookups,t.name)));
         const finish=answer=>({provider:"duckai",model:settings.model,
             answer:[answer,...warnings].join("\n\n"),toolCalls:entries.map(({server,label,tool})=>({server,label,tool}))});
         for(let i=0;i<=3;i++){
@@ -123,9 +143,10 @@ async function research(messages,settings,servers,send=rpc){
             const {name,args}=decision;
             const connection=connections.find(c=>c.catalog.some(t=>t.name===name));
             if(i===3 || !connection || !catalog.some(t=>t.name===name)) break;
-            const evidence=entries.filter(e=>e.server===connection.server.id).map(e=>e.text).join("\n");
-            const idKey=({get_page:"file_id",get_book:"id",shamela_open:"book_id",ia_get_item:"identifier",ia_get_text:"identifier"})[name];
-            if(!args[idKey] || !evidence.includes(String(args[idKey]))) break;
+            if(!validLookup(name,args,entries.filter(e=>e.server===connection.server.id))){
+                warnings.push("تعذّر التحقق من معرّف الموضع. المعروض مقتطفات البحث فقط.");
+                break;
+            }
             try{entries.push(await read(connection,name,args,send));}
             catch(error){warnings.push(connection.server.label+" — "+error.message);break;}
         }

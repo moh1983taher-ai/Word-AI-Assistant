@@ -52,3 +52,10 @@ test("manual multi-source search preserves partial results",async t=>{
 test("no model answer on total outage",async()=>{
     await assert.rejects(research(messages,settings,servers,async()=>{throw Error("offline");}),/offline/);
 });
+test("a partial identifier cannot open another record",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"tool",name:"get_page",args:{file_id:4,page_number:3}}]);
+    const result=await research(messages,settings,servers.slice(0,1),stub(calls));
+    assert.equal(calls.length,1);
+    assert.match(result.answer,/معرّف/);
+});
