@@ -259,7 +259,12 @@
   function getCloudProviderStatus(settings) {
     const current = settings || loadSettings();
     if (!current.provider) {
-      return { ready: false, title: "لم يُحدد مزود الذكاء الاصطناعي", detail: "اختر Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة." };
+      return { ready: false, title: "لم يُحدد مزود الذكاء الاصطناعي", detail: "اختر DuckAI أو Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة." };
+    }
+    if (current.provider === "duckai") {
+      return current.model
+        ? { ready: true, title: "DuckAI", detail: current.model }
+        : { ready: false, title: "اختر نموذج DuckAI", detail: "احفظ النموذج في إعدادات الذكاء الاصطناعي." };
     }
     if (!current.key) {
       return { ready: false, title: "مفتاح API غير موجود", detail: "أدخل المفتاح واحفظه من إعدادات الذكاء الاصطناعي العامة." };
@@ -2026,6 +2031,9 @@
     if (!selected.length) {
       throw new Error("لم تحدد مصدرًا للبحث. اكتب @ واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
+    if (active.provider === "duckai") {
+      return require("./duckai-research").research(messages, active, getSelectedMcpServers(selected));
+    }
     let archiveFtsResults = null;
     if (selected.indexOf("internet_archive") >= 0) {
       const archiveQuery = extractArchiveFtsQuery(messages);
@@ -2042,7 +2050,7 @@
     }
     if (active.provider === "groq") return callGroqResearch(messages, active, selected, archiveFtsResults);
     if (active.provider === "gemini") return callGeminiResearch(messages, active, selected, archiveFtsResults);
-    throw new Error("البحث السحابي عبر MCP متاح حالياً مع Groq وGemini فقط.");
+    throw new Error("اختر DuckAI أو Gemini أو Groq للبحث عبر MCP.");
   }
 
   function normalizeToolCalls(calls) {
@@ -2142,7 +2150,7 @@
       if (useChatGPTDirect) directNames.push("جلسة ChatGPT");
       const providerName = cloudServerIds.length
         ? (directNames.length ? directNames.join(" و") + " و" : "") +
-          (settings.provider === "groq" ? "Groq" : "Gemini")
+          (settings.provider === "duckai" ? "DuckAI" : settings.provider === "groq" ? "Groq" : "Gemini")
         : (directNames.join(" و") || "مصدر البحث");
       pending = bridge.addPendingMessage(chatId,
         useChatGPTDirect
@@ -2202,7 +2210,7 @@
         allSources.push({ server: "chatgpt_handoff", label: "ChatGPT", tool: "Signed-in ChatGPT browser session" });
       }
       if (cloudOutcome.value) {
-        sections.push("### نتائج البحث السحابي\n\n" +
+        sections.push("### نتائج البحث عبر MCP\n\n" +
           cloudOutcome.value.answer.trim() + formatToolTrace(cloudOutcome.value));
         allSources.push.apply(allSources, normalizeToolCalls(cloudOutcome.value.toolCalls));
       }
@@ -2339,7 +2347,7 @@
   // Reuse the existing cloud provider validation and read-only server allowlists.
   window.researchAgentSearch = async function (server, query) {
     if (!["aljam3","shamela","internet_archive"].includes(server)) throw new Error("Unknown source");
-    const result = await callCloudResearch([{role:"user",text:query,content:query}], loadSettings(), [server]);
+    const result = await callCloudResearch([{role:"user",text:query,content:query}], {...loadSettings(), approvedQuery:true}, [server]);
     return {answer:result.answer.slice(0,8000), sources:normalizeToolCalls(result.toolCalls).slice(0,20)};
   };
   window.addEventListener("word-ai-chat-ready", initialize);
