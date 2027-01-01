@@ -6210,127 +6210,6 @@ body.dark #save-settings,
 
 
 /* =========================================================
-   SMART SEARCH ACTIVITY
-   ========================================================= */
-
-.smart-search-activity {
-    width: auto !important;
-
-    max-width: none !important;
-
-    margin: 4px 0 10px 0 !important;
-
-    padding: 0 !important;
-
-    background: transparent !important;
-
-    border: none !important;
-
-    box-shadow: none !important;
-
-    color: #7F8D84 !important;
-
-    font-size: 12px !important;
-
-    font-weight: 400 !important;
-
-    line-height: 1.8 !important;
-
-    direction: rtl;
-
-    text-align: right;
-
-    overflow: visible !important;
-}
-
-.smart-search-activity-line {
-    display: flex;
-
-    align-items: center;
-
-    gap: 8px;
-
-    min-height: 24px;
-
-    margin: 0;
-
-    opacity: 0;
-
-    transform: translateY(3px);
-
-    transition:
-        opacity 0.8s ease,
-        transform 0.8s ease;
-}
-
-.smart-search-activity-line.visible {
-    opacity: 0.88;
-
-    transform: translateY(0);
-}
-
-.smart-search-activity-line.fade-out {
-    opacity: 0;
-
-    transform: translateY(-3px);
-
-    transition:
-        opacity 0.8s ease,
-        transform 0.8s ease;
-}
-
-.smart-search-activity-dot {
-    display: inline-flex;
-
-    align-items: center;
-    justify-content: center;
-
-    flex: 0 0 auto;
-
-    width: 6px;
-    height: 6px;
-
-    border-radius: 50%;
-
-    background: #7F8D84;
-
-    opacity: 0.9;
-
-    animation:
-        smartSearchPulse 1.8s ease-in-out infinite;
-}
-
-.smart-search-activity-text {
-    color: #68766E;
-
-    font-size: 12.5px;
-
-    font-weight: 400;
-
-    line-height: 1.8;
-
-    letter-spacing: 0;
-
-    white-space: nowrap;
-}
-
-@keyframes smartSearchPulse {
-    0%,
-    100% {
-        opacity: 0.45;
-
-        transform: scale(0.85);
-    }
-
-    50% {
-        opacity: 1;
-
-        transform: scale(1.08);
-    }
-}
-
-
-/* =========================================================
    SAFETY FOR POPUPS NEAR BOTTOM
    ========================================================= */
 
@@ -6669,8 +6548,7 @@ body.dark #save-settings,
 @media (prefers-reduced-motion: reduce) {
 
     .reference-collapsible-header,
-    .reference-collapsible-arrow,
-    .smart-search-activity-line {
+    .reference-collapsible-arrow {
         transition: none;
     }
 

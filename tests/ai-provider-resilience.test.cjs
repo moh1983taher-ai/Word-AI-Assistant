@@ -27,8 +27,8 @@ assert.equal(source.includes("127.0.0.1:8080"), false,
     "the removed legacy DuckAgent port must not remain in the UI");
 assert.equal((source.match(/DUCKAI_MODELS_URL/g) || []).length, 2,
     "the model endpoint must be centralized and used by the model loader");
-assert.equal((source.match(/DUCKAI_CHAT_COMPLETIONS_URL/g) || []).length, 9,
-    "all eight completion call sites, including agent chat, must use the centralized endpoint");
+assert.equal((source.match(/DUCKAI_CHAT_COMPLETIONS_URL/g) || []).length, 7,
+    "all six completion call sites, including agent chat, must use the centralized endpoint");
 assert.match(source, /await runAgentChat\(\{[\s\S]*?endpoint: DUCKAI_CHAT_COMPLETIONS_URL,/, 
     "agent chat must use the centralized DuckAI endpoint");
 

@@ -9,7 +9,7 @@ const {createProviderAdapter}=require("./provider-adapter");
 const {session}=require("./agent-session");
 const previews=new WeakMap();
 
-async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,librarySearch,memorySearch,revision,approveEdit,
+async function runAgentChat({request,messages,settings,endpoint,word,preferences="",document,project,signal,fetchImpl,onProgress,memorySearch,revision,approveEdit,
     chatId,storage,onActivity,searchSource,approveSearch,isCurrent=()=>true}) {
     const run=session({storage,chatId,project,document,settings,request,onActivity});
     if(run.response) return run.response;
@@ -38,15 +38,6 @@ async function runAgentChat({request,messages,settings,endpoint,word,preferences
             return matches;
         };
     }
-    if(typeof librarySearch==="function") handlers.search_library=async({query,provider,limit=10})=>{
-        if(!["all","shamela","aljam3"].includes(provider))throw new Error("Unsupported library provider");
-        const data=await librarySearch(query,provider,100,limit);
-        return {results:(Array.isArray(data?.results)?data.results:[]).slice(0,limit).map(r=>({
-            title:r.title,book:r.book,author:r.author,source:r.source,part:r.part,page:r.page,
-            text:String(r.text||r.snippet||r.content||"").slice(0,2000)
-        }))};
-    };
-    if(typeof memorySearch==="function")handlers.search_memory=async({query})=>({text:String(await memorySearch(query)||"").slice(0,12000)});
     const previous=previews.get(revision);
     const resume=previous && previous.scope===run.scope && /^(?:نعم\s+)?(?:طبق|طبّق|اعتمد|ألغ|ارفض)(?: التعديل| المعاينة)?[.!؟]?$/u.test(request.trim());
     const canEdit=revision && typeof approveEdit==="function";

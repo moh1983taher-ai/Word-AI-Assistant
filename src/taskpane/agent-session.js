@@ -2,7 +2,7 @@
 
 const labels={
     read_selection:"قراءة التحديد",read_document:"قراءة المستند",read_footnotes:"قراءة الحواشي",
-    search_document:"البحث في المستند",search_library:"البحث في المكتبة",search_memory:"استرجاع الذاكرة",
+    search_document:"البحث في المستند",search_memory:"استرجاع الذاكرة",
     research_source:"البحث في المصدر الخارجي",instructions:"تحميل التعليمات",propose_edit:"فحص التعديل",
     plan_task:"تخطيط المهمة",approval:"مراجعة التعديل",apply:"التطبيق والتحقق"
 };
@@ -60,7 +60,7 @@ function session({storage,chatId,project,document,settings,request,onActivity}){
         get task(){return task?{...task,recentEvidence:cache.get(key)||[]}:null;},
         step(name,result){
             if(task?.steps?.[task.next]?.tool===name && result && !result.error && !result.editError){
-                if(["search_library","research_source"].includes(name)){
+                if(name==="research_source"){
                     const entries=cache.get(key)||[];
                     entries.push({step:task.next,excerpt:JSON.stringify(result).slice(0,3000)});
                     if(cache.size>=8 && !cache.has(key))cache.delete(cache.keys().next().value);
