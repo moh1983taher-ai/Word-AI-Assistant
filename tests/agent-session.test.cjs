@@ -138,3 +138,16 @@ test("Gemini MCP source, scoped evidence and task cleanup",async()=>{
         await f.run("استأنف");
         assert.equal(f.store.size,0);
 });
+
+test("MCP evidence appears once in the active request",async()=>{
+    const f=fixture("gemini");
+    f.options.approveSearch=async()=>true;
+    f.options.searchSource=async()=>({answer:"نص الدليل"});
+    f.queue.push(tool("plan_task",{steps:[{tool:"research_source",goal:"المراجعة"}]}),
+        tool("research_source",{server:"aljam3",query:"دليل"}),input=>{
+            assert.equal(input.toolResults.at(-1).result.answer,"نص الدليل");
+            assert.deepEqual(input.context.task.recentEvidence,[]);
+            return answer("تم");
+        });
+    await f.run("راجع النص");
+});
