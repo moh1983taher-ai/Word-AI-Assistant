@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ManifestFile,
     [Parameter(Mandatory = $true)][string]$ProviderLauncherFile
@@ -16,7 +16,7 @@ $ProviderTaskName = 'ResearchTools DuckAI Provider'
 $ProviderLauncher = Join-Path $Root 'ResearchTools-DuckAI-Provider.vbs'
 $AppId = 'f8a582b1-eaf2-44f9-8166-d034255586ad'
 $PreferredCatalog = '7A4F5D92-3C81-4B6E-9D27-51C8A6E4F103'
-New-Item -ItemType Directory -Path $Root,$Backup,$Logs -Force | Out-Null
+
 
 function Log([string]$Message) {
     Add-Content -LiteralPath $Log -Encoding UTF8 -Value ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Message)
@@ -237,20 +237,25 @@ function Install-Manifest([string]$Catalog) {
 }
 
 try {
+    New-Item -ItemType Directory -Path $Root,$Backup,$Logs -Force | Out-Null
+    Log 'Setup started.'
     if (@(Get-Process -Name WINWORD -ErrorAction SilentlyContinue).Count -gt 0) { throw 'أغلق Microsoft Word بالكامل ثم أعد تشغيل Setup.' }
     if (-not (Test-Path -LiteralPath $ManifestFile -PathType Leaf)) { throw 'ملف Manifest غير موجود.' }
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل Duck.ai العام غير موجود.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ResearchToolsReader.exe') -PathType Leaf)) { throw 'Library reader executable is missing.' }
+    [xml]$preflight = Get-Content -LiteralPath $ManifestFile -Raw
+    if ($preflight.SelectSingleNode("//*[local-name()='Id']").InnerText -ne $AppId) { throw 'Invalid manifest ID.' }
+    $catalog = Get-Catalog
     Log 'بدء تثبيت إضافة Word وتنظيف مكونات MCP المحلية مع الحفاظ على مزود Duck.ai العام.'
     Remove-LegacyLocalMcpServices
     Install-DuckAIProvider
-    $catalog = Get-Catalog
     Install-Manifest -Catalog $catalog
     Log 'اكتمل التثبيت. البحث عبر MCP متاح مع DuckAI وGemini وGroq.'
     exit 0
 }
 catch {
     $message = $_.Exception.Message
-    try { Log ('ERROR: ' + $message) } catch { }
-    Write-Error $message
+    try { Log ('ERROR: ' + ($_ | Out-String) + $_.ScriptStackTrace) } catch { }
+    [Console]::Error.WriteLine(($_ | Out-String))
     exit 1
 }
