@@ -20,7 +20,7 @@ var endpoints = map[string]string{
 var allowed = map[string]map[string]bool{
  "aljam3": {"search":true,"list_books":true,"get_book":true,"get_page":true,"list_authors":true,"list_categories":true,"list_libraries":true},
  "shamela": {"shamela_find":true,"shamela_find_scoped":true,"shamela_open":true,"shamela_open_many":true},
- "internet_archive": {"ia_search_items":true,"ia_get_item":true,"ia_get_text":true},
+ "internet_archive": {"ia_search_book":true,"ia_search_items":true,"ia_get_item":true,"ia_get_text":true},
 }
 
 var client = http.Client{Timeout:45*time.Second, CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
@@ -64,7 +64,9 @@ func serve(w http.ResponseWriter,r *http.Request){
  req.Header.Set("Content-Type","application/json")
  req.Header.Set("Accept","application/json, text/event-stream")
  if in.Method!="initialize"{req.Header.Set("MCP-Protocol-Version","2025-06-18")}
- resp,err:=client.Do(req)
+ transport:=client
+ if in.Name=="ia_search_book" {transport.Timeout=95*time.Second}
+ resp,err:=transport.Do(req)
  if err!=nil{http.Error(w,"Source unavailable",502);return}
  defer resp.Body.Close()
  if resp.StatusCode<200 || resp.StatusCode>=300 {http.Error(w,"Source error",resp.StatusCode);return}
@@ -75,6 +77,6 @@ func serve(w http.ResponseWriter,r *http.Request){
 }
 
 func main(){
- server:=http.Server{Addr:address,Handler:http.HandlerFunc(serve),ReadTimeout:8*time.Second,WriteTimeout:52*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:16384}
+ server:=http.Server{Addr:address,Handler:http.HandlerFunc(serve),ReadTimeout:8*time.Second,WriteTimeout:102*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:16384}
  if err:=server.ListenAndServe();err!=nil{panic(err)}
 }

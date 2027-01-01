@@ -45,3 +45,11 @@ func TestReadOnlyForward(t *testing.T) {
   t.Fatal(recorder.Code)
  }
 }
+
+func TestArchiveBookSearchScope(t *testing.T) {
+ for server, tools := range allowed {
+  if tools["ia_search_book"] != (server == "internet_archive") {
+   t.Fatalf("unexpected ia_search_book permission for %s", server)
+  }
+ }
+}
