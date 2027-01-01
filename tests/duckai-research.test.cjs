@@ -17,7 +17,7 @@ function stub(calls,failed){
         if(s.id===failed)throw Error("offline");
         if(method==="initialize")return {protocolVersion:"2025-06-18"};
         if(method==="tools/list")return {tools:s.tools.map(name=>({name,inputSchema:{properties:
-            Object.fromEntries(["q","per_page","keywords","difficulty","query","mediatype","rows","file_id","page_number"].map(k=>[k,{}]))}}))};
+            Object.fromEntries(["q","per_page","keywords","difficulty","query","mediatype","rows","page","file_id","page_number"].map(k=>[k,{}]))}}))};
         if(method==="tools/call"){
             calls.push([name,args]);
             return {content:[{type:"text",text:'{"file_id":42,"page_number":3}'}]};
@@ -58,4 +58,54 @@ test("a partial identifier cannot open another record",async t=>{
     const result=await research(messages,settings,servers.slice(0,1),stub(calls));
     assert.equal(calls.length,1);
     assert.match(result.answer,/معرّف/);
+});
+
+const library={...servers[1],tools:["shamela_find","shamela_find_scoped","shamela_open","shamela_open_many"]};
+function libraryStub(calls){
+    return async(s,method,name,args)=>{
+        if(method==="tools/list")return {tools:s.tools.map(name=>({name,inputSchema:{properties:
+            Object.fromEntries("keywords difficulty book_queries author_queries query book_names author_names pages context book_id page_id".split(" ").map(k=>[k,{}]))}}))};
+        if(method!=="tools/call")return stub(calls)(s,method);
+        calls.push([name,args]);
+        if(name==="shamela_find")return {structuredContent:{evidence:{sources:[{book_id:1125,page_id:231,text:"شرح الوقاية"}]}}};
+        return {structuredContent:{evidence:{sources:[{book_id:5423,page_id:250,text:"س".repeat(8000)+"بناء القوي على الضعيف"}]},
+            results:[{book_id:5423,page_id:217}]}};
+    };
+}
+const question=[{text:"ابحث عن «بناء القوي على الضعيف» في المبسوط للسرخسي"}];
+test("named book requires scoped follow-up before answering, even with approved query",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    await research(question,settings,[library],libraryStub(calls));
+    assert.deepEqual(calls,[
+        ["shamela_find",{keywords:["بناء القوي على الضعيف"],difficulty:"hard",book_queries:["المبسوط"],author_queries:["السرخسي"]}],
+        ["shamela_find_scoped",{query:"بناء القوي على الضعيف",difficulty:"hard",book_names:["المبسوط"],author_names:["السرخسي"]}]
+    ]);
+    const input=JSON.parse(global.fetch.mock.calls[0].arguments[1].body);
+    assert.match(input.messages.at(-1).content,/س+بناء القوي على الضعيف/);
+});
+test("manual plan and batch open keep page pairs outside initial evidence",async t=>{
+    const calls=[];
+    const pages=[{book_id:5423,page_id:250},{book_id:5423,page_id:217}];
+    mockModel(t,[{type:"answer",text:JSON.stringify({book:"المبسوط",author:"السرخسي",query:"بناء القوي على الضعيف"})},
+        {type:"tool",name:"shamela_open_many",args:{pages,context:1}},{type:"answer",text:"نتيجة"}]);
+    await research(question,{...settings,approvedQuery:false},[library],libraryStub(calls));
+    assert.deepEqual(calls[2],["shamela_open_many",{pages,context:1}]);
+});
+test("reject page from a different book and unapproved follow-up text",async t=>{
+    for(const [name,args] of [["shamela_open",{book_id:5423,page_id:231}],["shamela_find_scoped",{query:"بيانات خارج السؤال"}]]){
+        const calls=[];
+        mockModel(t,[{type:"tool",name,args}]);
+        await research(question,settings,[library],libraryStub(calls));
+        assert.equal(calls.length,2);
+        t.mock.restoreAll();
+    }
+});
+test("repeat searches can page through both other sources without adding new text",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"tool",name:"search",args:{q:"العادة",page:2}},
+        {type:"tool",name:"ia_search_items",args:{query:"العادة",page:2}},
+        {type:"answer",text:"نتيجة"}]);
+    await research(messages,settings,[servers[0],servers[2]],stub(calls));
+    assert.deepEqual(calls.map(([name])=>name),["search","ia_search_items","search","ia_search_items"]);
 });
