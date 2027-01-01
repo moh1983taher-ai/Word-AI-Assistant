@@ -198,6 +198,24 @@ async function read(connection,name,args,send){
     }
 }
 
+function evidenceWindow(entries,retry=0){
+    const size=Math.floor([16000,8000,4000][retry]/entries.length);
+    return entries.map(e=>({...e,text:e.text.length>size?e.text.slice(0,size)+"… [مقتطف]":e.text}));
+}
+
+// Only expose verified Shamela page URLs when the model cannot finish.
+function recoveredLinks(entries){
+    const links=new Set();
+    for(const entry of entries.slice().reverse()){
+        if(entry.server!=="shamela") continue;
+        for(const match of entry.text.matchAll(/https:\/\/shamela\.ws\/book\/(\d+)\/(\d+)(?!\d)/g)){
+            if(entry.pages.has(match[1]+":"+match[2])) links.add(match[0]);
+            if(links.size===6) return [...links];
+        }
+    }
+    return [...links];
+}
+
 async function research(messages,settings,servers,send=rpc){
     const request=String(messages.at(-1)?.text||"").trim();
     if(!request || !servers.length) throw new Error("حدد مصدرًا واكتب سؤالك.");
@@ -247,10 +265,17 @@ async function research(messages,settings,servers,send=rpc){
         const limit=7;
         let feedback="";
         for(let i=0;i<=limit;i++){
-            const size=Math.floor(36000/entries.length);
-            const transcript=entries.map(e=>({...e,text:e.text.length>size?e.text.slice(0,size)+"… [مقتطف]":e.text}));
-            const decision=await decide({request,context:{query,scope,feedback,task:"تحقق من مطابقة المصدر والنص. إن لم يكف الدليل فتابع البحث الآن بعبارة أقصر من السؤال أو صفحة نتائج أخرى. للشاملة استخدم shamela_find_scoped مع query وbook_names أو author_names ثم shamela_open_many مع pages تحوي book_id وpage_id من النتائج. اقرأ السياق عند الحاجة. لا تنسب النص إلى كتاب آخر. أجب مع روابط الصفحات عند كفاية الدليل أو نفاد الأدوات."},
-                transcript,catalog:i<limit?catalog:[],signal:controller.signal});
+            let decision;
+            try{
+                decision=await decide({request,context:{query,scope,feedback,task:"تحقق من مطابقة المصدر والنص. إن لم يكف الدليل فتابع البحث الآن بعبارة أقصر من السؤال أو صفحة نتائج أخرى. للشاملة استخدم shamela_find_scoped مع query وbook_names أو author_names ثم shamela_open_many مع pages تحوي book_id وpage_id من النتائج. اقرأ السياق عند الحاجة. لا تنسب النص إلى كتاب آخر. أجب مع روابط الصفحات عند كفاية الدليل أو نفاد الأدوات."},
+                    transcript:evidenceWindow(entries),retryTranscript:n=>evidenceWindow(entries,n),
+                    catalog:i<limit?catalog:[],signal:controller.signal});
+            }catch(error){
+                if(error.code!=="DUCKAI_GATEWAY" || controller.signal.aborted) throw error;
+                const links=recoveredLinks(entries);
+                if(!links.length) throw error;
+                return finish(error.message+"\\n\\nصفحات أعادتها الشاملة قبل تعذّر التحليل. لم يُتحقق من مطابقتها للسؤال.\\n"+links.join("\\n"));
+            }
             if(decision.type!=="tool") return finish(decision.text);
             const {name,args}=decision;
             const connection=connections.find(c=>c.catalog.some(t=>t.name===name));

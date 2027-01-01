@@ -109,3 +109,40 @@ test("repeat searches can page through both other sources without adding new tex
     await research(messages,settings,[servers[0],servers[2]],stub(calls));
     assert.deepEqual(calls.map(([name])=>name),["search","ia_search_items","search","ia_search_items"]);
 });
+
+test("DuckAI 502 retries with smaller evidence without rerunning library calls",async t=>{
+    const calls=[],sizes=[];
+    t.mock.method(global,"fetch",async(_,options)=>{
+        const body=JSON.parse(options.body);
+        sizes.push(body.messages.at(-1).content.length);
+        if(sizes.length===1)return {ok:false,status:502};
+        return {ok:true,json:async()=>({choices:[{message:{content:'{"type":"answer","text":"ok"}'}}]})};
+    });
+    const send=stub(calls);
+    const result=await research(messages,settings,[servers[0]],async(...args)=>{
+        const response=await send(...args);
+        return args[1]==="tools/call"?{structuredContent:{text:"س".repeat(25000)}}:response;
+    });
+    assert.equal(result.answer,"ok");
+    assert.equal(calls.length,1);
+    assert.ok(sizes[0]>sizes[1]);
+});
+test("persistent gateway error retains only returned Shamela page links",async t=>{
+    const calls=[];
+    t.mock.method(global,"fetch",async()=>({ok:false,status:502}));
+    const send=stub(calls);
+    const result=await research(messages,settings,[servers[1]],async(...args)=>{
+        const response=await send(...args);
+        return args[1]==="tools/call"?{structuredContent:{book_id:5423,page_id:250,
+            citation:"https://shamela.ws/book/5423/250 https://shamela.ws/book/5423/251"}}:response;
+    });
+    assert.equal(global.fetch.mock.calls.length,3);
+    assert.equal(calls.length,1);
+    assert.match(result.answer,/502.*5423\/250/s);
+    assert.doesNotMatch(result.answer,/5423\/251/);
+});
+test("DuckAI does not retry an invalid request",async t=>{
+    t.mock.method(global,"fetch",async()=>({ok:false,status:400}));
+    await assert.rejects(research(messages,settings,[servers[0]],stub([])),/400/);
+    assert.equal(global.fetch.mock.calls.length,1);
+});
