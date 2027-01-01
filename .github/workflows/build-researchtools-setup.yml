@@ -33,6 +33,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Library reader tests failed' }
           go build -trimpath -ldflags="-s -w -H windowsgui" -o ../ResearchToolsReader.exe .
           if ($LASTEXITCODE -ne 0) { throw 'Library reader build failed' }
+      - name: Test DuckAI working directory, single instance and recovery
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $dir = New-Item -ItemType Directory -Path "$base\ResearchTools\DuckAI" -Force
+          $exe = "$dir\duck2api-main.exe"
+          go build -o $exe installer/testdata/mock.go
+          if ($LASTEXITCODE) { throw 'Mock build failed' }
+          $env:LOCALAPPDATA = $base
+          $script = 'installer/ResearchTools-DuckAI-Provider.vbs'
+          function Wait-Models {
+            for ($n = 0; $n -lt 45; $n++) {
+              try {
+                $m = Invoke-RestMethod http://127.0.0.1:18080/v1/models -NoProxy -TimeoutSec 2
+                if ($m.data[0].id -eq 'test-model') { return }
+              } catch {}
+              Start-Sleep 1
+            }
+            throw 'Test server unavailable'
+          }
+          function Stop-Mock {
+            Get-Process duck2api-main -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+          }
+          $watch = Start-Process cscript.exe -ArgumentList "//nologo $script --monitor" -PassThru -NoNewWindow
+          try {
+            Wait-Models
+            & cscript.exe //nologo $script
+            if ($LASTEXITCODE) { throw 'Second launch failed' }
+            Start-Sleep 6
+            if (@(Get-Content "$dir\starts.txt").Count -ne 1) { throw 'Duplicate launch' }
+            Stop-Mock
+            Start-Sleep 1
+            Wait-Models
+            if (@(Get-Content "$dir\starts.txt").Count -ne 2) { throw 'Recovery failed' }
+          } finally {
+            if (!$watch.HasExited) { $watch.Kill(); $watch.WaitForExit() }
+            Stop-Mock
+          }
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

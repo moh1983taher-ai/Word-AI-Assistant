@@ -130,13 +130,32 @@ function Install-DuckAIProvider {
     Copy-Item -LiteralPath $ProviderLauncherFile -Destination $ProviderLauncher -Force
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $ProviderLauncher + '"')
+    $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $ProviderLauncher + '" --monitor') -WorkingDirectory $DuckRuntime
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromMinutes(2))
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai and the read-only library transport.' -Force | Out-Null
     Start-ScheduledTask -TaskName $ProviderTaskName
-    Log 'سجل المثبت مهمة واحدة لمزود Duck.ai وقارئ المصادر.'
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18080/v1/models')
+            $request.Proxy = $null
+            $request.AllowAutoRedirect = $false
+            $request.Timeout = $request.ReadWriteTimeout = 1500
+            $response = $request.GetResponse()
+            try {
+                $body = [IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd() | ConvertFrom-Json
+                $ok = ([int]$response.StatusCode -eq 200 -and @($body.data | Where-Object { $_.id }).Count -gt 0)
+            } finally { $response.Dispose() }
+            if ($ok -and (Get-Process -Name duck2api-main -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $duckExe }) -and
+                (Get-ScheduledTask -TaskName $ProviderTaskName).State -eq 'Running') {
+                Log 'DuckAI provider is running and returned models on port 18080.'
+                return
+            }
+        } catch { $lastFailure = $_.Exception.Message }
+        Start-Sleep -Seconds 2
+    }
+    throw "DuckAI failed to return models on 127.0.0.1:18080. $lastFailure"
 }
 
 function Test-Writable([string]$Path) {
@@ -250,7 +269,7 @@ try {
     Remove-LegacyLocalMcpServices
     Install-DuckAIProvider
     Install-Manifest -Catalog $catalog
-    Log 'اكتمل التثبيت. البحث عبر MCP متاح مع DuckAI وGemini وGroq.'
+    Log 'اكتمل تثبيت إضافة Word.'
     exit 0
 }
 catch {
