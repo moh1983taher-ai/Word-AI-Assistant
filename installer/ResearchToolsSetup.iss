@@ -33,6 +33,7 @@ var
   ResultCode: Integer;
   PowerShellPath: String;
   Parameters: String;
+  OutputLog: String;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -41,10 +42,13 @@ begin
     ExtractTemporaryFile('ResearchTools-DuckAI-Provider.vbs');
     ExtractTemporaryFile('Word-AI-Assistant.xml');
     PowerShellPath := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+    OutputLog := ExpandConstant('{localappdata}\ResearchTools\Logs\ResearchTools-PowerShell.log');
+    ForceDirectories(ExtractFileDir(OutputLog));
     Parameters := '-NoLogo -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass' +
-      ' -File "' + ExpandConstant('{tmp}\Install-ResearchTools.ps1') + '"' +
-      ' -ProviderLauncherFile "' + ExpandConstant('{tmp}\ResearchTools-DuckAI-Provider.vbs') + '"' +
-      ' -ManifestFile "' + ExpandConstant('{tmp}\Word-AI-Assistant.xml') + '"';
+      ' -Command "& { & ''' + ExpandConstant('{tmp}\Install-ResearchTools.ps1') + '''' +
+      ' -ProviderLauncherFile ''' + ExpandConstant('{tmp}\ResearchTools-DuckAI-Provider.vbs') + '''' +
+      ' -ManifestFile ''' + ExpandConstant('{tmp}\Word-AI-Assistant.xml') + '''' +
+      ' } *> ''' + OutputLog + '''; exit $LASTEXITCODE"';
     WizardForm.StatusLabel.Caption := 'Installing Word add-in, preserving DuckAI and installing the library reader...';
     WizardForm.Refresh;
     if not Exec(PowerShellPath, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
@@ -55,7 +59,7 @@ begin
     if ResultCode <> 0 then
     begin
       MsgBox('Setup did not complete. Review the installation log at:' + #13#10 +
-        ExpandConstant('{localappdata}\ResearchTools\Logs\ResearchTools-Setup.log'),
+        OutputLog + #13#10 + 'Exit code: ' + IntToStr(ResultCode),
         mbError, MB_OK);
       RaiseException('ResearchTools setup failed with exit code ' + IntToStr(ResultCode) + '.');
     end;

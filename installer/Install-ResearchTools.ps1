@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ManifestFile,
     [Parameter(Mandatory = $true)][string]$ProviderLauncherFile
@@ -16,7 +16,7 @@ $ProviderTaskName = 'ResearchTools DuckAI Provider'
 $ProviderLauncher = Join-Path $Root 'ResearchTools-DuckAI-Provider.vbs'
 $AppId = 'f8a582b1-eaf2-44f9-8166-d034255586ad'
 $PreferredCatalog = '7A4F5D92-3C81-4B6E-9D27-51C8A6E4F103'
-New-Item -ItemType Directory -Path $Root,$Backup,$Logs -Force | Out-Null
+
 
 function Log([string]$Message) {
     Add-Content -LiteralPath $Log -Encoding UTF8 -Value ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Message)
@@ -117,6 +117,25 @@ function Remove-LegacyLocalMcpServices {
     Log ('أزيل مضيف MCP وجسره والوكيل القديم، وحُفظ محرك Duck2API العام. العمليات الموقوفة: ' + $stopped)
 }
 
+function Test-ResearchToolsReader {
+    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18081/shamela')
+    $request.Method = 'OPTIONS'
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 1500
+    $origin = 'https://moh1983taher-ai.github.io'
+    $request.Headers.Add('Origin', $origin)
+    $request.Headers.Add('Access-Control-Request-Method', 'POST')
+    $request.Headers.Add('Access-Control-Request-Headers', 'content-type,x-research-tools')
+    $response = $request.GetResponse()
+    try {
+        return ([int]$response.StatusCode -eq 204 -and
+            $response.Headers['Access-Control-Allow-Origin'] -eq $origin -and
+            $response.Headers['Access-Control-Allow-Headers'] -match 'X-Research-Tools' -and
+            $response.Headers['Access-Control-Allow-Methods'] -match 'POST')
+    } finally { $response.Dispose() }
+}
+
 function Install-DuckAIProvider {
     $duckExe = Join-Path $DuckRuntime 'duck2api-main.exe'
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل مزود Duck.ai العام غير موجود.' }
@@ -130,13 +149,35 @@ function Install-DuckAIProvider {
     Copy-Item -LiteralPath $ProviderLauncherFile -Destination $ProviderLauncher -Force
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $ProviderLauncher + '"')
+    $action = New-ScheduledTaskAction -Execute $wscript -Argument ('"' + $ProviderLauncher + '" --monitor') -WorkingDirectory $DuckRuntime
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromMinutes(2))
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai and the read-only library transport.' -Force | Out-Null
     Start-ScheduledTask -TaskName $ProviderTaskName
-    Log 'سجل المثبت مهمة واحدة لمزود Duck.ai وقارئ المصادر.'
+    $lastFailure = 'Waiting for DuckAI and the reader'
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18080/v1/models')
+            $request.Proxy = $null
+            $request.AllowAutoRedirect = $false
+            $request.Timeout = $request.ReadWriteTimeout = 1500
+            $response = $request.GetResponse()
+            try {
+                $body = [IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd() | ConvertFrom-Json
+                $ok = ([int]$response.StatusCode -eq 200 -and @($body.data | Where-Object { $_.id }).Count -gt 0)
+            } finally { $response.Dispose() }
+            if ($ok -and (Get-Process -Name duck2api-main -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $duckExe }) -and
+                (Get-ScheduledTask -TaskName $ProviderTaskName).State -eq 'Running') {
+                $lastFailure = 'ResearchToolsReader.exe did not answer the Shamela preflight on port 18081'
+                if (!(Test-ResearchToolsReader)) { throw $lastFailure }
+                Log 'DuckAI models verified on port 18080 and Shamela reader preflight passed on port 18081.'
+                return
+            }
+        } catch { $lastFailure = $_.Exception.Message }
+        Start-Sleep -Seconds 2
+    }
+    throw "DuckAI (18080) or ResearchToolsReader (18081) unavailable. $lastFailure"
 }
 
 function Test-Writable([string]$Path) {
@@ -237,20 +278,25 @@ function Install-Manifest([string]$Catalog) {
 }
 
 try {
+    New-Item -ItemType Directory -Path $Root,$Backup,$Logs -Force | Out-Null
+    Log 'Setup started.'
     if (@(Get-Process -Name WINWORD -ErrorAction SilentlyContinue).Count -gt 0) { throw 'أغلق Microsoft Word بالكامل ثم أعد تشغيل Setup.' }
     if (-not (Test-Path -LiteralPath $ManifestFile -PathType Leaf)) { throw 'ملف Manifest غير موجود.' }
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل Duck.ai العام غير موجود.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ResearchToolsReader.exe') -PathType Leaf)) { throw 'Library reader executable is missing.' }
+    [xml]$preflight = Get-Content -LiteralPath $ManifestFile -Raw
+    if ($preflight.SelectSingleNode("//*[local-name()='Id']").InnerText -ne $AppId) { throw 'Invalid manifest ID.' }
+    $catalog = Get-Catalog
     Log 'بدء تثبيت إضافة Word وتنظيف مكونات MCP المحلية مع الحفاظ على مزود Duck.ai العام.'
     Remove-LegacyLocalMcpServices
     Install-DuckAIProvider
-    $catalog = Get-Catalog
     Install-Manifest -Catalog $catalog
-    Log 'اكتمل التثبيت. البحث عبر MCP متاح مع DuckAI وGemini وGroq.'
+    Log 'اكتمل تثبيت إضافة Word.'
     exit 0
 }
 catch {
     $message = $_.Exception.Message
-    try { Log ('ERROR: ' + $message) } catch { }
-    Write-Error $message
+    try { Log ('ERROR: ' + ($_ | Out-String) + $_.ScriptStackTrace) } catch { }
+    [Console]::Error.WriteLine(($_ | Out-String))
     exit 1
 }
