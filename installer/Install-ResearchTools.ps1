@@ -67,7 +67,8 @@ function Remove-LegacyLocalMcpServices {
                 }
             }
         }
-        if ($legacyAgent -or $mcpHostProcess -or $bridge -or $legacyLauncher) {
+        $reader = ($name -ieq 'ResearchToolsReader.exe') -and ($exe -ieq (Join-Path $Root 'ResearchToolsReader.exe'))
+        if ($reader -or $legacyAgent -or $mcpHostProcess -or $bridge -or $legacyLauncher) {
             try {
                 Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
                 $stopped++
@@ -125,6 +126,7 @@ function Install-DuckAIProvider {
         return
     }
 
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ResearchToolsReader.exe') -Destination $Root -Force
     Copy-Item -LiteralPath $ProviderLauncherFile -Destination $ProviderLauncher -Force
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -132,9 +134,9 @@ function Install-DuckAIProvider {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromMinutes(2))
-    Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts the standalone Duck.ai model endpoint only; it does not start local MCP services.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai and the read-only library transport.' -Force | Out-Null
     Start-ScheduledTask -TaskName $ProviderTaskName
-    Log 'سجل المثبت مهمة واحدة لمزود Duck.ai العام فقط؛ لا تشغل مضيف MCP أو جسره.'
+    Log 'سجل المثبت مهمة واحدة لمزود Duck.ai وقارئ المصادر.'
 }
 
 function Test-Writable([string]$Path) {
@@ -243,7 +245,7 @@ try {
     Install-DuckAIProvider
     $catalog = Get-Catalog
     Install-Manifest -Catalog $catalog
-    Log 'اكتمل التثبيت. البحث في المصادر عبر خادمي MCP السحابيين؛ مزود Duck.ai العام مستقل عن مسار البحث.'
+    Log 'اكتمل التثبيت. البحث عبر MCP متاح مع DuckAI وGemini وGroq.'
     exit 0
 }
 catch {

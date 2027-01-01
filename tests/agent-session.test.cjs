@@ -151,3 +151,13 @@ test("MCP evidence appears once in the active request",async()=>{
         });
     await f.run("راجع النص");
 });
+
+test("DuckAI offers MCP and waits for approval",async()=>{
+    const f=fixture("duckai");
+    const calls=[];
+    f.options.approveSearch=async(server,q)=>{calls.push([server,q]);return false;};
+    f.options.searchSource=async()=>calls.push("unexpected");
+    f.queue.push(tool("research_source",{server:"shamela",query:"العادة محكمة"}),answer("أُلغي"));
+    await f.run("ابحث");
+    assert.deepEqual(calls,[["shamela","العادة محكمة"]]);
+});

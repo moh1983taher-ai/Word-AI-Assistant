@@ -1,5 +1,5 @@
 #define AppName "ResearchTools Setup"
-#define AppVersion "1.3.1"
+#define AppVersion "1.4.0"
 [Setup]
 AppId={{6F31C2B4-8D31-4C81-97A9-4B9E7932C8C1}
 AppName={#AppName}
@@ -23,6 +23,7 @@ UsePreviousAppDir=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
+Source: "ResearchToolsReader.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Install-ResearchTools.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "ResearchTools-DuckAI-Provider.vbs"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Word-AI-Assistant.xml"; DestDir: "{tmp}"; Flags: dontcopy
@@ -35,6 +36,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    ExtractTemporaryFile('ResearchToolsReader.exe');
     ExtractTemporaryFile('Install-ResearchTools.ps1');
     ExtractTemporaryFile('ResearchTools-DuckAI-Provider.vbs');
     ExtractTemporaryFile('Word-AI-Assistant.xml');
@@ -43,7 +45,7 @@ begin
       ' -File "' + ExpandConstant('{tmp}\Install-ResearchTools.ps1') + '"' +
       ' -ProviderLauncherFile "' + ExpandConstant('{tmp}\ResearchTools-DuckAI-Provider.vbs') + '"' +
       ' -ManifestFile "' + ExpandConstant('{tmp}\Word-AI-Assistant.xml') + '"';
-    WizardForm.StatusLabel.Caption := 'Installing Word add-in, cleaning local MCP, and preserving the standalone DuckAI provider...';
+    WizardForm.StatusLabel.Caption := 'Installing Word add-in, preserving DuckAI and installing the library reader...';
     WizardForm.Refresh;
     if not Exec(PowerShellPath, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
