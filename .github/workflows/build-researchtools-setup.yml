@@ -41,6 +41,21 @@ jobs:
           $exe = "$dir\duck2api-main.exe"
           go build -o $exe installer/testdata/mock.go
           if ($LASTEXITCODE) { throw 'Mock build failed' }
+          $reader = "$base\ResearchTools\ResearchToolsReader.exe"
+          Copy-Item installer/ResearchToolsReader.exe $reader
+          $source = Get-Content installer/Install-ResearchTools.ps1 -Raw
+          $check = $source.Substring($source.IndexOf('function Test-ResearchToolsReader')).Split('function Install-DuckAIProvider',[StringSplitOptions]::None)[0]
+          . ([scriptblock]::Create($check))
+          function Wait-Reader {
+            for ($n = 0; $n -lt 45; $n++) {
+              try { if (Test-ResearchToolsReader) { return } } catch {}
+              Start-Sleep 1
+            }
+            throw 'Reader preflight failed'
+          }
+          function Stop-Reader {
+            Get-Process ResearchToolsReader -ErrorAction SilentlyContinue | Where-Object Path -eq $reader | Stop-Process -Force
+          }
           $env:LOCALAPPDATA = $base
           $script = 'installer/ResearchTools-DuckAI-Provider.vbs'
           function Wait-Models {
@@ -59,17 +74,21 @@ jobs:
           $watch = Start-Process cscript.exe -ArgumentList "//nologo $script --monitor" -PassThru -NoNewWindow
           try {
             Wait-Models
+            Wait-Reader
             & cscript.exe //nologo $script
             if ($LASTEXITCODE) { throw 'Second launch failed' }
             Start-Sleep 6
             if (@(Get-Content "$dir\starts.txt").Count -ne 1) { throw 'Duplicate launch' }
+            Stop-Reader
             Stop-Mock
             Start-Sleep 1
+            Wait-Reader
             Wait-Models
             if (@(Get-Content "$dir\starts.txt").Count -ne 2) { throw 'Recovery failed' }
           } finally {
             if (!$watch.HasExited) { $watch.Kill(); $watch.WaitForExit() }
             Stop-Mock
+            Stop-Reader
           }
       - name: Setup Node.js
         uses: actions/setup-node@v4

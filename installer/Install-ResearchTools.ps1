@@ -117,6 +117,25 @@ function Remove-LegacyLocalMcpServices {
     Log ('أزيل مضيف MCP وجسره والوكيل القديم، وحُفظ محرك Duck2API العام. العمليات الموقوفة: ' + $stopped)
 }
 
+function Test-ResearchToolsReader {
+    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18081/shamela')
+    $request.Method = 'OPTIONS'
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 1500
+    $origin = 'https://moh1983taher-ai.github.io'
+    $request.Headers.Add('Origin', $origin)
+    $request.Headers.Add('Access-Control-Request-Method', 'POST')
+    $request.Headers.Add('Access-Control-Request-Headers', 'content-type,x-research-tools')
+    $response = $request.GetResponse()
+    try {
+        return ([int]$response.StatusCode -eq 204 -and
+            $response.Headers['Access-Control-Allow-Origin'] -eq $origin -and
+            $response.Headers['Access-Control-Allow-Headers'] -match 'X-Research-Tools' -and
+            $response.Headers['Access-Control-Allow-Methods'] -match 'POST')
+    } finally { $response.Dispose() }
+}
+
 function Install-DuckAIProvider {
     $duckExe = Join-Path $DuckRuntime 'duck2api-main.exe'
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل مزود Duck.ai العام غير موجود.' }
@@ -136,6 +155,7 @@ function Install-DuckAIProvider {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai and the read-only library transport.' -Force | Out-Null
     Start-ScheduledTask -TaskName $ProviderTaskName
+    $lastFailure = 'Waiting for DuckAI and the reader'
     for ($i = 0; $i -lt 30; $i++) {
         try {
             $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18080/v1/models')
@@ -149,13 +169,15 @@ function Install-DuckAIProvider {
             } finally { $response.Dispose() }
             if ($ok -and (Get-Process -Name duck2api-main -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $duckExe }) -and
                 (Get-ScheduledTask -TaskName $ProviderTaskName).State -eq 'Running') {
-                Log 'DuckAI provider is running and returned models on port 18080.'
+                $lastFailure = 'ResearchToolsReader.exe did not answer the Shamela preflight on port 18081'
+                if (!(Test-ResearchToolsReader)) { throw $lastFailure }
+                Log 'DuckAI models verified on port 18080 and Shamela reader preflight passed on port 18081.'
                 return
             }
         } catch { $lastFailure = $_.Exception.Message }
         Start-Sleep -Seconds 2
     }
-    throw "DuckAI failed to return models on 127.0.0.1:18080. $lastFailure"
+    throw "DuckAI (18080) or ResearchToolsReader (18081) unavailable. $lastFailure"
 }
 
 function Test-Writable([string]$Path) {
