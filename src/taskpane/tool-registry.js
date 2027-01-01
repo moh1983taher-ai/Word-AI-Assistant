@@ -49,7 +49,6 @@ function registerResearchTools(registry, handlers = {}) {
         ["document_outline", "Read document headings and structure.", object(), false],
         ["search_document", "Find relevant passages in the active document.", object({query,limit},["query"]), false],
         ["read_footnotes", "Read a bounded range of footnotes.", object({offset:{type:"integer",minimum:0},limit},["offset","limit"]), false],
-        ["search_library", "Search an available research library and return source records.", object({query,provider:{type:"string",minLength:1,maxLength:80},limit},["query","provider"]), false],
         ["search_memory", "Retrieve relevant saved conversation or research context.", object({query,limit},["query"]), false],
         ["propose_edit", "Preview only. For selected text send selectionId from read_selection and full replacement, omit original. Preserve paragraphs and every [[NOTE:n]] in order in its paragraph at the citation. Only for explicit document scope or a unique partial passage use exact original instead of selectionId, preserving U+0002 markers.",
             object({target:{type:"string",enum:["selection","document"]},selectionId:{type:"string",minLength:1,maxLength:200},
