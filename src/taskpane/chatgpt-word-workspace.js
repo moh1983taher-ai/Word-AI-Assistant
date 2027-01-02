@@ -1227,7 +1227,7 @@
       if (typeof settings.onContextConfirmed === "function") {
         await settings.onContextConfirmed(delivery, response);
       }
-      return { ready: true, answer: classified.answer, documentRevision: null };
+      return { ready: true, answer: classified.answer, rawToolResponse: answer, documentRevision: null };
     };
     if (classified.final) return finalOutcome();
     let responseData = classified.data;
@@ -1677,6 +1677,10 @@
   }
 
   async function applyRevision(revision) {
+    if (revision && revision.nativePreview && revision.engine === ENGINE &&
+        revision.status === "ready" && !revision.applied) {
+      return root.ChatGPTWordTools.applyNative(revision);
+    }
     if (!revision || revision.engine !== ENGINE || !revision.workspace ||
         revision.workspace.engine !== ENGINE || revision.status !== "ready") {
       error("المعاينة لا تخص محرك ChatGPT المستقل أو بياناتها غير مكتملة.");
@@ -2073,6 +2077,8 @@
       throw failure;
     }
 
+    if (changedParts && revision.wordChatId && root.ChatGPTWordTools?.remember)
+      await root.ChatGPTWordTools.remember(revision).catch(() => {});
     return {
       applied: true,
       changedParts: changedParts,
