@@ -114,7 +114,7 @@ global.ChatGPTWordBridge = {
 const tools = require(path.join(__dirname, "..", "src", "taskpane", "chatgpt-word-tools.js"));
 
 async function main() {
-  assert.deepEqual(tools.tools.map(x => x.name), [
+  assert.deepEqual(tools.tools.slice(0,3).map(x => x.name), [
     "read_document", "inspect_structure", "prepare_document_revision"
   ]);
   assert.equal(tools.aliases.prepare_text_revision, "prepare_document_revision");
@@ -361,6 +361,41 @@ async function main() {
   answers.push(mixedMissing, mixedMissing);
   await assert.rejects(() => tools.assist("راجع المستند.", { wordChatId: "word-chat-missing-twice" }),
     /دون تحديد أداة Word/);
+  assert.equal(new Set(tools.tools.map(t=>t.name)).size,21);
+  const wrapped='####\n\n\\<TOOL_CALL>\n{"name":"prepare_document_revision","arguments":{"scope":"auto"}}\n\\</TOOL_CALL>';
+  assert.equal(tools.parseAgentResponse(wrapped).name,"prepare_document_revision");
+  assert.equal(tools.parseAgentResponse("<FINAL>"+wrapped+"</FINAL>").type,"final");
+  assert.equal(tools.parseAgentResponse("مثال فقط\n"+wrapped).type,"final");
+  const ws=global.ChatGPTWordWorkspace;
+  ws.engine=realWorkspace.engine;
+  ws.prepareRevisionFromAnswer=realWorkspace.prepareRevisionFromAnswer;
+  ws.prepareRevision=realWorkspace.prepareRevision;
+  const quote="«نص تجريبي» [المرجع ٢/١٢٥]";
+  const call=(name,args)=>JSON.stringify({type:"tool_call",name,arguments:args});
+  answers.push(wrapped,call("insert_text",{text:quote}));
+  const inserted=await tools.assist("انقل النص مع مرجعه",{wordChatId:"insert"});
+  assert.equal(inserted.documentRevision.workspace.finalParagraphs[1].text,quote);
+  assert.equal(inserted.documentRevision.applied,false);
+  answers.push(wrapped,"<FINAL>"+wrapped+"</FINAL>");
+  assert.equal((await tools.assist("اشرح",{wordChatId:"quoted"})).documentRevision,null);
+  let xml="a";
+  const range={font:{},text:"كلمة",load(){},getRange(){return this;},
+    expandTo(){return this;},getOoxml(){return {value:xml};}};
+  const body={...range,paragraphs:{load(){},items:[range]}};
+  global.Word={run:fn=>fn({document:{body,getSelection:()=>range},sync:async()=>{}})};
+  answers.push(call("search_document",{query:"كلمة"}),call("format_text",{bold:true}));
+  const preview=await tools.assist("حدد الكلمة واجعلها عريضة",{wordChatId:"format"});
+  assert.match(bridgeCalls.at(-2).prompt,/WORD_CAPABILITIES/);
+  assert.match(bridgeCalls.at(-1).prompt,/كلمة/);
+  assert.equal(range.font.bold,undefined);
+  xml="b";
+  await assert.rejects(()=>realWorkspace.applyRevision(preview.documentRevision),/تغير المستند/);
+  assert.equal(range.font.bold,undefined);
+  xml="a";
+  await realWorkspace.applyRevision(preview.documentRevision);
+  assert.equal(range.font.bold,true);
+  await assert.rejects(()=>realWorkspace.applyRevision(preview.documentRevision),/صلاحية/);
+  delete global.Word;
   process.stdout.write("Persistent Word document context reuse tests passed.\n");
 }
 
