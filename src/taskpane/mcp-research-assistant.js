@@ -77,6 +77,7 @@
     })
   ]);
 
+  const geminiSessions = new Map();
   const state = {
     busy: false,
     initialized: false,
@@ -1192,6 +1193,7 @@
     if (/gemini[-_.]?3[._-]?5[-_.]flash[-_.]lite(?:[-_.]|$)/.test(modelId)) {
       return { thinking_level: "medium" };
     }
+    if (/^gemini-3(?:[.\-]|$)/.test(modelId) && /(?:pro|flash)/.test(modelId)) return { thinking_level: "high" };
     return null;
   }
 
@@ -1973,7 +1975,10 @@
     };
   }
 
-  async function callGeminiResearch(messages, settings, selectedServerIds, archiveFtsResults) {
+  async function callGeminiResearch(messages, settings, selectedServerIds, archiveFtsResults, chatId) {
+    const session = chatId && geminiSessions.get(chatId);
+    const scope = JSON.stringify(normalizeSelectedServerIds(selectedServerIds).slice().sort());
+    const compatible = session && session.model === settings.model && session.key === settings.key && session.scope === scope && session.historyLength + 2 === messages.length;
     const requestBody = {
       model: settings.model,
       input: buildResearchInput(messages, selectedServerIds, settings.model, archiveFtsResults),
@@ -1985,6 +1990,10 @@
         settings.model
       )
     };
+    if (compatible) {
+      requestBody.previous_interaction_id = session.id;
+      requestBody.input = buildResearchInput(messages.slice(-1), selectedServerIds, settings.model, archiveFtsResults);
+    }
     const generationConfig = getGeminiGenerationConfig(settings.model);
     if (generationConfig) requestBody.generation_config = generationConfig;
     let payload;
@@ -2018,6 +2027,7 @@
       throw new Error("Gemini لم يُرجع إجابة نهائية. " + describeGeminiResponse(payload));
     }
     let finalAnswer = answer;
+    let finalInteractionId = interaction.id;
     let toolCalls = extractGeminiToolCalls(payload, selectedServerIds);
     // A separate model-led review continues the stored interaction, including
     // remote tool evidence. The review may accept the answer or research further.
@@ -2037,6 +2047,7 @@
         const reviewedAnswer = extractGeminiAnswer(reviewed);
         if (reviewedInteraction.status === "completed" && reviewedAnswer) {
           finalAnswer = reviewedAnswer;
+          finalInteractionId = reviewedInteraction.id || interaction.id;
           toolCalls = toolCalls.concat(extractGeminiToolCalls(reviewed, selectedServerIds));
         } else {
           finalAnswer += "\n\n**تنبيه:** لم تكتمل مراجعة كفاية البحث.";
@@ -2049,8 +2060,13 @@
     } else {
       finalAnswer += "\n\n**تنبيه:** لم يُرجع Gemini معرّفًا يسمح باستكمال مراجعة البحث.";
     }
-    if (!answer && !toolCalls.length) throw new Error("لم تكتمل عملية البحث ولم تُسترجع أدلة من المكتبات.");
+    if (!finalAnswer.trim()) throw new Error("لم تكتمل عملية البحث.");
+    if (!toolCalls.length && compatible && session.toolCalls.length) {
+      finalAnswer += "\n\nاستندت المتابعة إلى أدلة البحث السابق؛ لم تُسترجع مصادر جديدة في هذه الرسالة.";
+      toolCalls = session.toolCalls.slice();
+    }
     const validated = validateResearchResult("Gemini", finalAnswer, toolCalls, selectedServerIds, messages);
+    if (chatId && finalInteractionId) geminiSessions.set(chatId, { id: finalInteractionId, model: settings.model, key: settings.key, scope: scope, historyLength: messages.length, toolCalls: validated.toolCalls });
     const finalToolCalls = validated.toolCalls.slice();
     if (archiveFtsResults && archiveFtsResults.searched === true) finalToolCalls.unshift({ server: "internet_archive", label: "أرشيف الإنترنت", tool: "بحث النصوص الكاملة (Archive.org FTS)", completed: true });
     return {
@@ -2061,7 +2077,7 @@
     };
   }
 
-  async function callCloudResearch(messages, settings, selectedServerIds) {
+  async function callCloudResearch(messages, settings, selectedServerIds, chatId) {
     const active = validateProviderSettings(settings);
     const selected = normalizeSelectedServerIds(selectedServerIds);
     if (!selected.length) {
@@ -2082,7 +2098,7 @@
       }
     }
     if (active.provider === "groq") return callGroqResearch(messages, active, selected, archiveFtsResults);
-    if (active.provider === "gemini") return callGeminiResearch(messages, active, selected, archiveFtsResults);
+    if (active.provider === "gemini") return callGeminiResearch(messages, active, selected, archiveFtsResults, chatId);
     throw new Error("اختر Gemini أو Groq للبحث عبر MCP.");
   }
 
@@ -2203,7 +2219,7 @@
       };
 
       const cloudPromise = cloudServerIds.length
-        ? callCloudResearch(history, settings, cloudServerIds)
+        ? callCloudResearch(history, settings, cloudServerIds, chatId)
         : Promise.resolve(null);
       const chatgptPromise = useChatGPTDirect
         ? (async function () {
