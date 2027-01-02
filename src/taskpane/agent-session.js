@@ -1,6 +1,12 @@
 "use strict";
 
 const labels={
+    get_document_info:"إحصاءات المستند",read_paragraphs:"قراءة الفقرات",read_tables:"قراءة الجداول",
+    inspect_structure:"فحص بنية المستند",inspect_changes:"فحص آخر تعديل",
+    insert_text:"معاينة الإدراج",replace_text:"معاينة استبدال الفقرة",prepare_document_revision:"معاينة التحرير",
+    manage_references:"مراجعة المراجع",insert_footnote:"معاينة إضافة حاشية",edit_footnote:"مراجعة الحاشية",
+    format_text:"معاينة التنسيق",apply_styles:"معاينة النمط",insert_table:"معاينة الجدول",
+    format_table:"معاينة تنسيق الجدول",insert_image:"معاينة إدراج صورة",undo_revision:"معاينة التراجع",
     read_selection:"قراءة التحديد",read_document:"قراءة المستند",read_footnotes:"قراءة الحواشي",
     search_document:"البحث في المستند",search_memory:"استرجاع الذاكرة",
     research_source:"البحث في المصدر الخارجي",instructions:"تحميل التعليمات",propose_edit:"فحص التعديل",
