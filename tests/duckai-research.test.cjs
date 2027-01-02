@@ -220,3 +220,69 @@ test("do not select an identically titled book by the wrong author",async t=>{
     assert.equal(calls.length,1);
     assert.match(result.answer,/لم يتأكد/);
 });
+
+const topic={role:"user",text:"الشاملة ابحث عن قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي"};
+const follow={role:"user",text:"جميل الآن اريد البحث عن صيغها الأخرى في كتاب المبسوط واظهر النص الذي وردت فيه"};
+const variantPlan={type:"answer",text:JSON.stringify({query:"صيغها الأخرى",variants:["لا يبنى القوي على الضعيف","بناء القوي على الضعيف","نص لا صلة له"]})};
+function surveyStub(log){
+    return async(s,m,n,a)=>{
+        if(m==="tools/list")return {tools:s.tools.map(name=>({name,inputSchema:{properties:Object.fromEntries(
+            "keywords difficulty book_queries author_queries query queries book_names author_names cursor pages context max_total_chars book_id page_id".split(" ").map(k=>[k,{}]))}}))};
+        if(m!=="tools/call")return stub(log)(s,m);
+        log.push([n,a]);
+        if(n==="shamela_find")return {structuredContent:{evidence:{sources:[]}}};
+        if(n==="shamela_find_scoped")return {structuredContent:{
+            results:[1,2,3,4,5,a.cursor?6:5].map(page_id=>({book_id:5423,page_id})),
+            next_cursor:a.cursor?null:"next",evidence:{sources:[]}}};
+        return {structuredContent:{sources:a.pages.map(({book_id,page_id})=>({book_id,page_id,
+            text:page_id===6?"لا يبنى القوي على الضعيف":"بِنَاءُ الْقَوِيِّ عَلَى الضَّعِيفِ",
+            citation:{markdown:"[ص "+page_id+"](https://shamela.ws/book/5423/"+page_id+")"}}))}};
+    };
+}
+test("survey follows user topic, retrieves next result set and opens unique pages before answering",async t=>{
+    const log=[];
+    mockModel(t,[variantPlan,{type:"answer",text:"تحليل"}]);
+    const result=await research([topic,{role:"assistant",text:"ابحث في مصدر آخر"},{role:"user",text:"اريد استقصائها من كتاب المبسوط للسرخسي"},follow],
+        {...settings,approvedQuery:false},[library],surveyStub(log));
+    assert.deepEqual(log.map(c=>c[0]),["shamela_find","shamela_find_scoped","shamela_find_scoped","shamela_open_many"]);
+    assert.equal(log[2][1].cursor,"next");
+    assert.deepEqual(log[1][1].book_names,["المبسوط"]);
+    assert.deepEqual(log[1][1].author_names,["السرخسي"]);
+    assert.equal(log[1][1].queries[0],"بناء القوي على الضعيف");
+    assert.ok(log[1][1].queries.includes("لا يبنى القوي على الضعيف"));
+    assert.ok(!log[1][1].queries.includes("نص لا صلة له"));
+    assert.equal(log[3][1].pages.length,6);
+    assert.equal(result.answer.match(/book\/5423\/6/g).length,1);
+    assert.ok(result.answer.indexOf("5423/6")<result.answer.indexOf("5423/1"));
+});
+test("approved survey never adds unapproved phrases or reopens read pages",async t=>{
+    const log=[];
+    mockModel(t,[{type:"answer",text:"تحليل"}]);
+    const result=await research([topic,{role:"user",text:"استقصِ «العادة محكمة» في كتاب الأشباه للسيوطي"}],settings,[library],async(s,m,n,a)=>{
+        if(n==="shamela_find_scoped"){
+            assert.equal(a.query,"العادة محكمة");
+            assert.deepEqual(a.book_names,["الأشباه"]);
+            assert.deepEqual(a.author_names,["السيوطي"]);
+            return {structuredContent:{results:[{book_id:2,page_id:3}],evidence:{sources:[{book_id:2,page_id:3,
+                text:"العادة محكمة",citation:{markdown:"[ص ٣](https://shamela.ws/book/2/3)"}}]}}};
+        }
+        return surveyStub(log)(s,m,n,a);
+    });
+    assert.equal(result.toolCalls.length,2);
+    assert.match(result.answer,/book\/2\/3/);
+});
+
+test("deep search preserves Aljam3 and visually verified Archive evidence across model failures",async t=>{
+    const log=[];
+    const data={...records,get_page:{page:{book:{id:9932},file_id:23982,page_number:125,file_name:"02",url:"https://aljam3.com/ar/9932/23982/125"},
+        text:{content:"بناء القوي على الضعيف"}},
+        ia_search_book:{matches:[{document:"01",pages:[{visual_text:"بناء القوي على الضعيف",visual_page_number:"218",
+            page_url:"https://archive.org/details/abc/01/page/n217/mode/1up"}]}]}};
+    t.mock.method(global,"fetch",async()=>({ok:false,status:400}));
+    const result=await research([{role:"user",text:"استقصِ «بناء القوي على الضعيف» في كتاب المبسوط للسرخسي"}],
+        settings,bookServers,bookStub(log,data));
+    assert.match(result.answer,/aljam3.com\/ar\/9932/);
+    assert.match(result.answer,/archive.org\/details\/abc/);
+    assert.match(result.answer,/تعذر تحليل/);
+    assert.equal(result.answer.match(/23982\/125/g).length,1);
+});
