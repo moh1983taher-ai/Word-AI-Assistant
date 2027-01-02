@@ -11,7 +11,7 @@ class AgentEngine {
         this.maxSteps = maxSteps;
     }
 
-    async run({ request, history = [], context = {}, signal, onActivity = () => {}, onStep = () => {} }) {
+    async run({ request, history = [], context = {}, signal, onActivity = () => {}, onStep = () => {}, isHostPreview = () => false }) {
         const transcript = [];
         const catalog = Array.from(this.tools, ([name, tool]) => ({
             name, description: tool.description, schema: tool.schema,
@@ -47,7 +47,7 @@ class AgentEngine {
             }
             onActivity(name,result?.error?"failed":"done");
             onStep(name,result);
-            if(name==="propose_edit" && result?.hostApprovalPending===true)
+            if((name==="propose_edit" && result?.hostApprovalPending===true) || isHostPreview(result))
                 return {status:"preview",preview:result,transcript};
             transcript.push({ name: decision.name, args: decision.args, result });
         }
