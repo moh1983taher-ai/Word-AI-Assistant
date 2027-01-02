@@ -207,6 +207,7 @@ async function survey({scope,request,progress,servers,connect,read,send,signal,d
             const c=await connect(server,send);
             c.query=scope.query;
             const has=(n,k)=>c.catalog.some(t=>t.name===n&&(!k||Object.hasOwn(t.schema.properties,k)));
+            has.archiveRead=c.archiveRead;
             const memo=budgets.get(server.id)||new Map();
             budgets.set(server.id,memo);
             const call=async(name,args)=>{

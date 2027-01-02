@@ -44,6 +44,7 @@ func serve(w http.ResponseWriter,r *http.Request){
  decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16384))
  decoder.UseNumber()
  if decoder.Decode(&in)!=nil {http.Error(w,"Invalid request",400);return}
+ if in.Method=="archive/read" && r.URL.Path=="/internet_archive" {archiveRead(w,r,in.Args);return}
  rpc:=map[string]interface{}{"jsonrpc":"2.0","id":1,"method":in.Method,"params":map[string]interface{}{}}
  switch in.Method{
  case "initialize":
