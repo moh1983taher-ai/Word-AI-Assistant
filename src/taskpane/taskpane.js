@@ -37092,13 +37092,15 @@ async function sendMessage() {
 
     // Default agent route for supported providers, with host-approved edits.
     const agentSettings = getActiveAISettings();
-    if (["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
+    if (["gemini", "duckai", "openai", "groq", "openrouter"].includes(agentSettings.provider) && !researchScope) {
         const agentChat = currentChat;
         const agentDocument = currentDocument;
         const agentProject = currentProject;
         const activeAgent = () => currentChat === agentChat && currentDocument === agentDocument && currentProject === agentProject;
         currentCitationSources = [];
         const answer = await runAgentChat({
+            wordTools: window.ChatGPTWordTools,
+            wordWorkspace: window.ChatGPTWordWorkspace,
             request: text,
             messages: agentChat.messages.slice(),
             chatId: agentChat.id,
