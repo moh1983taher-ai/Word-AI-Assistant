@@ -590,3 +590,9 @@ assert.equal(responseHelpers.isGeminiOverloadError(new Error("429 RESOURCE_EXHAU
   console.error(error);
   process.exitCode = 1;
 });
+
+// Gemini review must reuse the official interaction and preserve the original evidence.
+assert.match(source, /previous_interaction_id: interaction\.id/);
+assert.match(source, /toolCalls = toolCalls\.concat\(extractGeminiToolCalls\(reviewed, selectedServerIds\)\)/);
+assert.match(source, /evidence: results\.find/);
+assert.match(source, /تعذر استكمال مراجعة الأدلة/);
