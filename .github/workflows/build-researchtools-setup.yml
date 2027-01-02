@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'installer/**'
+      - 'chatgpt-cloud-connector/extension/**'
       - 'src/taskpane/mcp-research-assistant.js'
       - 'tests/mcp-cloud-provider-routing.test.cjs'
       - 'tests/mcp-research-ui-placement.test.cjs'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'installer/**'
+      - 'chatgpt-cloud-connector/extension/**'
       - 'src/taskpane/mcp-research-assistant.js'
       - 'tests/mcp-cloud-provider-routing.test.cjs'
       - 'tests/mcp-research-ui-placement.test.cjs'
@@ -88,6 +90,9 @@ jobs:
           if ($iss -match 'DuckAI-Runtime-release|ResearchTools-MCP-Host-release|McpHostArchive|RuntimeArchive') { throw 'Installer must not package the retired local MCP runtime.' }
           if ($iss -notmatch 'ResearchTools-DuckAI-Provider\.vbs' -or $iss -notmatch 'Install-ResearchTools\.ps1') { throw 'Setup is missing the standalone DuckAI provider launcher or installer.' }
 
+          if ($iss -notmatch 'ChatGPTConnector' -or $iss -notmatch 'chatgpt-cloud-connector') { throw 'Chrome connector payload missing.' }
+          $connector = Get-Content 'chatgpt-cloud-connector/extension/manifest.json' -Raw | ConvertFrom-Json
+          if (-not $connector.version -or -not (Test-Path 'chatgpt-cloud-connector/extension/content.js')) { throw 'Invalid Chrome connector payload.' }
           $install = Get-Content 'installer/Install-ResearchTools.ps1' -Raw
           if ($install -match 'McpHostArchive|Start-McpHost|Install-McpHost') { throw 'Installer still deploys or starts the local MCP host.' }
           if ($install -match 'Remove-Item -LiteralPath \$DuckRuntime -Recurse') { throw 'Installer must preserve the general DuckAI provider runtime.' }
@@ -159,10 +164,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = 'researchtools-setup-v1.5.0'
-          $title = 'ResearchTools Setup v1.5.0'
+          $tag = 'researchtools-setup-v1.6.0'
+          $title = 'ResearchTools Setup v1.6.0'
           $notes = @'
           يحافظ على محرك Duck2API المثبت مسبقًا دون قارئ مصادر محلي. يبقى البحث السحابي مع Gemini وGroq متاحًا.
+          يتضمن ملفات موصل Chrome في مجلد ثابت داخل LocalAppData. يلزم تحميل المجلد مرة واحدة ثم إعادة تحميل الإضافة بعد التحديث.
           لا يغيّر هذا الإصدار ملفات التطوير في C:\Word AI Assistant v2.
           '@
           Set-Content -LiteralPath 'release-notes.txt' -Value $notes -Encoding UTF8
