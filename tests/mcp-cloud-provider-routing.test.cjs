@@ -533,8 +533,8 @@ assert.deepEqual(
   Object.assign({}, thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash-lite")),
   { thinking_level: "medium" }
 );
-assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.6-flash"), null);
-assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash"), null);
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.6-flash").thinking_level, "high");
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash").thinking_level, "high");
 
 assert.equal(
   responseHelpers.isGeminiOverloadError(new Error("service_unavailable: high demand")),
@@ -601,3 +601,8 @@ assert.match(source, /geminiSessions\.get\(chatId\)/);
 assert.match(source, /requestBody\.previous_interaction_id = session\.id/);
 assert.match(source, /session\.scope === scope/);
 assert.match(source, /session\.historyLength \+ 2 === messages\.length/);
+
+const fullGeminiPrompt = buildResearchInput([{role:"user",text:veryLongLatestQuestion}], ["shamela"], "gemini-3.5-flash");
+assert.ok(fullGeminiPrompt.includes(veryLongLatestQuestion));
+assert.equal(streamedCalls[0].arguments.query, "الفقه");
+assert.equal(streamedCalls[0].evidence.result[0].text, "نتيجة البحث");
