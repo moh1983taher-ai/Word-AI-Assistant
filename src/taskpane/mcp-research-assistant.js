@@ -2062,8 +2062,8 @@
     }
     if (!finalAnswer.trim()) throw new Error("لم تكتمل عملية البحث.");
     if (!toolCalls.length && compatible && session.toolCalls.length) {
-      finalAnswer += "\n\nاستندت المتابعة إلى أدلة البحث السابق؛ لم تُسترجع مصادر جديدة في هذه الرسالة.";
-      toolCalls = session.toolCalls.slice();
+      finalAnswer += "\n\n**تنبيه:** لم يُسجّل استدعاء ناجح جديد للمصادر في هذه المتابعة؛ الأدلة السابقة متاحة في سياق المحادثة، ولا يُعد ذلك تحققًا جديدًا.";
+      toolCalls = session.toolCalls.map(function (call) { return Object.assign({}, call, { previous: true }); });
     }
     const validated = validateResearchResult("Gemini", finalAnswer, toolCalls, selectedServerIds, messages);
     if (chatId && finalInteractionId) geminiSessions.set(chatId, { id: finalInteractionId, model: settings.model, key: settings.key, scope: scope, historyLength: messages.length, toolCalls: validated.toolCalls });
@@ -2110,7 +2110,7 @@
           (server === "shamela" ? "المكتبة الشاملة" :
             (server === "internet_archive" ? "أرشيف الإنترنت" : server))));
       const tool = String(call && call.tool || "أداة بحث");
-      return { server: server, label: label, tool: tool };
+      return { server: server, label: label, tool: tool, previous: Boolean(call && call.previous) };
     });
   }
 
@@ -2118,7 +2118,7 @@
     const calls = normalizeToolCalls(payload && payload.toolCalls);
     if (!calls.length) return "";
     const lines = calls.map(function (call) {
-      return "- **" + call.label + "** — الأداة: `" + call.tool + "`";
+      return "- **" + call.label + "** — الأداة: `" + call.tool + "`" + (call.previous ? " (من البحث السابق)" : "");
     });
     return "\n\n---\n\n**المصادر التي جرى الرجوع إليها والأدوات المستخدمة:**\n\n" + lines.join("\n");
   }
