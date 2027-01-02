@@ -32,6 +32,33 @@ async function scanArchive(state,call,has,warn,record){
         }
         return verified;
     }
+    if(state.edition && has.archiveRead && (!state.started || state.additional || state.localPending?.length)){
+        const candidates=state.localPending||await require("./archive-corpus").scan(state,has.archiveRead,warn);
+        delete state.localPending;
+        if(visual && has("ia_search_book","doc")){
+            while(candidates.length){
+                if(remaining<=5 || Date.now()-started>85000){
+                    state.localPending=candidates;
+                    state.finished=false;
+                    warn("بقيت صور للتحقق. اكتب «تابع» لاستكمالها في المحادثة نفسها.");
+                    return;
+                }
+                const hit=candidates.shift();
+                const queries=[...new Set(hit.matches.map(m=>m.term))].filter(t=>t.length<=150);
+                if(!queries.length)continue;
+                try{
+                    accept(await read("ia_search_book",{doc:hit.file,query:queries[0],max_matches:10,
+                        ...(has("ia_search_book","alternate_queries") && queries.length>1?{alternate_queries:queries.slice(1,4)}:{})}));
+                }catch(e){warn("تعذر التحقق من صورة موضع مرشح. "+e.message);}
+            }
+        }
+        if(state.localComplete && visual && has("ia_search_book","doc")){
+            state.finished=true;
+            state.started=true;
+            delete state.additional;
+            return;
+        }
+    }
     if((!state.started || state.additional) && visual && scope.routes?.internet_archive!=="ia_get_text"){
         const alternatives=has("ia_search_book","alternate_queries");
         try{

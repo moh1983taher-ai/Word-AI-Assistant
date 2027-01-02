@@ -72,8 +72,12 @@ async function namedBook(server,scope,call,has,warn,record,progress){
     }
     const state=progress||{scope};
     if(!state.identifier){
-        const items=await call("ia_search_items",{query:[book,author].filter(Boolean).join(" "),mediatype:"texts",rows:10});
-        const target=selectBook(items.items||[],scope);
+        const items=await call("ia_search_items",{query:[book,author].filter(Boolean).join(" "),mediatype:"texts",rows:has.archiveRead?30:10});
+        if(has.archiveRead){
+            state.edition=await require("./archive-corpus").editions(items.items||[],scope,has.archiveRead);
+            if(!state.edition)warn("لم تتوفر مقارنة محلية للنسخ. استُخدم فهرس MCP.");
+        }
+        const target=state.edition||selectBook(items.items||[],scope);
         if(!archiveId(target?.identifier)) return warn("لم يتأكد تطابق عنوان الكتاب والمؤلف في فهرس الأرشيف.");
         state.identifier=target.identifier;
     }

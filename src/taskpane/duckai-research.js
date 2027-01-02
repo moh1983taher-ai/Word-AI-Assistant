@@ -169,7 +169,7 @@ async function connect(server,send){
         }
         return {name:t.name,description:String(t.description||"").slice(0,160),schema:{type:"object",properties,required:schema.required||[]}};
     });
-    return {server,catalog};
+    return {server,catalog,archiveRead:server.id==="internet_archive" && send===rpc ? async args=>(await rpc(server,"archive/read",undefined,args)).data : undefined};
 }
 
 async function read(connection,name,args,send){
@@ -274,6 +274,7 @@ async function research(messages,settings,servers,send=rpc){
             const connection=getConnection(server);
             connection.query=query;
             const has=(name,k)=>connection.catalog.some(t=>t.name===name && (!k||Object.hasOwn(t.schema.properties,k)));
+            has.archiveRead=connection.archiveRead;
             if(scope.book && ((server.id==="aljam3" && has("list_books")) || server.id==="internet_archive")){
                 const collected=[],notes=[];
                 const call=async(name,args)=>{

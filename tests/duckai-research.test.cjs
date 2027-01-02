@@ -381,3 +381,38 @@ test("invalid plans cannot leak unapproved context or fall back to raw instructi
     await assert.rejects(research(messages,{...settings,originalRequest:"بيانات خاصة"},[library],libraryStub(log)),/خطة البحث/);
     assert.equal(log.length,0);
 });
+
+test("Archive local corpus compares editions, checks images and reuses indexed volumes",async()=>{
+    const {namedBook}=require("../src/taskpane/book-research");
+    const scope={book:"الغاية",author:"السروجي",query:book.query,variants:[book.query]};
+    const items=["short","full","wrong"].map(identifier=>({identifier,title:"الغاية فی شرح الهداية"}));
+    let downloads=0,images=0;
+    const raw="وَبِنَاءُ القَوِىّ على الضعيف";
+    const has=()=>true;
+    has.archiveRead=async({identifier,file})=>{
+        if(file){downloads++;return raw;}
+        return JSON.stringify({metadata:{identifier,description:identifier==="wrong"?"آخر":"السروجي"},
+            files:Array.from({length:identifier==="short"?3:identifier==="full"?15:20},(_,i)=>({
+                name:i+"_djvu.txt",format:"DjVuTXT",size:Buffer.byteLength(raw)}))});
+    };
+    const call=async(n,a)=>{
+        if(n==="ia_search_items")return {items};
+        assert.equal(n,"ia_search_book");assert.equal(a.identifier,"full");images++;
+        return {matches:[]};
+    };
+    for(let i=0;i<2;i++){
+        const state={scope};
+        await namedBook("internet_archive",scope,call,has,()=>{},()=>{},state);
+        assert.equal(state.identifier,"full");
+        assert.equal(state.localPending.length,4);
+        await namedBook("internet_archive",scope,call,has,()=>{},()=>{},state);
+        assert.ok(state.finished);
+    }
+    assert.equal(downloads,15);
+    assert.equal(images,30);
+});
+test("Arabic OCR tolerates a typo and intervening words without reversing anchors",()=>{
+    const {fold,locate}=require("../src/taskpane/archive-corpus");
+    assert.ok(locate(fold("بناء حكم القوي على الضعيفف"),[book.query])[0].approx);
+    assert.equal(locate(fold("بناء الضعيف على القوي"),[book.query]).length,0);
+});
