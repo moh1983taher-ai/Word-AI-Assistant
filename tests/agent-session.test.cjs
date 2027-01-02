@@ -152,22 +152,13 @@ test("MCP evidence appears once in the active request",async()=>{
     await f.run("راجع النص");
 });
 
-test("DuckAI offers MCP and waits for approval",async()=>{
+test("DuckAI cannot call MCP even with host callbacks",async()=>{
     const f=fixture("duckai");
     const calls=[];
     f.options.approveSearch=async(server,q)=>{calls.push([server,q]);return false;};
     f.options.searchSource=async()=>calls.push("unexpected");
     f.queue.push(tool("research_source",{server:"shamela",query:"العادة محكمة"}),answer("أُلغي"));
     await f.run("ابحث");
-    assert.deepEqual(calls,[["shamela","العادة محكمة"]]);
+    assert.deepEqual(calls,[]);
 });
 
-test("DuckAI preserves original intent locally and keeps approved search separate",async()=>{
-    const f=fixture(),calls=[];
-    const request="استقص جميع مواضع العادة محكمة في كتاب الأشباه للسيوطي";
-    f.options.approveSearch=async(server,q)=>{calls.push(q);return true;};
-    f.options.searchSource=async(server,q,original)=>{calls.push(q,original);return {answer:"تم"};};
-    f.queue.push(tool("research_source",{server:"shamela",query:"العادة محكمة"}),answer("تم"));
-    await f.run(request);
-    assert.deepEqual(calls,["العادة محكمة","العادة محكمة",request]);
-});

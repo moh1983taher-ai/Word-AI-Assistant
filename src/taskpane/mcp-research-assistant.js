@@ -115,10 +115,11 @@
 
   function getChatSourceIds(chatId) {
     if (!chatId) return [];
+    const standalone = loadSettings().provider === "duckai";
     const ids = readChatSourceMap()[String(chatId)];
     return normalizeSelectedServerIds(Array.isArray(ids) ? ids : []).filter(function (id) {
       const server = MCP_SERVERS.find(function (item) { return item.id === id; });
-      return server && server.transport !== "normal";
+      return server && server.transport !== "normal" && (!standalone || server.transport === "local");
     });
   }
 
@@ -253,18 +254,16 @@
         prompt = prompt.slice(0, token.start) + " " + prompt.slice(token.end);
       }
     });
-    return prompt.replace(/[ \t]{2,}/g, " ").trim();
+    return prompt.trim();
   }
 
   function getCloudProviderStatus(settings) {
     const current = settings || loadSettings();
     if (!current.provider) {
-      return { ready: false, title: "لم يُحدد مزود الذكاء الاصطناعي", detail: "اختر DuckAI أو Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة." };
+      return { ready: false, title: "لم يُحدد مزود الذكاء الاصطناعي", detail: "اختر Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة." };
     }
     if (current.provider === "duckai") {
-      return current.model
-        ? { ready: true, title: "DuckAI", detail: current.model }
-        : { ready: false, title: "اختر نموذج DuckAI", detail: "احفظ النموذج في إعدادات الذكاء الاصطناعي." };
+      return { ready: false, title: "البحث عبر MCP غير متاح في DuckAI", detail: "استخدم جلسة ChatGPT المتصلة بالمتصفح، أو Groq أو Gemini." };
     }
     if (!current.key) {
       return { ready: false, title: "مفتاح API غير موجود", detail: "أدخل المفتاح واحفظه من إعدادات الذكاء الاصطناعي العامة." };
@@ -295,7 +294,7 @@
     return {
       ready: false,
       title: "المزود الحالي غير مفعّل للبحث عبر MCP",
-      detail: "اختر DuckAI أو Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة."
+      detail: "اختر Groq أو Gemini من إعدادات الذكاء الاصطناعي العامة."
     };
   }
 
@@ -352,7 +351,9 @@
     if (!context) return null;
     const alreadySelected = getSelectedServerIds(state.sourceTokens);
     const query = context.query.toLocaleLowerCase();
+    const standalone = loadSettings().provider === "duckai";
     const options = MCP_SERVERS.filter(function (server) {
+      if (standalone && !["normal", "local"].includes(server.transport)) return false;
       if (alreadySelected.indexOf(server.id) >= 0) return false;
       return !query || server.label.toLocaleLowerCase().indexOf(query) >= 0 || server.id.toLocaleLowerCase().indexOf(query) >= 0;
     });
@@ -2031,9 +2032,6 @@
     if (!selected.length) {
       throw new Error("لم تحدد مصدرًا للبحث. اكتب @ واختر الجامع أو المكتبة الشاملة أو أرشيف الإنترنت.");
     }
-    if (active.provider === "duckai") {
-      return require("./duckai-research").research(messages, active, getSelectedMcpServers(selected));
-    }
     let archiveFtsResults = null;
     if (selected.indexOf("internet_archive") >= 0) {
       const archiveQuery = extractArchiveFtsQuery(messages);
@@ -2050,7 +2048,7 @@
     }
     if (active.provider === "groq") return callGroqResearch(messages, active, selected, archiveFtsResults);
     if (active.provider === "gemini") return callGeminiResearch(messages, active, selected, archiveFtsResults);
-    throw new Error("اختر DuckAI أو Gemini أو Groq للبحث عبر MCP.");
+    throw new Error("اختر Gemini أو Groq للبحث عبر MCP.");
   }
 
   function normalizeToolCalls(calls) {
@@ -2118,11 +2116,11 @@
         }
         try { chatgptStatus = await chatgptBridge.getStatus(); }
         catch (error) {
-          showNotice("تعذر الاتصال بوسيط ChatGPT السحابي: " + String(error.message || error));
+          showNotice("تعذر الاتصال بموصل ChatGPT: " + String(error.message || error));
           return;
         }
         if (!chatgptStatus || chatgptStatus.extensionSeen !== true) {
-          showNotice("إضافة ChatGPT غير متصلة بوسيط Cloudflare. افتح تبويب ChatGPT وتحقق من إعدادات الإضافة.");
+          showNotice("إضافة ChatGPT غير متصلة بموصل المتصفح. افتح تبويب ChatGPT وتحقق من إعدادات الإضافة.");
           return;
         }
         if (chatgptStatus.composerReady !== true) {
@@ -2145,15 +2143,12 @@
       hideNotice();
 
       const history = bridge.getMessages(chatId);
-      if (settings.provider === "duckai" && history.length) {
-        history[history.length - 1] = { role: "user", text: question };
-      }
       const selectedServerLabels = getSelectedSourceLabels(selectedServerIds).join(" + ");
       const directNames = [];
       if (useChatGPTDirect) directNames.push("جلسة ChatGPT");
       const providerName = cloudServerIds.length
         ? (directNames.length ? directNames.join(" و") + " و" : "") +
-          (settings.provider === "duckai" ? "DuckAI" : settings.provider === "groq" ? "Groq" : "Gemini")
+          (settings.provider === "groq" ? "Groq" : "Gemini")
         : (directNames.join(" و") || "مصدر البحث");
       pending = bridge.addPendingMessage(chatId,
         useChatGPTDirect

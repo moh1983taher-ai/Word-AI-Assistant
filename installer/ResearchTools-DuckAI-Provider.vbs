@@ -1,7 +1,7 @@
 Option Explicit
 Const DUCKAI_API_URL = "http://127.0.0.1:18080/v1/models"
 
-Dim shell, fso, env, rootDir, runtimeDir, duckExe, monitor, reader, delay, ready
+Dim shell, fso, env, rootDir, runtimeDir, duckExe, monitor, delay, ready
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set env = shell.Environment("Process")
@@ -16,16 +16,9 @@ rootDir = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\ResearchTools"
 runtimeDir = rootDir & "\DuckAI"
 duckExe = runtimeDir & "\duck2api-main.exe"
 
-reader = rootDir & "\ResearchToolsReader.exe"
 delay = 5000
 Do
     If Not fso.FileExists(duckExe) Then WScript.Quit 2
-    If fso.FileExists(reader) Then
-        If Not ProcessExistsAtPath(reader) Then
-            shell.CurrentDirectory = rootDir
-            shell.Run Chr(34) & reader & Chr(34), 0, False
-        End If
-    End If
     ready = ApiReady()
     If Not ready Then
         If Not ProcessExistsAtPath(duckExe) Then
@@ -48,7 +41,7 @@ Function ProcessExistsAtPath(executablePath)
     Dim service, processes, process
     ProcessExistsAtPath = False
     Set service = GetObject("winmgmts:\\.\root\cimv2")
-    Set processes = service.ExecQuery("SELECT * FROM Win32_Process WHERE Name='duck2api-main.exe' OR Name='ResearchToolsReader.exe'")
+    Set processes = service.ExecQuery("SELECT * FROM Win32_Process WHERE Name='duck2api-main.exe'")
     If Err.Number = 0 Then
         For Each process In processes
             If LCase(CStr(process.ExecutablePath)) = LCase(CStr(executablePath)) Then

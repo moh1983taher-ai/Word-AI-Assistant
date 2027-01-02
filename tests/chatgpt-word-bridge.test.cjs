@@ -170,6 +170,17 @@ async function main() {
   assert.equal(reconnectCalls.filter(call => call.path === "/v1/jobs" && call.method === "POST").length, 1);
   assert.ok(updates.some(update => update.state === "reconnecting"));
   assert.ok(updates.some(update => update.answer === "نص ظاهر"));
+  assert.equal(updates.filter(update => update.state === "completed").length, 1);
+  let interruptedPoll = 0;
+  installFetch(call => {
+    if (call.path === "/v1/readiness") return response({ readinessId: "probe-ready" });
+    if (call.path === "/v1/readiness/probe-ready") return response({ ready: true });
+    if (call.path === "/v1/jobs") return response({ jobId: "job-failed", wordChatId: "word-failed" });
+    if (++interruptedPoll === 1) return response({ state: "running", partialAnswer: "جزء محفوظ" });
+    return response({ state: "failed", error: "انقطع الاتصال" });
+  });
+  await assert.rejects(() => bridge.preparePrompt("اختبار", { wordChatId: "word-failed" }),
+    error => error.partialAnswer === "جزء محفوظ" && error.message === "انقطع الاتصال");
   // A final answer must never silently become a partial fragment.
   installFetch(call => {
     if (call.path === "/v1/readiness") return response({ readinessId: "probe-ready" });
