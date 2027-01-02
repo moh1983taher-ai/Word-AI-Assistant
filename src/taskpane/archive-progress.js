@@ -15,21 +15,9 @@ function session(chat,request,scope){
     return state;
 }
 const fold=s=>String(s).normalize("NFD").replace(/[\p{M}ـ\s\-]/gu,"").replace(/ى/g,"ي");
-function phrases(scope){
-    const words=scope.query.split(/\s+/);
-    const list=[scope.query,...(scope.variants||[]).slice(1,3)];
-    if(words.length>=3)list.push(words.slice(1).join(" "),words.slice(0,2).join(" "));
-    list.push(...(scope.variants||[]));
-    for(const term of list.slice(0,3)){
-        const alt=term.replace(/ي(?=\s|$)/gu,"ى");
-        if(alt!==term)list.push(alt);
-    }
-    return [...new Set(list.filter(q=>q.trim().length>=2))].slice(0,8);
-}
-
 async function scanArchive(state,call,has,warn,record){
     const {scope,identifier}=state;
-    const terms=phrases(scope);
+    const terms=scope.variants||[scope.query];
     const started=Date.now();
     let remaining=16;
     const room=()=>remaining>0 && Date.now()-started<145000;
@@ -44,10 +32,12 @@ async function scanArchive(state,call,has,warn,record){
         }
         return verified;
     }
-    if(!state.started && visual){
+    if((!state.started || state.additional) && visual && scope.routes?.internet_archive!=="ia_get_text"){
         const alternatives=has("ia_search_book","alternate_queries");
         try{
-            const batches=alternatives ? [terms.slice(0,4),terms.slice(4)].filter(t=>t.length) : [[scope.query]];
+            const pending=[...(state.additional||terms)],batches=[];
+            delete state.additional;
+            while(pending.length)batches.push(pending.splice(0,alternatives?4:1));
             let found=0,incomplete=false;
             for(const batch of batches){
                 if(!room() || Date.now()-started>65000){incomplete=true;break;}

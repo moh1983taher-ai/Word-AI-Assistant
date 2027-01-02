@@ -2348,9 +2348,9 @@
     state.initializing = false;
   }
   // Reuse the existing cloud provider validation and read-only server allowlists.
-  window.researchAgentSearch = async function (server, query) {
+  window.researchAgentSearch = async function (server, query, originalRequest) {
     if (!["aljam3","shamela","internet_archive"].includes(server)) throw new Error("Unknown source");
-    const result = await callCloudResearch([{role:"user",text:query,content:query}], {...loadSettings(), approvedQuery:true}, [server]);
+    const result = await callCloudResearch([{role:"user",text:query,content:query}], {...loadSettings(), approvedQuery:true, originalRequest}, [server]);
     return {answer:result.answer.slice(0,8000), sources:normalizeToolCalls(result.toolCalls).slice(0,20)};
   };
   window.addEventListener("word-ai-chat-ready", initialize);

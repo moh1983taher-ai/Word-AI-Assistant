@@ -1,77 +1,59 @@
 "use strict";
 const {namedBook,archiveId}=require("./book-research");
 const norm=s=>String(s||"").normalize("NFD").replace(/[\p{M}ـ]/gu,"").replace(/\s+/g," ").trim();
-const intent=s=>/^(?:تابع|واصل|اكمل|استكمل)[.،!؟]*$|او معناها?|بمعناها?|احصر|^عدّ? |كم (?:مرة|مرات|موضع)|عدد (?:مرات|مواضع)|استقص|جميع صيغ|كل صيغ|استقر[اء]|استوعب|جميع (?:ال)?مواضع|كل (?:ال)?مواضع|تتبع|صيغ(?:ها|ة اخرى|ة بديلة| مختلفة| بديلة| اخرى)|الصيغ|الفاظها|عبارات اخرى|اظهر النص|انقل النص|هات النص|النص الكامل|تحقق من النص|استكمل البحث|تابع البحث/.test(norm(s));
+const textOf=m=>String(m.text||m.content||"");
 const key=p=>p.book_id+":"+p.page_id;
 const positive=n=>Number.isSafeInteger(n)&&n>0;
-const textOf=m=>String(m.text||m.content||"");
 
-// A self-contained book lookup needs no provider round trip to plan the query.
-function explicitBookSearch(request){
-    const match=request.match(/^(?:@?(?:(?:المكتبة\s+)?الشاملة|الجامع|أرشيف الإنترنت)\s+)?(?:(?:ابحث|بحث)\s+عن|(?:استقص[يِ]?|تتبع|احصر|عدّ?|كم مرة وردت?)(?:\s+(?:جميع|كل))?(?:\s+(?:ال)?(?:صيغ|ضيع|مواضع|الفاظ|ألفاظ))?)\s+(?:(?:قاعدة|عبارة|نص)\s+)?(.{2,300}?)\s+في\s+كتاب\s+(.{2,100}?)\s+ل(ل[\u0621-\u064a]+)[.؟!]?$/u);
-    if(!match) return null;
-    const clean=value=>value.trim().replace(/^[«"“]|[»"”]$/gu,"").trim();
-    const query=clean(match[1]),book=clean(match[2]);
-    if(/^(?:صيغها|مواضعها|هذه القاعدة|ها|ها كلها)$/.test(norm(query)))return null;
-    return query && book ? {query,book,author:"ا"+match[3],difficulty:"hard"} : null;
+function alternatives(values,scope,approved){
+    const used=new Set(scope.variants.map(norm)),out=[];
+    if(!Array.isArray(values))return out;
+    for(const v of values.slice(0,12)){
+        if(typeof v!=="string" || !/^[\p{L}\p{M}\p{N} ]{2,150}$/u.test(v))continue;
+        const q=v.trim();
+        if(!norm(q)||used.has(norm(q)) || (approved && !norm(approved).includes(norm(q))))continue;
+        used.add(norm(q));out.push(q);
+    }
+    return out.slice(0,6);
 }
 
-async function planSurvey(messages,decide,signal,explicit,parse,approved){
-    const request=textOf(messages.at(-1));
-    if(!intent(request)) return null;
-    const previous=approved?[]:messages.slice(-13,-1).filter(m=>m.role==="user").map(textOf);
-    const prior=previous.slice().reverse().map(s=>{
-        const exact=explicit(s);
-        if(exact)return exact;
-        const phrase=s.match(/[«“"]([^»”"]+)[»”"]/u)?.[1];
-        if(!phrase)return null;
-        const parsed=parse(s,s,true);
-        return parsed.book!==phrase?{...parsed,query:phrase}:null;
-    }).find(Boolean);
-    const follow=/صيغها|صيغ اخرى|استقصائها|استقصها|الفاظها|مواضعها|هذا الكتاب|تابع|واصل|اكمل|استكمل|ذلك|النص الذي/.test(norm(request));
-    const direct=explicit(request);
-    const quoted=request.match(/[«“"]([^»”"]+)[»”"]/u)?.[1];
-    let plan={};
-    if(!approved){
+async function planResearch(messages,decide,signal,settings,tools){
+    const request=textOf(messages.at(-1)).trim();
+    const approved=settings.approvedQuery?request:"";
+    const previous=approved?[]:messages.slice(-7,-1).filter(m=>m.role==="user").map(m=>textOf(m).slice(-600));
+    const source=norm([...previous,request].join(" "));
+    const task="خطط للبحث فقط. أجب بنوع answer. افصل دائمًا موضوع البحث عن طلب المرادفات أو المعنى وعن نوع النص، واحتفظ بالكلمات التي تنتمي إلى النص نفسه. مثال: عند طلب قاعدة: الأمور بمقاصدها أو ما في معناها، يكون query هو الأمور بمقاصدها وmode هو meaning. أعد في text كائن JSON نصيًا بمفاتيح query للعبارة الأصلية وحدها من كلام الباحث دون أوامر أو تصنيف أو توجيه دلالي، book للعنوان المذكور وauthor للمؤلف أو سلسلتين فارغتين، mode إحدى lookup للبحث المباشر أو survey للاستقصاء والعد أو variants للصيغ أو meaning للمعنى، variants مصفوفة عبارات بحث قصيرة متنوعة تشمل الصيغ الفعلية والمرادفات عند الحاجة، وdifficulty. للشاملة اختر shamela_open_many أو shamela_open للقراءة، وللأرشيف ia_search_book للصور أو ia_get_text للنصوص، وللجامع list_books لتحديد الكتاب أو search للبحث العام. اختر مسار الأدوات لكل مصدر في routes ككائن مفاتيحه معرفات المصادر وقيمه أسماء أدوات البحث المناسبة من القائمة. حافظ على الكتاب والمؤلف. لا تستخدم معلومات شخصية. عند وجود approved لا تستخرج أي عبارة أو اسم من خارجه. استعمل السياق لفهم الإحالات فقط.";
+    let problem="";
+    for(let i=0;i<2;i++){
+        const compact=Object.fromEntries(Object.entries(tools).map(([id,list])=>[id,list.map(t=>t.name)]));
+        const answer=await decide({request:settings.originalRequest||request,signal,
+            context:{task,tools:compact,approved,problem},
+            transcript:[{previous,capabilities:tools}],
+            retryTranscript:n=>[{previous:previous.slice(-Math.max(1,4-n))}]});
+        if(answer.type==="clarify")throw Error(answer.text);
         try{
-            const result=await decide({request:"استخرج موضوع البحث من السؤال وسياقه. أعد في text سلسلة JSON بمفاتيح query للعبارة الأصلية وbook وauthor وvariants مصفوفة من أربع صيغ عربية بديلة لغوية ودلالية دون عكس الحكم. لا تخلط عبارة البحث باسم الكتاب. لا تستعمل بيانات شخصية أو عبارات خارج الموضوع.\n"+request,
-                context:{previous:previous.slice(-5).map(s=>s.slice(0,500)),prior:follow?prior:undefined},signal});
-            try{plan=JSON.parse(result.text)||{};}catch{plan={query:result.text};}
-        }catch(error){if(signal.aborted || !(direct||quoted||follow&&prior))throw error;}
-    }
-    const source=follow?[...previous,request].join("\n"):request;
-    const scope=parse(source,JSON.stringify(plan),false);
-    const current=parse(request,JSON.stringify(plan),false);
-    const mentioned=request.match(/كتاب\s+([^\s،.؟]+)/u)?.[1];
-    const book=direct?.book||current.book||(follow && prior?.book && request.includes(prior.book)?prior.book:"")||
-        (mentioned && !/[«"]/.test(mentioned)?mentioned:"")||scope.book||(follow?prior?.book:"");
-    const author=direct?.author||current.author||(follow && book===prior?.book?prior?.author||scope.author:"");
-    const raw=direct?.query||(quoted!==book && quoted)|| (follow && prior?.query) ||
-        (typeof plan.query==="string" && source.includes(plan.query.trim())?plan.query.trim():"") ||
-        (approved?current.query:"");
-    const wantMeaning=/(?:او معناها?|بمعناها?)/.test(norm(request+" "+raw));
-    const query=String(raw||"").replace(/\s+(?:[أا]و\s+معناها?|بمعناها?)\s*$/u,"").trim();
-    if(!norm(query) || (follow && !prior && /^(صيغها|استقصائها|هذه القاعدة|صيغها الاخرى)$/.test(norm(query))) || query.length>500 || query===book) throw Error("اذكر العبارة المراد استقصاؤها أو ضعها بين علامتي اقتباس.");
-    const variants=[query];
-    if(wantMeaning || /احصر|كم |عدد |صيغ|استقص|تتبع|استقر|الفاظ|مواضع|عبارات اخرى/.test(norm(request))){
-        const words=norm(query).split(" ");
-        const anchors=words.map(w=>w.replace(/^ال/,"")).filter(w=>w.length>=3&&!["على","الى","الذي","هذا"].includes(w));
-        const add=v=>{
-            if(typeof v!=="string"||v.length>150||!/^([\u0621-\u064a\u064b-\u0652 ]+)$/u.test(v))return;
-            if(norm(v).length>=3 && !variants.some(q=>norm(q)===norm(v))&&variants.length<7)variants.push(v.trim());
-        };
-        if(words.length>=3){
-            // Searching without the first word also finds attached prefixes and verb forms.
-            add(words.slice(-Math.min(3,words.length-1)).join(" "));
-            add(words.slice(0,2).join(" "));
-        }
-        if(!approved && Array.isArray(plan.variants)){
-            for(const v of plan.variants.slice(0,5)){
-                if(anchors.some(w=>norm(v).includes(w)))add(v);
+            const plan=JSON.parse(answer.text);
+            const literal=(v,author=false)=>{
+                if(v==null||v==="")return "";
+                if(typeof v!=="string"||!norm(v)||v.length>500||/[\r\n]/.test(v))throw Error();
+                if(!source.includes(norm(v)) && !(author && source.includes(norm(v).replace(/^ال/,"لل"))))throw Error();
+                return v.trim();
+            };
+            const query=literal(plan.query),book=literal(plan.book),author=literal(plan.author,true);
+            if(!query || !["lookup","survey","variants","meaning"].includes(plan.mode) ||
+                (book && norm(query).includes(norm(book)) && norm(query)===norm(request)))throw Error();
+            const routes={};
+            for(const [id,names] of Object.entries(tools)){
+                const choice=plan.routes?.[id];
+                if(names.some(t=>t.name===choice))routes[id]=choice;
             }
-        }
+            const scope={query,book,author,routes,mode:plan.mode,variants:[query],wantMeaning:plan.mode==="meaning",
+                wantVariants:plan.mode==="variants",difficulty:book||author?"hard":(["easy","medium","hard"].includes(plan.difficulty)?plan.difficulty:"medium")};
+            scope.variants.push(...alternatives(plan.variants,scope,approved));
+            return scope;
+        }catch{problem="صحح الخطة. التزم بالمفاتيح وmode، وانقل العبارة والعنوان والمؤلف من النص المسموح دون إضافة.";}
     }
-    return {book,author,query,variants,wantMeaning,difficulty:"hard",wantVariants:/صيغ|الفاظ|عبارات اخرى/.test(norm(request))};
+    throw Error("تعذر التحقق من خطة البحث. لم تُرسل عبارة غير مؤكدة إلى المكتبات.");
 }
 
 // Keep source offsets despite Arabic diacritics. Overlapping search terms in one
@@ -161,7 +143,7 @@ async function scanShamela(scope,call,has,record,warn){
         if(queued.size>=72){warn("تجاوزت النتائج حد القراءة في هذه الجولة.");break;}
         enqueue({book_id:p.book_id,page_id:p.page_id});
     }
-    let many=has("shamela_open_many");
+    let many=has("shamela_open_many") && !(scope.routes?.shamela==="shamela_open" && has("shamela_open"));
     for(let round=0;queue.length && round<12;round++){
         const batch=queue.splice(0,many?8:1);
         try{
@@ -201,7 +183,7 @@ async function scanShamela(scope,call,has,record,warn){
     }
 }
 
-async function survey({scope,request,progress,servers,connect,read,send,signal,decide,settings}){
+async function survey({scope,request,progress,servers,connect,read,send,signal,decide,settings,tools}){
     const hits=[],seen=new Set(),calls=[],notes=new Set(),pages=new Set();
     const warn=s=>notes.add(s);
     function record(text,citation,server,visual=false){
@@ -219,16 +201,21 @@ async function survey({scope,request,progress,servers,connect,read,send,signal,d
         }
     }
     const deadline=Date.now()+155000;
-    await Promise.all(servers.map(async server=>{
+    const budgets=new Map(),archive=progress||{scope};
+    const run=async(server,scope)=>{
         try{
             const c=await connect(server,send);
             c.query=scope.query;
             const has=(n,k)=>c.catalog.some(t=>t.name===n&&(!k||Object.hasOwn(t.schema.properties,k)));
-            let count=0;
+            const memo=budgets.get(server.id)||new Map();
+            budgets.set(server.id,memo);
             const call=async(name,args)=>{
-                if(signal.aborted||Date.now()>deadline||++count>18)throw Error("بلغ البحث حد الوقت أو عدد الطلبات.");
+                const id=JSON.stringify([name,args]);
+                if(memo.has(id))return memo.get(id);
+                if(signal.aborted||Date.now()>deadline||memo.size>=22)throw Error("بلغ البحث حد الوقت أو عدد الطلبات.");
                 const e=await read(c,name,args,send);
                 calls.push({server:server.id,label:server.label,tool:name});
+                memo.set(id,e.data);
                 return e.data;
             };
             if(server.id==="shamela")return await scanShamela(scope,call,has,record,warn);
@@ -262,9 +249,32 @@ async function survey({scope,request,progress,servers,connect,read,send,signal,d
                 warn("بحث الأرشيف العام محدود بالفهرس وأول مادتين. حدّد عنوان الكتاب لتوسيع البحث داخله.");
                 return;
             }
-            await namedBook(server.id,scope,call,has,warn,record,progress);
+            await namedBook(server.id,scope,call,has,warn,record,archive);
         }catch(e){warn(server.label+" — "+e.message);}
-    }));
+    };
+    await Promise.all(servers.map(server=>run(server,scope)));
+    // Keep a single evidence ledger and call budget for both passes.
+    const targets=servers.filter(s=>budgets.has(s.id) && (s.id!=="internet_archive" || !scope.book || (archive.finished && archive.identifier)));
+    if(!signal.aborted && targets.length && calls.length && Date.now()<deadline &&
+        (!hits.some(h=>h.exact)||scope.wantMeaning||scope.wantVariants||notes.size)){
+        try{
+            const review=await decide({request:settings.originalRequest||request,signal,
+                context:{task:"قيّم كفاية الشواهد. أعد في text كائن JSON بمفتاح variants لصيغ جديدة قصيرة فقط إن بقي نقص، أو مصفوفة فارغة عند الاكتفاء. لا تعكس المعنى ولا تغير الكتاب أو المصدر. التزم بالعبارات المصرح بها إن وجدت.",
+                    scope,tools,approved:settings.approvedQuery?request:"",notes:[...notes].slice(0,6),matches:hits.length},
+                transcript:hits.slice(0,4).map(h=>({term:h.term,text:h.text.slice(0,220)}))});
+            const extra=alternatives(JSON.parse(review.text).variants,scope,settings.approvedQuery?request:"").slice(0,3);
+            if(extra.length && Date.now()<deadline){
+
+                scope.variants.push(...extra);
+                if(targets.some(s=>s.id==="internet_archive") && scope.book){
+                    archive.scope={...scope,variants:[...scope.variants]};
+                    archive.finished=false;
+                    archive.additional=extra;
+                }
+                await Promise.all(targets.map(s=>run(s,{...scope,query:extra[0],variants:extra})));
+            }
+        }catch{warn("تعذرت مراجعة خطة البحث. حُفظت نتائج الجولة الأولى.");}
+    }
     if(signal.aborted)throw Error("انتهت مهلة الاستقصاء.");
     if(!calls.length)throw Error([...notes].join("\n")||"لم يكتمل البحث.");
     const other=h=>!h.exact;
@@ -286,7 +296,7 @@ async function survey({scope,request,progress,servers,connect,read,send,signal,d
         const batch=evidence.slice(i,i+6);
         const window=n=>batch.map(({text,citation,term,exact},j)=>({exact,number:i+j+1,citation,term,text:text.slice(0,[500,340,270][n])}));
         try{
-            const answer=await decide({request,context:{scope,task:"لا تذكر عددًا إجماليًا. حلّل الشواهد المرقمة في هذه الدفعة فقط وأحل إلى أرقامها. ميّز اللفظ الأصلي عن البدائل وعن عكس الحكم وعن التشابه العارض. عبارات البحث ليست شواهد. لا تدّع الحصر ولا تضف اقتباسات أو روابط. ستلحق النصوص الأصلية آليًا."},
+            const answer=await decide({request:settings.originalRequest||request,context:{scope,task:"لا تذكر عددًا إجماليًا. حلّل الشواهد المرقمة في هذه الدفعة فقط وأحل إلى أرقامها. ميّز اللفظ الأصلي عن البدائل وعن عكس الحكم وعن التشابه العارض. عبارات البحث ليست شواهد. لا تدّع الحصر ولا تضف اقتباسات أو روابط. ستلحق النصوص الأصلية آليًا."},
                 transcript:window(0),retryTranscript:window,signal});
             if(answer.type==="answer")output.push(answer.text);
         }catch(e){warn("تعذر تحليل بعض الشواهد. أُبقيت النصوص المسترجعة.");break;}
@@ -298,4 +308,4 @@ async function survey({scope,request,progress,servers,connect,read,send,signal,d
     if(notes.size)output.splice(1,0,...notes);
     return {provider:"duckai",model:settings.model,toolCalls:calls,answer:[...output].join("\n\n")};
 }
-module.exports={planSurvey,survey,explicitBookSearch,intent};
+module.exports={planResearch,survey};
