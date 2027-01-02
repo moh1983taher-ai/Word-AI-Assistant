@@ -115,10 +115,11 @@
 
   function getChatSourceIds(chatId) {
     if (!chatId) return [];
+    const standalone = loadSettings().provider === "duckai";
     const ids = readChatSourceMap()[String(chatId)];
     return normalizeSelectedServerIds(Array.isArray(ids) ? ids : []).filter(function (id) {
       const server = MCP_SERVERS.find(function (item) { return item.id === id; });
-      return server && server.transport !== "normal";
+      return server && server.transport !== "normal" && (!standalone || server.transport === "local");
     });
   }
 
@@ -253,7 +254,7 @@
         prompt = prompt.slice(0, token.start) + " " + prompt.slice(token.end);
       }
     });
-    return prompt.replace(/[ \t]{2,}/g, " ").trim();
+    return prompt.trim();
   }
 
   function getCloudProviderStatus(settings) {
@@ -350,7 +351,9 @@
     if (!context) return null;
     const alreadySelected = getSelectedServerIds(state.sourceTokens);
     const query = context.query.toLocaleLowerCase();
+    const standalone = loadSettings().provider === "duckai";
     const options = MCP_SERVERS.filter(function (server) {
+      if (standalone && !["normal", "local"].includes(server.transport)) return false;
       if (alreadySelected.indexOf(server.id) >= 0) return false;
       return !query || server.label.toLocaleLowerCase().indexOf(query) >= 0 || server.id.toLocaleLowerCase().indexOf(query) >= 0;
     });
@@ -2113,11 +2116,11 @@
         }
         try { chatgptStatus = await chatgptBridge.getStatus(); }
         catch (error) {
-          showNotice("تعذر الاتصال بوسيط ChatGPT السحابي: " + String(error.message || error));
+          showNotice("تعذر الاتصال بموصل ChatGPT: " + String(error.message || error));
           return;
         }
         if (!chatgptStatus || chatgptStatus.extensionSeen !== true) {
-          showNotice("إضافة ChatGPT غير متصلة بوسيط Cloudflare. افتح تبويب ChatGPT وتحقق من إعدادات الإضافة.");
+          showNotice("إضافة ChatGPT غير متصلة بموصل المتصفح. افتح تبويب ChatGPT وتحقق من إعدادات الإضافة.");
           return;
         }
         if (chatgptStatus.composerReady !== true) {

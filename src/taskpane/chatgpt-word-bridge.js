@@ -245,7 +245,11 @@
         job = await request("/v1/jobs/" + encodeURIComponent(accepted.jobId));
         consecutiveFailures = 0;
       } catch (error) {
-        if (!error.transient) throw error;
+        if (!error.transient) {
+          error.partialAnswer = lastPartialAnswer;
+          error.progress = lastProgress;
+          throw error;
+        }
         consecutiveFailures += 1;
         if (onProgress && consecutiveFailures === 1) onProgress({
           state: "reconnecting",
@@ -255,7 +259,7 @@
         // Keep polling this job until its original deadline, not a new job.
         continue;
       }
-      const partialAnswer = String(job.partialAnswer || "");
+      const partialAnswer = String(job.partialAnswer || "").trim() ? String(job.partialAnswer) : lastPartialAnswer;
       const state = String(job.state || "running");
       const defaultProgress = {
         queued: "ينتظر الطلب استلام موصل Chrome...",
@@ -265,17 +269,17 @@
       const progress = String(job.progress && job.progress !== "ChatGPT ينشئ الإجابة..."
         ? job.progress : (defaultProgress[state] || "ChatGPT ينشئ الإجابة..."));
 
-      if (onProgress &&
+      if (state !== "completed" &&
           (partialAnswer !== lastPartialAnswer || progress !== lastProgress || state !== lastState)) {
         lastPartialAnswer = partialAnswer;
         lastProgress = progress;
         lastState = state;
-        onProgress({ state, progress, answer: partialAnswer });
+        if (onProgress) onProgress({ state, progress, answer: partialAnswer });
       }
 
       if (state === "completed") {
         const answer = String(job.answer || "").trim();
-        if (!answer) throw new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة.");
+        if (!answer) throw Object.assign(new Error("أكمل ChatGPT الطلب، لكن العامل لم يستلم نص الإجابة."), { partialAnswer, progress });
         if (onProgress) onProgress({ state, progress: "اكتملت إجابة ChatGPT.", answer });
         return {
           ready: true,
