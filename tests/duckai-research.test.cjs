@@ -187,7 +187,7 @@ const records={
     search:{results:[{file_id:23982,page_number:125,book:{id:9932}}]},
     get_page:{page:{page_number:125,file_id:23982},text:{content:"نص من الجامع"}},
     ia_search_items:{items:[{identifier:"other",title:"المبسوط"},{identifier:"hanafi_07",title:"المبسوط - شمس الدين السرخسي"}]},
-    ia_search_book:{matches:[{pages:[{visual_text:"نص مصور",visual_page_number:"218"}]}]}
+    ia_search_book:{matches:[{pages:[{visual_text:"نص مصور",visual_page_number:"218",page_url:"https://archive.org/details/hanafi_07/01/page/n217/mode/1up"}]}]}
 };
 test("named search resolves author, opens Aljam3 page and searches Archive volumes",async t=>{
     const calls=[];
@@ -210,7 +210,8 @@ test("older reader falls back to actual DjVuTXT file and flags OCR",async t=>{
     const data={...records,ia_search_book:null,ia_get_item:{files:[{name:"02_djvu.txt",format:"DjVuTXT"}]},ia_get_text:{text:"نص"}};
     const result=await research(bookRequest,settings,[bookServers[1]],bookStub(calls,data));
     assert.equal(calls.at(-1)[1].file,"02_djvu.txt");
-    assert.equal(calls.at(-1)[1].find,"بناء القوي على الضعيف");
+    assert.equal(calls.find(([n])=>n==="ia_get_text")[1].find,"بناء القوي على الضعيف");
+    assert.ok(calls.some(([,a])=>a.find==="القوي على الضعيف"));
     assert.match(result.answer,/استكشافية/);
 });
 test("do not select an identically titled book by the wrong author",async t=>{
@@ -277,12 +278,50 @@ test("deep search preserves Aljam3 and visually verified Archive evidence across
     const data={...records,get_page:{page:{book:{id:9932},file_id:23982,page_number:125,file_name:"02",url:"https://aljam3.com/ar/9932/23982/125"},
         text:{content:"بناء القوي على الضعيف"}},
         ia_search_book:{matches:[{document:"01",pages:[{visual_text:"بناء القوي على الضعيف",visual_page_number:"218",
-            page_url:"https://archive.org/details/abc/01/page/n217/mode/1up"}]}]}};
+            page_url:"https://archive.org/details/hanafi_07/01/page/n217/mode/1up"}]}]}};
     t.mock.method(global,"fetch",async()=>({ok:false,status:400}));
     const result=await research([{role:"user",text:"استقصِ «بناء القوي على الضعيف» في كتاب المبسوط للسرخسي"}],
         settings,bookServers,bookStub(log,data));
     assert.match(result.answer,/aljam3.com\/ar\/9932/);
-    assert.match(result.answer,/archive.org\/details\/abc/);
+    assert.match(result.answer,/archive.org\/details\/hanafi_07/);
     assert.match(result.answer,/تعذر تحليل/);
     assert.equal(result.answer.match(/23982\/125/g).length,1);
+});
+
+const archiveQuestion={role:"user",text:"أرشيف الإنترنت ابحث عن قاعدة بناء القوي على الضعيف او معناها في كتاب الغاية للسروجي"};
+function archiveStub(log,count){
+    const files=Array.from({length:count},(_,i)=>({name:"part"+(i+1)+"_djvu.txt",format:"DjVuTXT"}));
+    const data={ia_search_items:{items:[{identifier:"1_20200905_20200905_2102",title:"أحمد ابن إبراهيم السروجي الغاية شرح الهداية"}]},
+        ia_get_item:{files,totalCount:count},ia_get_text:{text:""},ia_search_book:{matches:[]}};
+    return async(s,m,n,args)=>{
+        const result=await bookStub(log,data)(s,m,n,args);
+        if(m==="tools/list")result.tools.find(t=>t.name==="ia_search_book").inputSchema.properties.alternate_queries={};
+        if(n==="ia_get_text" && args.file==="part1_djvu.txt")return {structuredContent:{text:"نص غير مطابق"}};
+        if(n==="ia_get_text" && args.file==="part3_djvu.txt" && args.find==="القوي على الضعيف")return {structuredContent:{text:"القوي على الضعيف"}};
+        return result;
+    };
+}
+test("Archive meaning search strips instructions, splits alternate queries and checks volume three",async t=>{
+    const log=[];
+    mockModel(t,[variantPlan]);
+    const result=await research([archiveQuestion],{model:"luna",chatId:"archive-a"},[bookServers[1]],archiveStub(log,3));
+    const scans=log.filter(([n])=>n==="ia_search_book");
+    assert.equal(scans[0][1].query,"بناء القوي على الضعيف");
+    assert.ok(scans.every(([,a])=>(a.alternate_queries||[]).length<=3));
+    assert.deepEqual(log.filter(([n])=>n==="ia_get_text").slice(0,3).map(([,a])=>a.file),["part1_djvu.txt","part2_djvu.txt","part3_djvu.txt"]);
+    assert.match(result.answer,/part3_djvu/);
+    assert.doesNotMatch(result.answer,/part1_djvu/);
+});
+test("Archive continuation resumes pending volume in same chat without catalog lookup",async t=>{
+    const log=[],send=archiveStub(log,25),opts={model:"luna",chatId:"archive-b"};
+    mockModel(t,[variantPlan]);
+    const first=await research([archiveQuestion],opts,[bookServers[1]],send);
+    assert.match(first.answer,/تابع/);
+    const previous=log.filter(([n])=>n==="ia_get_text").length;
+    log.length=0;
+    await research([archiveQuestion,{role:"user",text:"تابع"}],opts,[bookServers[1]],send);
+    assert.equal(log[0][0],"ia_get_text");
+    assert.equal(log[0][1].file,"part"+(previous+1)+"_djvu.txt");
+    assert.equal(log[0][1].identifier,"1_20200905_20200905_2102");
+    assert.ok(!log.some(([n])=>n==="ia_search_items"));
 });
