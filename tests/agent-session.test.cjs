@@ -161,3 +161,13 @@ test("DuckAI offers MCP and waits for approval",async()=>{
     await f.run("ابحث");
     assert.deepEqual(calls,[["shamela","العادة محكمة"]]);
 });
+
+test("DuckAI restores survey scope before confirmation and sends exactly the displayed query",async()=>{
+    const f=fixture(),calls=[];
+    const request="استقص جميع مواضع العادة محكمة في كتاب الأشباه للسيوطي";
+    f.options.approveSearch=async(server,q)=>{calls.push(q);return true;};
+    f.options.searchSource=async(server,q)=>{calls.push(q);return {answer:"تم"};};
+    f.queue.push(tool("research_source",{server:"shamela",query:"العادة محكمة"}),answer("تم"));
+    await f.run(request);
+    assert.deepEqual(calls,[request,request]);
+});

@@ -325,3 +325,32 @@ test("Archive continuation resumes pending volume in same chat without catalog l
     assert.equal(log[0][1].identifier,"1_20200905_20200905_2102");
     assert.ok(!log.some(([n])=>n==="ia_search_items"));
 });
+
+test("Arabic survey completes split pages, counts repeated occurrences and rejects embedded strings",async t=>{
+    const log=[];
+    mockModel(t,[{type:"answer",text:"تحليل"},{type:"answer",text:"تحليل"}]);
+    const text="وَبِنَاءُ القوي على الضعيف، فبناء القوي على الضعيف، ومبناء القوي على الضعيف، بناء القوي على الضعيفة.";
+    const result=await research([{role:"user",text:"الشاملة استقصي جميع ضيع قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي"}],
+        settings,[library],async(s,m,n,a)=>{
+            if(n==="shamela_find_scoped"){
+                assert.deepEqual(a.queries,["بناء القوي على الضعيف","القوي على الضعيف","بناء القوي"]);
+                const sources=Array.from({length:8},(_,i)=>({book_id:5423,page_id:i+1,text:text.slice(0,14),next_cursor:"next",
+                    citation:{markdown:"[ص](https://shamela.ws/book/5423/"+(i+1)+")"}}));
+                return {structuredContent:{results:[...sources,...sources],evidence:{sources}}};
+            }
+            if(n==="shamela_open_many"){
+                assert.equal(a.pages.length,8);
+                assert.ok(a.pages.every(p=>p.cursor==="next"));
+                return {structuredContent:{sources:a.pages.map(p=>({...p,offset:14,text:text.slice(14)}))}};
+            }
+            return surveyStub(log)(s,m,n,a);
+        });
+    assert.match(result.answer,/16، وعدد الصفحات المطابقة 8/);
+    assert.equal(result.toolCalls.length,3);
+});
+test("frequency request separates a shorter discovery phrase from exact occurrences",async t=>{
+    mockModel(t,[{type:"answer",text:"تحليل"}]);
+    const result=await research([{role:"user",text:"كم مرة وردت قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي؟"}],settings,[library],surveyStub([]));
+    assert.match(result.answer,/5، وعدد الصفحات المطابقة 5/);
+    assert.match(result.answer,/للمراجعة 1/);
+});
