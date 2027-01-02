@@ -1,5 +1,5 @@
 #define AppName "ResearchTools Setup"
-#define AppVersion "1.6.0"
+#define AppVersion "1.6.1"
 [Setup]
 AppId={{6F31C2B4-8D31-4C81-97A9-4B9E7932C8C1}
 AppName={#AppName}
@@ -26,7 +26,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "Install-ResearchTools.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "ResearchTools-DuckAI-Provider.vbs"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Word-AI-Assistant.xml"; DestDir: "{tmp}"; Flags: dontcopy
-Source: "..\chatgpt-cloud-connector\extension\*"; DestDir: "{localappdata}\ResearchTools\ChatGPTConnector\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\chatgpt-cloud-connector\extension\*"; DestDir: "{localappdata}\ResearchTools\ChatGPTConnector\extension"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -34,6 +34,7 @@ var
   PowerShellPath: String;
   Parameters: String;
   OutputLog: String;
+  ConnectorManifest: AnsiString;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -62,6 +63,10 @@ begin
         mbError, MB_OK);
       RaiseException('ResearchTools setup failed with exit code ' + IntToStr(ResultCode) + '.');
     end;
-    MsgBox('Chrome connector files updated at:' + #13#10 + ExpandConstant('{localappdata}\ResearchTools\ChatGPTConnector\extension') + #13#10 + 'Open chrome://extensions. Load unpacked from this folder once, or reload the existing extension from this folder. Refresh ChatGPT tabs.', mbInformation, MB_OK);
+    if not LoadStringFromFile(ExpandConstant('{localappdata}\ResearchTools\ChatGPTConnector\extension\manifest.json'), ConnectorManifest) then
+      RaiseException('Cannot read installed Chrome connector manifest.');
+    if Pos('"version": "0.4.19"', ConnectorManifest) = 0 then
+      RaiseException('Chrome connector update verification failed: expected 0.4.19.');
+    MsgBox('Chrome connector 0.4.19 files updated at:' + #13#10 + ExpandConstant('{localappdata}\ResearchTools\ChatGPTConnector\extension') + #13#10 + 'Open chrome://extensions. Load unpacked from this folder once, or reload the existing extension from this folder. Refresh ChatGPT tabs.', mbInformation, MB_OK);
   end;
 end;
