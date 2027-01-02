@@ -167,7 +167,7 @@ function Remove-LegacyLocalMcpServices {
     }
 
     foreach ($name in @(
-        'ResearchTools-Launcher.vbs','DuckAI-Bootstrap.ps1','DuckAI-Bootstrap.log',
+        'ResearchToolsReader.exe','ResearchTools-Launcher.vbs','DuckAI-Bootstrap.ps1','DuckAI-Bootstrap.log',
         'DuckAI-Installed-Release.txt','DuckAI-Update.vbs','DuckAI-Update.log',
         'DuckAI-Update-Result.txt','DuckAI-MCP-Bridge.log','DuckAI-MCP-Bridge.pid',
         'DuckAI-AutoRepair-Install.log','DuckAI-AutoRepair-PowerShell.log'
@@ -186,25 +186,6 @@ function Remove-LegacyLocalMcpServices {
     Log ('أزيل مضيف MCP وجسره والوكيل القديم، وحُفظ محرك Duck2API العام. العمليات الموقوفة: ' + $stopped)
 }
 
-function Test-ResearchToolsReader {
-    $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18081/shamela')
-    $request.Method = 'OPTIONS'
-    $request.Proxy = $null
-    $request.AllowAutoRedirect = $false
-    $request.Timeout = 1500
-    $origin = 'https://moh1983taher-ai.github.io'
-    $request.Headers.Add('Origin', $origin)
-    $request.Headers.Add('Access-Control-Request-Method', 'POST')
-    $request.Headers.Add('Access-Control-Request-Headers', 'content-type,x-research-tools')
-    $response = $request.GetResponse()
-    try {
-        return ([int]$response.StatusCode -eq 204 -and
-            $response.Headers['Access-Control-Allow-Origin'] -eq $origin -and
-            $response.Headers['Access-Control-Allow-Headers'] -match 'X-Research-Tools' -and
-            $response.Headers['Access-Control-Allow-Methods'] -match 'POST')
-    } finally { $response.Dispose() }
-}
-
 function Install-DuckAIProvider {
     $duckExe = Join-Path $DuckRuntime 'duck2api-main.exe'
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل مزود Duck.ai العام غير موجود.' }
@@ -214,7 +195,6 @@ function Install-DuckAIProvider {
         return
     }
 
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ResearchToolsReader.exe') -Destination $Root -Force
     Copy-Item -LiteralPath $ProviderLauncherFile -Destination $ProviderLauncher -Force
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -222,9 +202,9 @@ function Install-DuckAIProvider {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai and the read-only library transport.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $ProviderTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Duck.ai.' -Force | Out-Null
     Start-ScheduledTask -TaskName $ProviderTaskName
-    $lastFailure = 'Waiting for DuckAI and the reader'
+    $lastFailure = 'Waiting for DuckAI'
     for ($i = 0; $i -lt 30; $i++) {
         try {
             $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:18080/v1/models')
@@ -238,15 +218,13 @@ function Install-DuckAIProvider {
             } finally { $response.Dispose() }
             if ($ok -and (Get-Process -Name duck2api-main -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $duckExe }) -and
                 (Get-ScheduledTask -TaskName $ProviderTaskName).State -eq 'Running') {
-                $lastFailure = 'ResearchToolsReader.exe did not answer the Shamela preflight on port 18081'
-                if (!(Test-ResearchToolsReader)) { throw $lastFailure }
-                Log 'DuckAI models verified on port 18080 and Shamela reader preflight passed on port 18081.'
+                Log 'DuckAI models verified on port 18080.'
                 return
             }
         } catch { $lastFailure = $_.Exception.Message }
         Start-Sleep -Seconds 2
     }
-    throw "DuckAI (18080) or ResearchToolsReader (18081) unavailable. $lastFailure"
+    throw "DuckAI (18080) unavailable. $lastFailure"
 }
 
 function Test-Writable([string]$Path) {
@@ -352,7 +330,6 @@ try {
     if (@(Get-Process -Name WINWORD -ErrorAction SilentlyContinue).Count -gt 0) { throw 'أغلق Microsoft Word بالكامل ثم أعد تشغيل Setup.' }
     if (-not (Test-Path -LiteralPath $ManifestFile -PathType Leaf)) { throw 'ملف Manifest غير موجود.' }
     if (-not (Test-Path -LiteralPath $ProviderLauncherFile -PathType Leaf)) { throw 'ملف تشغيل Duck.ai العام غير موجود.' }
-    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ResearchToolsReader.exe') -PathType Leaf)) { throw 'Library reader executable is missing.' }
     [xml]$preflight = Get-Content -LiteralPath $ManifestFile -Raw
     if ($preflight.SelectSingleNode("//*[local-name()='Id']").InnerText -ne $AppId) { throw 'Invalid manifest ID.' }
     $catalog = Get-Catalog
