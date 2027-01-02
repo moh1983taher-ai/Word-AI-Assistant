@@ -3,7 +3,7 @@
   if (window.__researchToolsChatGptHandoff) return;
   window.__researchToolsChatGptHandoff = true;
 
-  const CONNECTOR_BUILD = "2027.01.02.193";
+  const CONNECTOR_BUILD = "2027.01.02.194";
   console.info("Research Tools ChatGPT connector build", CONNECTOR_BUILD);
 
   const COMPOSER_SELECTORS = [
@@ -543,24 +543,34 @@
        !document.querySelector('[data-message-author-role="user"]')));
   }
 
-  function publicStreamingText(node) {
+  function publicAnswerText(node) {
     if (!node || hasReasoningUiMarker(node)) return "";
-    // Only the explicit assistant answer content, never a fallback turn or
-    // the thinking/tool UI. Final extraction remains more comprehensive.
-    const answerBody = node.matches('.markdown, [data-testid="assistant-message-content"]')
-      ? node : node.querySelector('.markdown, [data-testid="assistant-message-content"]');
-    if (!answerBody || !isVisible(answerBody) || hasReasoningUiMarker(answerBody)) return "";
-    const text = readAssistantText(answerBody);
-    // Hide protocol messages and JSON plans from the user-facing preview.
+    const selector = '.markdown, [data-testid="assistant-message-content"]';
+    const bodies = Array.from(node.querySelectorAll(selector));
+    if (node.matches(selector)) bodies.unshift(node);
+    const visible = bodies.filter(body => isVisible(body) && !hasReasoningUiMarker(body));
+    return visible.filter(body => !visible.some(other => other !== body && other.contains(body)))
+      .map(readAssistantText).filter(Boolean).join("\n\n");
+  }
+
+  function publicStreamingText(node) {
+    const text = publicAnswerText(node);
     if (!text || /^\s*(?:<\/?(?:TOOL_CALL|WORD_|READY|FINAL)|\{|\[|`{3}|~~~)/i.test(text)) return "";
     return text;
   }
 
   function hasAnswerActions(node) {
     const turn = node && node.closest(TURN_SELECTOR);
-    return Boolean(turn && Array.from(turn.querySelectorAll(
+    // Hover-only controls can have opacity zero even when the answer is final.
+    return Boolean(turn && turn.querySelector(
       'button[data-testid="copy-turn-action-button"],button[data-testid="good-response-turn-action-button"],button[data-testid="bad-response-turn-action-button"]'
-    )).some(isVisible));
+    ));
+  }
+
+  function completionQuietMs(hasActions, idleComposer, explicitBody) {
+    if (hasActions) return 5000;
+    // Without action controls require an idle composer and a public answer.
+    return idleComposer && explicitBody ? 30000 : Infinity;
   }
 
   function latestNewAssistantAnswer(snapshot, expectedPrompt) {
@@ -578,11 +588,12 @@
         const node = allMessages[i];
         if (node.getAttribute("data-message-author-role") === "user") return null;
         if (node.getAttribute("data-message-author-role") !== "assistant" || hasReasoningUiMarker(node)) continue;
-        const bodies = Array.from(node.querySelectorAll('.markdown, [data-testid="assistant-message-content"]')).filter(body => isVisible(body) && !hasReasoningUiMarker(body));
-        const body = bodies.filter(item => !bodies.some(other => other !== item && other.contains(item))).pop();
-        if (!body) continue;
-        const text = readAssistantText(body);
-        if (text) return { node, text };
+        const text = publicAnswerText(node);
+        if (text) return { node, text, explicitBody: true };
+        if (hasAnswerActions(node)) {
+          const fallback = readAssistantText(node);
+          if (fallback) return { node, text: fallback, explicitBody: false };
+        }
       }
     }
 
@@ -595,15 +606,16 @@
     const normalizedPrompt = String(expectedPrompt || "").replace(/\s+/g, " ").trim();
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
-      if (!hasAnswerActions(node)) continue;
-      const text = readAssistantText(node);
+      const publicText = publicAnswerText(node);
+      if (!publicText && !hasAnswerActions(node)) continue;
+      const text = publicText || readAssistantText(node);
       const normalizedText = text.replace(/\s+/g, " ").trim();
       if (normalizedPrompt &&
           (normalizedText === normalizedPrompt ||
            normalizedText.startsWith(normalizedPrompt + " "))) continue;
       const changed = !snapshot.nodes.has(node) ||
         snapshot.textByNode.get(node) !== text;
-      if (changed && text.length > 0) return { node, text };
+      if (changed && text.length > 0) return { node, text, explicitBody: Boolean(publicText) };
     }
     return null;
   }
@@ -629,7 +641,10 @@
       'button[title*="Stop" i]',
       '[data-is-streaming="true"]',
       '[data-message-status="in_progress"]',
-      '[data-state="streaming"]'
+      '[data-state="streaming"]',
+      '[data-message-status="in-progress"]',
+      '[data-state="thinking"]',
+      '[data-state="reasoning"]'
     ];
     if (scopes.some(scope => streamingSelectors.some(selector =>
       Array.from(scope.querySelectorAll(selector)).some(isVisible)
@@ -688,7 +703,7 @@
           return;
         }
 
-        if (!latest || hasReasoningUiMarker(latest.node) || !hasAnswerActions(latest.node)) {
+        if (!latest || hasReasoningUiMarker(latest.node)) {
           stableSince = 0;
           return;
         }
@@ -709,7 +724,8 @@
         const stableFor = Date.now() - stableSince;
         // A visible stop/streaming signal must disappear before the answer
         // can be accepted. Fast responses use a longer fallback quiet window.
-        const requiredQuietMs = 5000;
+        const currentComposer = findComposer();
+        const requiredQuietMs = completionQuietMs(hasAnswerActions(latest.node), Boolean(currentComposer && !composerDraft(currentComposer)), latest.explicitBody);
         if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
           if (answer) {
