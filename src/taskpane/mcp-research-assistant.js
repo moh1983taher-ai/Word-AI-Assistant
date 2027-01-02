@@ -1579,7 +1579,7 @@
     const streamedSteps = indexes.map(function (index) {
       return state.stepsByIndex[index];
     });
-    if (streamedSteps.length && !(Array.isArray(interaction.steps) && interaction.steps.length)) {
+    if (streamedSteps.length) {
       interaction.steps = streamedSteps;
     } else if (!Array.isArray(interaction.steps)) {
       interaction.steps = [];
@@ -1977,6 +1977,7 @@
     const requestBody = {
       model: settings.model,
       input: buildResearchInput(messages, selectedServerIds, settings.model, archiveFtsResults),
+      store: true,
       environment: "remote",
       tools: getGeminiTools(
         selectedServerIds,
@@ -2013,7 +2014,7 @@
     }
 
     const answer = extractGeminiAnswer(payload);
-    if (!answer) {
+    if (!answer && !interaction.id) {
       throw new Error("Gemini لم يُرجع إجابة نهائية. " + describeGeminiResponse(payload));
     }
     let finalAnswer = answer;
@@ -2048,6 +2049,7 @@
     } else {
       finalAnswer += "\n\n**تنبيه:** لم يُرجع Gemini معرّفًا يسمح باستكمال مراجعة البحث.";
     }
+    if (!answer && !toolCalls.length) throw new Error("لم تكتمل عملية البحث ولم تُسترجع أدلة من المكتبات.");
     const validated = validateResearchResult("Gemini", finalAnswer, toolCalls, selectedServerIds, messages);
     const finalToolCalls = validated.toolCalls.slice();
     if (archiveFtsResults && archiveFtsResults.searched === true) finalToolCalls.unshift({ server: "internet_archive", label: "أرشيف الإنترنت", tool: "بحث النصوص الكاملة (Archive.org FTS)", completed: true });
