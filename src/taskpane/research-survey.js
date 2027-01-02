@@ -1,7 +1,7 @@
 "use strict";
 const {namedBook,archiveId}=require("./book-research");
 const norm=s=>String(s||"").normalize("NFD").replace(/[\p{M}ـ]/gu,"").replace(/\s+/g," ").trim();
-const intent=s=>/استقص|استقر[اء]|استوعب|جميع (?:ال)?مواضع|كل (?:ال)?مواضع|تتبع|صيغ(?:ها|ة اخرى|ة بديلة| مختلفة| بديلة| اخرى)|الصيغ|الفاظها|عبارات اخرى|اظهر النص|انقل النص|هات النص|النص الكامل|تحقق من النص|استكمل البحث|تابع البحث/.test(norm(s));
+const intent=s=>/^(?:تابع|واصل|اكمل|استكمل)[.،!؟]*$|او معناها?|بمعناها?|استقص|استقر[اء]|استوعب|جميع (?:ال)?مواضع|كل (?:ال)?مواضع|تتبع|صيغ(?:ها|ة اخرى|ة بديلة| مختلفة| بديلة| اخرى)|الصيغ|الفاظها|عبارات اخرى|اظهر النص|انقل النص|هات النص|النص الكامل|تحقق من النص|استكمل البحث|تابع البحث/.test(norm(s));
 const key=p=>p.book_id+":"+p.page_id;
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 const textOf=m=>String(m.text||m.content||"");
@@ -18,7 +18,7 @@ async function planSurvey(messages,decide,signal,explicit,parse,approved){
         const parsed=parse(s,s,true);
         return parsed.book!==phrase?{...parsed,query:phrase}:null;
     }).find(Boolean);
-    const follow=/صيغها|صيغ اخرى|استقصائها|استقصها|الفاظها|مواضعها|هذا الكتاب|تابع|استكمل|ذلك|النص الذي/.test(norm(request));
+    const follow=/صيغها|صيغ اخرى|استقصائها|استقصها|الفاظها|مواضعها|هذا الكتاب|تابع|واصل|اكمل|استكمل|ذلك|النص الذي/.test(norm(request));
     const direct=explicit(request);
     const quoted=request.match(/[«“"]([^»”"]+)[»”"]/u)?.[1];
     let plan={};
@@ -36,12 +36,14 @@ async function planSurvey(messages,decide,signal,explicit,parse,approved){
     const book=direct?.book||current.book||(follow && prior?.book && request.includes(prior.book)?prior.book:"")||
         (mentioned && !/[«"]/.test(mentioned)?mentioned:"")||scope.book||(follow?prior?.book:"");
     const author=direct?.author||current.author||(follow && book===prior?.book?prior?.author||scope.author:"");
-    const query=direct?.query||(quoted!==book && quoted)|| (follow && prior?.query) ||
+    const raw=direct?.query||(quoted!==book && quoted)|| (follow && prior?.query) ||
         (typeof plan.query==="string" && source.includes(plan.query.trim())?plan.query.trim():"") ||
         (approved?current.query:"");
+    const wantMeaning=/(?:او معناها?|بمعناها?)/.test(norm(request+" "+raw));
+    const query=raw.replace(/\s+(?:[أا]و\s+معناها?|بمعناها?)\s*$/u,"").trim();
     if(!norm(query) || (follow && !prior && /^(صيغها|استقصائها|هذه القاعدة|صيغها الاخرى)$/.test(norm(query))) || query.length>500 || query===book) throw Error("اذكر العبارة المراد استقصاؤها أو ضعها بين علامتي اقتباس.");
     const variants=[query];
-    if(/صيغ|استقص|تتبع|استقر|الفاظ|مواضع|عبارات اخرى/.test(norm(request))){
+    if(wantMeaning || /صيغ|استقص|تتبع|استقر|الفاظ|مواضع|عبارات اخرى/.test(norm(request))){
         const words=norm(query).split(" ");
         const anchors=words.map(w=>w.replace(/^ال/,"")).filter(w=>w.length>=3&&!["على","الى","الذي","هذا"].includes(w));
         const add=v=>{
@@ -58,7 +60,7 @@ async function planSurvey(messages,decide,signal,explicit,parse,approved){
             add(words.slice(-Math.min(3,words.length-1)).join(" "));
         }
     }
-    return {book,author,query,variants,difficulty:"hard",wantVariants:/صيغ|الفاظ|عبارات اخرى/.test(norm(request))};
+    return {book,author,query,variants,wantMeaning,difficulty:"hard",wantVariants:/صيغ|الفاظ|عبارات اخرى/.test(norm(request))};
 }
 
 // Keep source offsets despite Arabic diacritics. Overlapping search terms in one
@@ -168,15 +170,17 @@ async function scanShamela(scope,call,has,record,warn){
     }
 }
 
-async function survey({scope,request,servers,connect,read,send,signal,decide,settings}){
+async function survey({scope,request,progress,servers,connect,read,send,signal,decide,settings}){
     const hits=[],seen=new Set(),calls=[],notes=new Set(),pages=new Set();
     const warn=s=>notes.add(s);
-    function record(text,citation,server){
+    function record(text,citation,server,visual=false){
         if(!text||typeof citation!=="string"||typeof text!=="string")return;
         const url=citation.match(/https:\/\/(?:shamela\.ws\/book\/|aljam3\.com\/|archive\.org\/details\/)[^)\s]+/)?.[0];
         if(!url)return;
         pages.add(url);
-        for(const hit of passages(text,scope.variants)){
+        const matches=passages(text,scope.variants);
+        if(visual && !matches.length)matches.push({start:0,term:"مرشح دلالي يحتاج إلى تقييم",text:text.slice(0,480)});
+        for(const hit of matches){
             const id=url+"|"+hit.start;
             if(seen.has(id))continue;
             seen.add(id);
@@ -227,7 +231,7 @@ async function survey({scope,request,servers,connect,read,send,signal,decide,set
                 warn("بحث الأرشيف العام محدود بالفهرس وأول مادتين. حدّد عنوان الكتاب لتوسيع البحث داخله.");
                 return;
             }
-            await namedBook(server.id,scope,call,has,warn,record);
+            await namedBook(server.id,scope,call,has,warn,record,progress);
         }catch(e){warn(server.label+" — "+e.message);}
     }));
     if(signal.aborted)throw Error("انتهت مهلة الاستقصاء.");

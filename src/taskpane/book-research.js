@@ -1,4 +1,5 @@
 "use strict";
+const {scanArchive}=require("./archive-progress");
 
 const normalize=value=>String(value||"").normalize("NFD").replace(/[\p{M}ـ]/gu,"")
     .replace(/[^\p{L}\p{N}]+/gu," ").trim().toLowerCase();
@@ -37,7 +38,7 @@ function compact(name,data){
     return data;
 }
 
-async function namedBook(server,scope,call,has,warn,record){
+async function namedBook(server,scope,call,has,warn,record,progress){
     const {book,author,query}=scope;
     if(server==="aljam3"){
         const list=await call("list_books",{q:book,per_page:20});
@@ -69,35 +70,13 @@ async function namedBook(server,scope,call,has,warn,record){
             offset:Math.max(0,(Number(hit.excerpt_offset)||0)-400),max_chars:3600});
         return;
     }
-    const items=await call("ia_search_items",{query:[book,author].filter(Boolean).join(" "),mediatype:"texts",rows:10});
-    const target=selectBook(items.items||[],scope);
-    if(!archiveId(target?.identifier)) return warn("لم يتأكد تطابق عنوان الكتاب والمؤلف في فهرس الأرشيف.");
-    const identifier=target.identifier;
-    if(has("ia_search_book")){
-        try{
-            const alternatives=record && scope.variants.length>1 && has("ia_search_book","alternate_queries");
-            const result=await call("ia_search_book",{identifier,query,max_documents:30,max_matches:record?10:4,
-                ...(alternatives?{alternate_queries:scope.variants.slice(1)}:{})});
-            if(record){
-                for(const match of result.matches||[])for(const page of match.pages||[]){
-                    if(page.visual_text && page.visual_page_number && page.page_url)
-                        record(page.visual_text,"["+book+" "+match.document+" ص "+page.visual_page_number+"]("+page.page_url+")",server);
-                    else warn("تعذر التحقق البصري من بعض صفحات الأرشيف.");
-                }
-                if(!alternatives && scope.variants.length>1)warn("لم تتوفر الصيغ البديلة في أداة الأرشيف.");
-            }
-            if(result.matches?.some(m=>m.pages?.some(p=>p.visual_text))){
-                if(["نعم",true,"yes"].includes(result.search_incomplete)) warn("بحث الأرشيف لم يشمل جميع أجزاء الكتاب.");
-                return;
-            }
-        }catch(error){warn("تعذّر البحث المصوّر، جرت محاولة قراءة النص الآلي. "+error.message);}
+    const state=progress||{scope};
+    if(!state.identifier){
+        const items=await call("ia_search_items",{query:[book,author].filter(Boolean).join(" "),mediatype:"texts",rows:10});
+        const target=selectBook(items.items||[],scope);
+        if(!archiveId(target?.identifier)) return warn("لم يتأكد تطابق عنوان الكتاب والمؤلف في فهرس الأرشيف.");
+        state.identifier=target.identifier;
     }
-    const item=await call("ia_get_item",{identifier,format:"DjVuTXT",max_files:10});
-    const files=(item.files||[]).filter(f=>typeof f.name==="string" && f.format==="DjVuTXT");
-    for(const file of files.slice(0,2)){
-        const result=await call("ia_get_text",{identifier,file:file.name,find:query,max_chars:2400});
-        if(result.text?.trim()) break;
-    }
-    warn("نتائج الأرشيف النصية استكشافية. لم يُتحقق من صورة الصفحة أو استقصاء جميع الملفات.");
+    await scanArchive(state,call,has,warn,record);
 }
 module.exports={namedBook,compact,archiveId};
