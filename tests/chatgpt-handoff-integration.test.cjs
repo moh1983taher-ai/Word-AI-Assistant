@@ -224,6 +224,7 @@ has(routing, "onProgress: onChatGPTProgress");
         return selector.includes('="user"') ? messages.filter(n => n.getAttribute("data-message-author-role") === "user") : messages;
       }
     },
+    TURN_SELECTOR: '[data-testid^="conversation-turn-"]',
     hasReasoningUiMarker: () => false,
     isVisible: () => true,
     readAssistantText: node => node.innerText,
