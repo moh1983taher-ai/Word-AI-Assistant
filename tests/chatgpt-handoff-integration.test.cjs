@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.18");
+assert.equal(manifest.version, "0.4.19");
 assert.ok(manifest.permissions.includes("alarms"));
 assert.ok(!manifest.permissions.includes("debugger"));
 assert.ok(!manifest.permissions.includes("clipboardWrite"));
@@ -65,7 +65,7 @@ has(background, 'relay("/v1/status"');
 has(contentScript, "latestSubmittedUser");
 has(contentScript, "data-message-author-role=\"user\"");
 has(contentScript, "انتهى التوليد؛ أتحقق الآن من اكتمال الإجابة النهائية");
-has(contentScript, "requiredQuietMs = 5000;");
+has(contentScript, "requiredQuietMs = completionQuietMs(");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 
 has(manifest.background.service_worker, "background.js");
@@ -205,6 +205,8 @@ has(routing, "onProgress: onChatGPTProgress");
     contentScript.indexOf("  function isGenerating("));
   const makeNode = (role, id, text) => ({
     innerText: text, textContent: text,
+    matches() { return false; },
+    closest() { return null; },
     querySelectorAll() { return this.hasBody === false ? [] : [{innerText: text, textContent: text}]; },
     getAttribute(name) { return name === "data-message-author-role" ? role :
       name === "data-message-id" ? id : null; }
@@ -227,7 +229,11 @@ has(routing, "onProgress: onChatGPTProgress");
     readAssistantText: node => node.innerText,
     assistantNodes: () => messages.filter(n => n.getAttribute("data-message-author-role") === "assistant")
   };
-  vm.runInNewContext(source + "\nthis.find = latestNewAssistantAnswer; this.submitted = submittedUser;", ctx);
+  vm.runInNewContext(source + "\nthis.find = latestNewAssistantAnswer; this.submitted = submittedUser; this.quiet = completionQuietMs;", ctx);
+  assert.equal(ctx.quiet(true, false, false), 5000);
+  assert.equal(ctx.quiet(false, true, true), 30000);
+  assert.equal(ctx.quiet(false, false, true), Infinity);
+  assert.equal(ctx.quiet(false, true, false), Infinity);
   assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
   messages = [makeNode("user", "old-id", oldUser.innerText), oldReply];
   assert.equal(ctx.submitted(snapshot, oldUser.innerText), null);
@@ -420,7 +426,7 @@ const generationBlock = contentScript.slice(
 lacks(generationBlock, `      '[aria-busy="true"]',`);
 has(generationBlock, '[data-message-author-role="assistant"][aria-busy="true"]');
 has(contentScript, 'composer.closest("form")');
-has(contentScript, "const requiredQuietMs = 5000;");
+has(contentScript, "const requiredQuietMs = completionQuietMs(");
 has(contentScript, "لم تظهر علامة اكتمال مستقرة بعد انتهاء التوليد");
 lacks(contentScript, "function isGenerating()");
 has(contentScript, 'data-message-author-role="assistant"');
@@ -469,7 +475,7 @@ has(contentScript, "stableSince = 0");
 has(contentScript, "Stream only visible answer content, never internal UI or JSON.");
 has(contentScript, "hasReasoningUiMarker(node)) continue");
 has(contentScript, "[data-testid*='reasoning' i]");
-has(contentScript, "const requiredQuietMs = 5000;");
+has(contentScript, "const requiredQuietMs = completionQuietMs(");
 
 // Each Word chat is paired with one persistent ChatGPT conversation.
 has(bridge, "settings.wordChatId");
@@ -924,6 +930,6 @@ testNativeTextPaste().then(testResultAcknowledgement).then(testBackgroundSchedul
   assert.equal(calls, 0);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
-has(contentScript, "!hasAnswerActions(latest.node)");
+has(contentScript, "completionQuietMs(hasAnswerActions(latest.node)");
 has(contentScript, "const RESPONSE_TIMEOUT_MS = 900000");
 lacks(contentScript, "generationObserved ? 2200 : 9000");
