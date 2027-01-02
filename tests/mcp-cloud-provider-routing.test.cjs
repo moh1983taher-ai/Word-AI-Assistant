@@ -322,7 +322,7 @@ assert.match(source, /resultCallId !== callId/);
 assert.match(source, /function validateResearchResult[\s\S]*?allowedServers\.length > 0[\s\S]*?toolCalls\.length === 0/);
 assert.match(
   source,
-  /const history = bridge\.getMessages\(chatId\)[\s\S]*?callCloudResearch\(history, settings, cloudServerIds\)/,
+  /const history = bridge\.getMessages\(chatId\)[\s\S]*?callCloudResearch\(history, settings, cloudServerIds, chatId\)/,
   "MCP must use the active ordinary chat history and call the cloud provider directly."
 );
 assert.doesNotMatch(
@@ -596,3 +596,8 @@ assert.match(source, /previous_interaction_id: interaction\.id/);
 assert.match(source, /toolCalls = toolCalls\.concat\(extractGeminiToolCalls\(reviewed, selectedServerIds\)\)/);
 assert.match(source, /evidence: results\.find/);
 assert.match(source, /تعذر استكمال مراجعة الأدلة/);
+
+assert.match(source, /geminiSessions\.get\(chatId\)/);
+assert.match(source, /requestBody\.previous_interaction_id = session\.id/);
+assert.match(source, /session\.scope === scope/);
+assert.match(source, /session\.historyLength \+ 2 === messages\.length/);
