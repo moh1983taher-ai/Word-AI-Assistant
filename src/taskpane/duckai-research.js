@@ -1,7 +1,7 @@
 "use strict";
 const {createProviderAdapter}=require("./provider-adapter");
 const {namedBook,compact,archiveId}=require("./book-research");
-const {planSurvey,survey}=require("./research-survey");
+const {planSurvey,survey,explicitBookSearch}=require("./research-survey");
 const {session,resumeRequest}=require("./archive-progress");
 const endpoint="http://127.0.0.1:18080/v1/chat/completions";
 const reader="http://127.0.0.1:18081/";
@@ -19,7 +19,7 @@ const lookups={
     get_book:["id"],
     shamela_open:["cursor","book_id","page_id","max_chars","field"],
     shamela_open_many:["pages","context","max_total_chars"],
-    shamela_find_scoped:["queries","cursor","query","book_names","author_names","book_ids","difficulty","field"],
+    shamela_find_scoped:["limit","queries","cursor","query","book_names","author_names","book_ids","difficulty","field"],
     shamela_find:["keywords","difficulty","book_queries","author_queries"],
     search:["q","page","per_page","book_id"],
     ia_search_items:["query","page","rows","mediatype"],
@@ -36,15 +36,6 @@ function validLookup(name,args,entries){
     const key=keys[0];
     const marker=JSON.stringify(key)+":"+JSON.stringify(args[key]);
     return entries.some(entry=>entry.text.split(marker).slice(1).some(rest=>/^[,}]/.test(rest)));
-}
-
-// A self-contained book lookup needs no provider round trip to plan the query.
-function explicitBookSearch(request){
-    const match=request.match(/^(?:@?(?:(?:المكتبة\s+)?الشاملة|الجامع|أرشيف الإنترنت)\s+)?(?:ابحث|بحث)\s+عن\s+(?:(?:قاعدة|عبارة|نص)\s+)?(.{2,300}?)\s+في\s+كتاب\s+(.{2,100}?)\s+ل(ل[\u0621-\u064a]+)[.؟!]?$/u);
-    if(!match) return null;
-    const clean=value=>value.trim().replace(/^[«"“]|[»"”]$/gu,"").trim();
-    const query=clean(match[1]),book=clean(match[2]);
-    return query && book ? {query,book,author:"ا"+match[3],difficulty:"hard"} : null;
 }
 
 function searchPlan(request,raw,approved){
