@@ -164,8 +164,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = 'researchtools-setup-v1.6.0'
-          $title = 'ResearchTools Setup v1.6.0'
+          $tag = 'researchtools-setup-v1.6.1'
+          $title = 'ResearchTools Setup v1.6.1'
           $notes = @'
           يحافظ على محرك Duck2API المثبت مسبقًا دون قارئ مصادر محلي. يبقى البحث السحابي مع Gemini وGroq متاحًا.
           يتضمن ملفات موصل Chrome في مجلد ثابت داخل LocalAppData. يلزم تحميل المجلد مرة واحدة ثم إعادة تحميل الإضافة بعد التحديث.
