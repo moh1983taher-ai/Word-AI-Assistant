@@ -806,7 +806,82 @@
     throw new Error("بلغ اختيار أدوات Word الحد الآمن للخطوات دون إكمال المهمة؛ لم تُجر أي تغييرات.");
   }
 
+  // Register only missing capabilities. The provider agent keeps its own
+  // bounded document reads, tracked selection and propose_edit workflow.
+  function registerWordAgent(registry,{chat,guard,instruction,canPreview,onPreview}) {
+    const workspace=root.ChatGPTWordWorkspace;
+    if (!workspace || !root.Word?.run) return;
+    const str={type:"string",minLength:1,maxLength:100000};
+    const number={type:"integer",minimum:1}, bool={type:"boolean"};
+    const page={offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:50}};
+    const obj=(properties={},required=[])=>({type:"object",properties,required,additionalProperties:false});
+    const scope={type:"string",enum:["document","selection","auto"]};
+    const array=(items,maxItems)=>({type:"array",items,maxItems});
+    const plan=obj({versionId:str,paragraphs:array(obj({paragraphId:str,newParagraphId:str,
+      text:{type:"string",maxLength:100000}}),5000),deletedParagraphIds:array(str,5000)},
+      ["versionId","paragraphs","deletedParagraphIds"]);
+    const schemas={
+      get_document_info:obj(),read_paragraphs:obj(page),read_tables:obj(page),inspect_changes:obj(),
+      inspect_structure:obj({...page,scope}),
+      insert_text:obj({text:str,after:{type:"integer",minimum:0}},["text"]),
+      replace_text:obj({number,text:str},["number","text"]),
+      prepare_document_revision:plan,manage_references:plan,
+      insert_footnote:obj({text:str},["text"]),edit_footnote:obj({number,text:str},["number","text"]),
+      format_text:obj({font:str,bold:bool,italic:bool,size:{type:"integer",minimum:1,maximum:200}}),
+      apply_styles:obj({style:str},["style"]),insert_image:obj(),
+      insert_table:obj({rows:array(array({type:"string",maxLength:2000},30),100)},["rows"]),
+      format_table:obj({number,boldHeader:bool},["number","boldHeader"]),undo_revision:obj()
+    };
+    let snapshot;
+    const existing=new Set(registry.catalog().map(t=>t.name));
+    for (const {name,description} of TOOL_CATALOG) {
+      if(existing.has(name) || !schemas[name]) continue;
+      const read=["inspect_structure","get_document_info","read_paragraphs","read_tables","inspect_changes"].includes(name);
+      if(!read && !canPreview) continue;
+      const structured=name==="prepare_document_revision" || name==="manage_references";
+      registry.register(name,{
+        schema:schemas[name],writes:false,
+        description:structured ? "Preview text/structure changes after inspect_structure. Use its versionId and ordered paragraphs with paragraphId or newParagraphId, and deletedParagraphIds. For selected rewrites prefer propose_edit." :
+          description + (read ? "" : " (معاينة فقط)"),
+        async execute(args) {
+          guard();
+          if(name==="inspect_structure") {
+            const captured=await workspace.capture({scope:args.scope || "document"});
+            const {versionId}=await workspace.buildDocumentContext(captured);
+            const list=workspace.buildStructureResult(captured).result.paragraphs;
+            const start=args.offset??0;
+            const paragraphs=list.slice(start,start+(args.limit??10));
+            check(JSON.stringify(paragraphs).length<=24000,"قلّل عدد الفقرات المطلوبة.");
+            snapshot={captured,versionId};
+            return {versionId,total:list.length,paragraphs};
+          }
+          if(read) {
+            const result=await readExtra(name,args,chat);
+            check(JSON.stringify(result).length<=24000,"قلّل عدد العناصر المطلوبة.");
+            return result;
+          }
+          let outcome;
+          if(structured) {
+            check(snapshot && args.versionId===snapshot.versionId,"Call inspect_structure first and use its current versionId.");
+            outcome=await workspace.prepareRevisionFromAnswer(instruction,snapshot.captured,
+              JSON.stringify({...args,status:"ready"}),snapshot.versionId,{wordChatId:chat});
+          } else {
+            // No browser bridge or provider call is involved in local previews.
+            const result=await executeTool(name,args,instruction,{options:{wordChatId:chat}},{workspace});
+            outcome=result.revision;
+          }
+          guard();
+          const revision=outcome.documentRevision;
+          check(revision?.status==="ready",outcome.answer);
+          revision.wordChatId=chat;
+          return onPreview(revision,outcome.answer);
+        }
+      });
+    }
+  }
+
   root.ChatGPTWordTools = Object.freeze({
+    registerWordAgent,
     applyNative, remember,
     tools: TOOL_CATALOG,
     aliases: TOOL_ALIASES,
