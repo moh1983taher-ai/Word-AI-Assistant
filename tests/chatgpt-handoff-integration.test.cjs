@@ -34,7 +34,7 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
   "https://chatgpt.com/*",
   "https://chat.openai.com/*"
 ]);
-assert.equal(manifest.version, "0.4.17");
+assert.equal(manifest.version, "0.4.18");
 assert.ok(manifest.permissions.includes("alarms"));
 assert.ok(!manifest.permissions.includes("debugger"));
 assert.ok(!manifest.permissions.includes("clipboardWrite"));
