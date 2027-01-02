@@ -22455,9 +22455,9305 @@ function renderChat() {
                     catch (error) {
 
                         console.error("تعذر نسخ رد الذكاء الاصطناعي:", error);
-                        copyButton.title = "تعذر الن
-... 235214 bytes omitted ...
- // - currentDocument
+                        copyButton.title = "تعذر النسخ";
+                        copyButton.setAttribute("aria-label", "تعذر نسخ الرد");
+
+                    }
+
+                };
+
+                div.appendChild(copyButton);
+
+            }
+
+
+            chatArea.appendChild(
+                div
+            );
+
+        }
+    );
+
+
+    // =====================================================
+    // زر فتح الموضع
+    // =====================================================
+
+    chatArea
+        .querySelectorAll(
+            ".library-open-btn"
+        )
+        .forEach(
+            function (
+                button
+            ) {
+
+                button.onclick =
+                    function (
+                        e
+                    ) {
+
+                        e.preventDefault();
+
+                        e.stopPropagation();
+
+
+                        const card =
+                            button.closest(
+                                ".library-result-card"
+                            );
+
+
+                        if (!card) {
+
+                            return;
+
+                        }
+
+
+                        const openUrl =
+                            card.getAttribute(
+                                "data-library-open-url"
+                            );
+
+
+                        // =================================================
+                        // استخدام الرابط الجاهز من الـWorker
+                        // =================================================
+
+                        if (
+                            openUrl
+                        ) {
+
+                            console.log(
+                                "LIBRARY OPEN:",
+                                openUrl
+                            );
+
+
+                            window.open(
+                                openUrl,
+                                "_blank",
+                                "noopener,noreferrer"
+                            );
+
+
+                            return;
+
+                        }
+
+
+                        // =================================================
+                        // احتياط للنتائج القديمة المحفوظة
+                        // =================================================
+
+                        const bookId =
+                            card.getAttribute(
+                                "data-library-book-id"
+                            );
+
+
+                        const part =
+                            card.getAttribute(
+                                "data-library-part"
+                            ) ||
+                            "1";
+
+
+                        const page =
+                            card.getAttribute(
+                                "data-library-page"
+                            );
+
+
+                        const pageId =
+                            card.getAttribute(
+                                "data-library-page-id"
+                            );
+
+
+                        if (!bookId) {
+
+                            return;
+
+                        }
+
+
+                        const targetURL =
+                            new URL(
+                                `https://ketabonline.com/ar/books/${encodeURIComponent(
+                                    bookId
+                                )}/read`
+                            );
+
+
+                        targetURL.searchParams.set(
+                            "part",
+                            part
+                        );
+
+
+                        if (
+                            page
+                        ) {
+
+                            targetURL.searchParams.set(
+                                "page",
+                                page
+                            );
+
+                        }
+
+
+                        if (
+                            pageId
+                        ) {
+
+                            targetURL.searchParams.set(
+                                "index",
+                                pageId
+                            );
+
+                        }
+
+
+                        console.log(
+                            "LIBRARY OPEN FALLBACK:",
+                            targetURL.toString()
+                        );
+
+
+                        window.open(
+                            targetURL.toString(),
+                            "_blank",
+                            "noopener,noreferrer"
+                        );
+
+                    };
+
+            }
+        );
+
+
+    // =====================================================
+    // زر نسخ النص
+    // =====================================================
+
+    chatArea
+        .querySelectorAll(
+            ".library-copy-btn"
+        )
+        .forEach(
+            function (
+                button
+            ) {
+
+                button.onclick =
+                    async function (
+                        e
+                    ) {
+
+                        e.preventDefault();
+                        e.stopPropagation();
+
+
+                        const card =
+                            button.closest(
+                                ".library-result-card"
+                            );
+
+
+                        if (!card) {
+
+                            return;
+
+                        }
+
+
+                        const titleElement =
+                            card.querySelector(
+                                ".library-result-title"
+                            );
+
+
+                        const authorElement =
+                            card.querySelector(
+                                ".library-result-author"
+                            );
+
+
+                        const textElement =
+                            card.querySelector(
+                                ".library-result-text"
+                            );
+
+
+                        const title =
+                            titleElement
+                                ? titleElement.textContent.trim()
+                                : "";
+
+
+                        const author =
+                            authorElement
+                                ? authorElement.textContent.trim()
+                                : "";
+
+
+                        const part =
+                            card.getAttribute(
+                                "data-library-part"
+                            ) ||
+                            "";
+
+
+                        const page =
+                            card.getAttribute(
+                                "data-library-page"
+                            ) ||
+                            "";
+
+
+                        const text =
+                            textElement
+                                ? textElement.textContent.trim()
+                                : "";
+
+
+                        if (!text) {
+
+                            return;
+
+                        }
+
+
+                        const citationParts =
+                            [];
+
+
+                        if (title) {
+
+                            citationParts.push(
+                                title
+                            );
+
+                        }
+
+
+                        if (author) {
+
+                            citationParts.push(
+                                author
+                            );
+
+                        }
+
+
+                        
+                        
+                        // استخراج أرقام الجزء والصفحة فقط عند النسخ
+                        let normalizedPart = part;
+                        let normalizedPage = page;
+
+                        // تحويل الأرقام العربية إلى أرقام غربية
+                        function normalizeDigits(value) {
+                            return String(value || "")
+                                .replace(/[٠-٩]/g, digit =>
+                                    String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))
+                                )
+                                .replace(/[۰-۹]/g, digit =>
+                                    String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))
+                                );
+                        }
+
+                        // إذا كانت بيانات الجزء والصفحة ناقصة،
+                        // نستخرجها من النص الظاهر في البطاقة.
+                        if (!normalizedPart || !normalizedPage) {
+                            const locationText = card.textContent || "";
+
+                            const match = locationText.match(
+                                /ص(?:فحة)?\s*([0-9٠-٩۰-۹]+)\s*من\s*المجلد\s*([0-9٠-٩۰-۹]+)/i
+                            );
+
+                            if (match) {
+                                if (!normalizedPage) normalizedPage = match[1];
+                                if (!normalizedPart) normalizedPart = match[2];
+                            }
+                        }
+
+                        // إزالة أي وصف وإبقاء الأرقام فقط
+                        normalizedPart = normalizeDigits(normalizedPart)
+                            .match(/[0-9]+/)?.[0] || "";
+
+                        normalizedPage = normalizeDigits(normalizedPage)
+                            .match(/[0-9]+/)?.[0] || "";
+
+                        if (normalizedPart && normalizedPage) {
+                            citationParts.push(`${normalizedPart}/${normalizedPage}`);
+                        } else if (normalizedPage) {
+                            citationParts.push(`ص${normalizedPage}`);
+                        } else if (normalizedPart) {
+                            citationParts.push(normalizedPart);
+                        }
+
+
+
+
+                        const citation =
+                            citationParts.join(
+                                "، "
+                            );
+
+
+                        const finalText =
+                            citation
+                                ? `${citation}\n\n${text}`
+                                : text;
+
+
+                        try {
+
+                            await navigator.clipboard.writeText(
+                                finalText
+                            );
+
+
+                            const originalContent =
+                                button.innerHTML;
+
+                            button.innerHTML =
+                                '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>';
+                            button.title = "تم النسخ";
+                            button.setAttribute("aria-label", "تم النسخ");
+                            button.classList.add("is-copied");
+
+                            setTimeout(
+                                function () {
+                                    button.innerHTML = originalContent;
+                                    button.title = "نسخ النص مع التوثيق";
+                                    button.setAttribute("aria-label", "نسخ النص مع التوثيق");
+                                    button.classList.remove("is-copied");
+                                },
+                                1200
+                            );
+
+                        }
+                        catch (
+                            error
+                        ) {
+
+                            console.error(
+                                "تعذر نسخ النص:",
+                                error
+                            );
+
+                        }
+
+                    };
+
+            }
+        );
+
+
+    chatArea.scrollTop =
+        chatArea.scrollHeight;
+
+}
+
+
+// =====================================================
+// Save Chat
+// =====================================================
+
+function saveChat(
+    chat
+) {
+
+    if (!chat) {
+
+        return;
+
+    }
+
+
+    if (
+        !Array.isArray(
+            chats
+        )
+    ) {
+
+        chats =
+            [];
+
+    }
+
+
+    const existingIndex =
+        chats.findIndex(
+            function (
+                item
+            ) {
+
+                return (
+                    item &&
+                    item.id ===
+                        chat.id
+                );
+
+            }
+        );
+
+
+    if (
+        existingIndex ===
+        -1
+    ) {
+
+        chats.unshift(
+            chat
+        );
+
+    }
+    else {
+
+        chats[
+            existingIndex
+        ] =
+            chat;
+
+    }
+
+
+    saveChats();
+
+}
+
+
+
+// =====================================================
+// Clone Citation Sources
+//
+// يحفظ جميع البيانات اللازمة للإحالة:
+// - rank
+// - paragraphIndex
+// - paragraphId
+// - heading
+// - mainParagraph
+// - text
+//
+// حتى تبقى الإحالة صالحة بعد إغلاق الدردشة وفتحها.
+// =====================================================
+
+function cloneCitationSources(
+    sources
+) {
+
+    if (
+        !Array.isArray(
+            sources
+        )
+    ) {
+
+        return [];
+
+    }
+
+
+    return sources.map(
+        function (
+            source
+        ) {
+
+            if (
+                !source
+            ) {
+
+                return null;
+
+            }
+
+
+            return {
+
+                rank:
+                    Number(
+                        source.rank ||
+                        0
+                    ),
+
+                paragraphIndex:
+                    source.paragraphIndex !==
+                        undefined
+                        ? Number(
+                            source.paragraphIndex
+                        )
+                        : null,
+
+                paragraphId:
+                    source.paragraphId !==
+                        undefined &&
+                    source.paragraphId !==
+                        null
+                        ? String(
+                            source.paragraphId
+                        )
+                        : "",
+
+                heading:
+                    String(
+                        source.heading ||
+                        ""
+                    ),
+
+                mainParagraph:
+                    String(
+                        source.mainParagraph ||
+                        source.text ||
+                        ""
+                    ),
+
+                text:
+                    String(
+                        source.text ||
+                        source.mainParagraph ||
+                        ""
+                    ),
+
+                score:
+                    Number(
+                        source.score ||
+                        0
+                    ),
+
+                matchType:
+                    source.matchType ||
+                    "word"
+
+            };
+
+        }
+    ).filter(
+        function (
+            source
+        ) {
+
+            return (
+                source &&
+                Number.isFinite(
+                    source.rank
+                ) &&
+                source.rank >
+                    0
+            );
+
+        }
+    );
+
+}
+
+
+// =====================================================
+// Add AI Message
+// =====================================================
+
+function addAIMessage(
+    chat,
+    text,
+    citationSources,
+    libraryResults,
+    documentRevision
+) {
+
+    if (!chat) {
+
+        return;
+
+    }
+
+
+    if (
+        !Array.isArray(
+            chat.messages
+        )
+    ) {
+
+        chat.messages =
+            [];
+
+    }
+
+
+    chat.messages.push({
+
+        role:
+            "ai",
+
+        text:
+            String(
+                text ||
+                ""
+            ),
+
+        citationSources:
+            cloneCitationSources(
+                Array.isArray(
+                    citationSources
+                )
+                    ? citationSources
+                    : []
+            ),
+
+        libraryResults:
+            Array.isArray(
+                libraryResults
+            )
+                ? libraryResults
+                : null,
+
+        documentRevision:
+            documentRevision && typeof documentRevision === "object"
+                ? { ...documentRevision }
+                : null
+
+    });
+
+
+    chat.updatedAt =
+        new Date().toISOString();
+
+
+    saveChat(
+        chat
+    );
+
+}
+
+
+// =====================================================
+// Add User Message
+// =====================================================
+
+function addUserMessage(
+    chat,
+    text
+) {
+
+    if (!chat) {
+
+        return;
+
+    }
+
+
+    if (
+        !Array.isArray(
+            chat.messages
+        )
+    ) {
+
+        chat.messages =
+            [];
+
+    }
+
+
+    chat.messages.push({
+
+        role:
+            "user",
+
+        text:
+            String(
+                text ||
+                ""
+            )
+
+    });
+
+
+    chat.updatedAt =
+        new Date().toISOString();
+
+
+    saveChat(
+        chat
+    );
+
+}
+
+
+// =====================================================
+// Citation Diagnostics
+// =====================================================
+
+window.testCitation =
+    async function (
+        rank
+    ) {
+
+        try {
+
+            const source =
+                getCitationSource(
+                    rank
+                );
+
+
+            if (!source) {
+
+                console.warn(
+                    "لا يوجد مصدر للإحالة:",
+                    rank
+                );
+
+                return null;
+
+            }
+
+
+            console.log(
+                "مصدر الإحالة:",
+                source
+            );
+
+
+            await openCitationInWord(
+                rank
+            );
+
+
+            return source;
+
+        }
+        catch (error) {
+
+            console.error(
+                "فشل اختبار الإحالة:",
+                error
+            );
+
+
+            return null;
+
+        }
+
+    };
+
+
+// =====================================================
+// Citation Sources Diagnostics
+// =====================================================
+
+window.testCitationSources =
+    function () {
+
+        console.log(
+            "مصادر الإحالات الحالية:",
+            currentCitationSources
+        );
+
+
+        return (
+            Array.isArray(
+                currentCitationSources
+            )
+                ? currentCitationSources
+                : []
+        );
+
+    };
+    // =====================================================
+// Research Tools
+// PART 5
+// المحادثات + المشاريع + الإعدادات
+// =====================================================
+
+
+// =====================================================
+// Projects Storage
+// =====================================================
+
+function saveProjects() {
+
+    localStorage.setItem(
+        "WORD_AI_PROJECTS",
+        JSON.stringify(
+            projects
+        )
+    );
+
+}
+
+
+// =====================================================
+// Chats Storage
+// =====================================================
+
+let chats = [];
+
+// =====================================================
+// Citation Registry
+//
+// كل مجموعة إحالات مرتبطة برسالة معينة.
+// لا نعتمد على currentCitationSources
+// عند إعادة عرض الرسائل القديمة.
+// =====================================================
+
+const citationRegistry =
+    new Map();
+
+
+let currentChat = null;
+
+try {
+
+    chats =
+        await migrateChatsToIndexedDB();
+
+}
+catch (error) {
+
+    console.error(
+        "تعذر تحميل المحادثات من IndexedDB:",
+        error
+    );
+
+
+    // ==========================================
+    // احتياط مؤقت:
+    // إذا فشل IndexedDB لأي سبب،
+    // نستخدم النسخة القديمة.
+    // ==========================================
+
+    try {
+
+        chats =
+            JSON.parse(
+                localStorage.getItem(
+                    "WORD_AI_CHATS"
+                )
+            ) || [];
+
+    }
+    catch (fallbackError) {
+
+        console.error(
+            "تعذر تحميل النسخة الاحتياطية للمحادثات:",
+            fallbackError
+        );
+
+        chats = [];
+
+    }
+
+}
+
+
+// =====================================================
+// Save Chats
+// =====================================================
+
+async function saveChats() {
+
+    try {
+
+        await saveChatsToIndexedDB(
+            chats
+        );
+
+    }
+    catch (error) {
+
+        console.error(
+            "فشل حفظ المحادثات في IndexedDB:",
+            error
+        );
+
+    }
+
+}
+
+
+// =====================================================
+// Normalize Chats
+// الحفاظ على بنية المحادثات القديمة
+// =====================================================
+
+chats =
+    chats
+        .filter(
+            function (
+                chat
+            ) {
+
+                return (
+                    chat &&
+                    typeof chat ===
+                        "object"
+                );
+
+            }
+        )
+        .map(
+            function (
+                chat
+            ) {
+
+                const now =
+                    new Date().toISOString();
+
+
+                return {
+
+                    id:
+                        chat.id ||
+                        Date.now(),
+
+                    title:
+                        chat.title ||
+                        "محادثة جديدة",
+
+                    messages:
+                        Array.isArray(
+                            chat.messages
+                        )
+                            ? chat.messages
+                            : [],
+
+                    isTemporary:
+                        Boolean(
+                            chat.isTemporary
+                        ),
+
+                    projectId:
+                        chat.projectId ||
+                        null,
+
+                    createdAt:
+                        chat.createdAt ||
+                        now,
+
+                    updatedAt:
+                        chat.updatedAt ||
+                        now
+
+                };
+
+            }
+        );
+
+
+// =====================================================
+// Normalize Chat Messages
+// الحفاظ على جميع بيانات الرسائل
+// =====================================================
+
+chats.forEach(
+    function (
+        chat
+    ) {
+
+        chat.messages =
+            chat.messages
+                .map(
+                    function (
+                        message
+                    ) {
+
+                        if (
+                            !message ||
+                            typeof message !==
+                                "object"
+                        ) {
+
+                            return null;
+
+                        }
+
+
+                        const normalizedMessage = {
+
+                            role:
+                                message.role ===
+                                "ai"
+                                    ? "ai"
+                                    : "user",
+
+                            text:
+                                String(
+                                    message.text ||
+                                    ""
+                                ),
+
+                            citationSources:
+                                Array.isArray(
+                                    message.citationSources
+                                )
+                                    ? cloneCitationSources(
+                                        message.citationSources
+                                    )
+                                    : []
+
+                        };
+
+                        // Preserve cloud-MCP provenance as ordinary chat-message metadata.
+                        if (Array.isArray(message.mcpSources)) {
+                            normalizedMessage.mcpSources = message.mcpSources
+                                .filter(function (source) {
+                                    return source && typeof source === "object";
+                                })
+                                .map(function (source) {
+                                    return {
+                                        server: String(source.server || ""),
+                                        label: String(source.label || ""),
+                                        tool: String(source.tool || "")
+                                    };
+                                });
+                        }
+
+                        if (message.mcpProvider) {
+                            normalizedMessage.mcpProvider = String(message.mcpProvider);
+                        }
+
+                        if (message.mcpModel) {
+                            normalizedMessage.mcpModel = String(message.mcpModel);
+                        }
+
+                        if (message.mcpError === true) {
+                            normalizedMessage.mcpError = true;
+                        }
+
+                        if (message.createdAt) {
+                            normalizedMessage.createdAt = String(message.createdAt);
+                        }
+
+                        if (message.documentRevision && typeof message.documentRevision === "object") {
+                            if (message.documentRevision.engine === "chatgpt-word-workspace-v1") {
+                                normalizedMessage.documentRevision = JSON.parse(JSON.stringify(message.documentRevision));
+                            } else {
+                                normalizedMessage.documentRevision = {
+                                    id: String(message.documentRevision.id || ""),
+                                    targetType: message.documentRevision.targetType === "selection" ? "selection" : "document",
+                                    originalText: String(message.documentRevision.originalText || ""),
+                                    text: String(message.documentRevision.text || ""),
+                                    mode: String(message.documentRevision.mode || "combined"),
+                                    status: message.documentRevision.status === "ready" ? "ready" : "",
+                                    applied: Boolean(message.documentRevision.applied)
+                                };
+                            }
+                        }
+
+                        // =================================================
+                        // رسائل المكتبة
+                        // الاحتفاظ بنوع الرسالة ونتائج البحث الأصلية
+                        // =================================================
+
+                        if (
+                            message.type ===
+                                "library" ||
+                            Array.isArray(
+                                message.libraryResults
+                            )
+                        ) {
+
+                            normalizedMessage.type =
+                                "library";
+
+
+                            normalizedMessage.libraryResults =
+                                Array.isArray(
+                                    message.libraryResults
+                                )
+                                    ? message.libraryResults.map(
+                                        function (
+                                            result
+                                        ) {
+
+                                            if (
+                                                !result ||
+                                                typeof result !==
+                                                    "object"
+                                            ) {
+
+                                                return null;
+
+                                            }
+
+
+                                            return {
+
+                                                source:
+                                                    String(
+                                                        result.source ||
+                                                        ""
+                                                    ),
+
+                                                bookId:
+                                                    result.bookId ??
+                                                    "",
+
+                                                title:
+                                                    String(
+                                                        result.title ||
+                                                        ""
+                                                    ),
+
+                                                author:
+                                                    String(
+                                                        result.author ||
+                                                        ""
+                                                    ),
+
+                                                sectionTitle:
+                                                    String(
+                                                        result.sectionTitle ||
+                                                        ""
+                                                    ),
+
+                                                part:
+                                                    result.part ??
+                                                    "1",
+
+                                                page:
+                                                    result.page ??
+                                                    "",
+
+                                                pageId:
+                                                    result.pageId ??
+                                                    "",
+
+                                                // Preserve the source URL when chats are normalized
+                                                // after reopening the add-in.
+                                                openUrl:
+                                                    String(
+                                                        result.openUrl ||
+                                                        ""
+                                                    ),
+
+                                                score:
+                                                    Number(
+                                                        result.score ||
+                                                        0
+                                                    ),
+
+                                                // Preserve the relevance value displayed on library result cards.
+                                                relevance:
+                                                    Number(
+                                                        result.relevance ??
+                                                        0
+                                                    ),
+
+                                                matchedTerms:
+                                                    Number(
+                                                        result.matchedTerms ||
+                                                        0
+                                                    ),
+
+                                                totalTerms:
+                                                    Number(
+                                                        result.totalTerms ||
+                                                        0
+                                                    ),
+
+                                                exactPhrase:
+                                                    Boolean(
+                                                        result.exactPhrase
+                                                    ),
+
+                                                coverage:
+                                                    Number(
+                                                        result.coverage ||
+                                                        0
+                                                    ),
+
+                                                weightedCoverage:
+                                                    Number(
+                                                        result.weightedCoverage ||
+                                                        0
+                                                    ),
+
+                                                importantMatched:
+                                                    Number(
+                                                        result.importantMatched ||
+                                                        0
+                                                    ),
+
+                                                proximity:
+                                                    Number(
+                                                        result.proximity ||
+                                                        0
+                                                    ),
+
+                                                text:
+                                                    String(
+                                                        result.text ||
+                                                        ""
+                                                    )
+
+                                            };
+
+                                        }
+                                    )
+                                        .filter(
+                                            function (
+                                                result
+                                            ) {
+
+                                                return result !==
+                                                    null;
+
+                                            }
+                                        )
+                                    : [];
+
+                        }
+
+
+                        return normalizedMessage;
+
+                    }
+                )
+                .filter(
+                    function (
+                        message
+                    ) {
+
+                        return message !==
+                            null;
+
+                    }
+                );
+
+    }
+);
+
+
+// =====================================================
+// Current Chat Helpers
+// =====================================================
+
+function createNewChat() {
+
+    currentChat = {
+
+        id:
+            Date.now(),
+
+        title:
+            "محادثة جديدة",
+
+        messages:
+            [],
+
+        isTemporary:
+            true,
+
+        projectId:
+            null,
+
+        createdAt:
+            new Date().toISOString(),
+
+        updatedAt:
+            new Date().toISOString()
+
+    };
+
+
+    // ==================================
+    // المحادثة العامة لا ترتبط بمستند
+    // ==================================
+
+    setCurrentDocument(
+        null
+    );
+
+    researchScope =
+        null;
+
+    currentCitationSources =
+        [];
+
+
+    if (input) {
+
+        input.value =
+            "";
+
+        input.style.height =
+            "auto";
+
+    }
+
+
+    renderChat();
+
+}
+
+
+// =====================================================
+// Finalize Temporary Chat
+// تحويل المحادثة المؤقتة إلى محفوظة
+// =====================================================
+
+function finalizeCurrentChat(
+    firstMessage
+) {
+
+    if (!currentChat) {
+
+        return null;
+
+    }
+
+
+    if (
+        !currentChat.isTemporary
+    ) {
+
+        return currentChat;
+
+    }
+
+
+    const text =
+        String(
+            firstMessage ||
+            ""
+        ).trim();
+
+
+    currentChat.isTemporary =
+        false;
+
+
+    const chatProject =
+        currentChat.projectId
+            ? projects.find(
+                function (
+                    project
+                ) {
+
+                    return (
+                        project &&
+                        String(
+                            project.id
+                        ) ===
+                        String(
+                            currentChat.projectId
+                        )
+                    );
+
+                }
+            )
+            : null;
+
+
+    currentChat.title =
+        text !== ""
+            ? text.substring(
+                0,
+                30
+            )
+            : "محادثة جديدة";
+
+
+    currentChat.updatedAt =
+        new Date().toISOString();
+
+
+    const exists =
+        chats.some(
+            function (
+                chat
+            ) {
+
+                return (
+                    chat &&
+                    chat.id ===
+                        currentChat.id
+                );
+
+            }
+        );
+
+
+    if (!exists) {
+
+        chats.unshift(
+            currentChat
+        );
+
+    }
+
+
+    // ==================================
+    // ربط المحادثة بالمشروع
+    // ==================================
+
+    if (
+        chatProject
+    ) {
+
+        if (
+            !Array.isArray(
+                chatProject.chatIds
+            )
+        ) {
+
+            chatProject.chatIds =
+                [];
+
+        }
+
+
+        if (
+            !chatProject.chatIds.includes(
+                currentChat.id
+            )
+        ) {
+
+            chatProject.chatIds.push(
+                currentChat.id
+            );
+
+
+            chatProject.updatedAt =
+                new Date().toISOString();
+
+
+            saveProjects();
+
+        }
+
+    }
+
+
+    saveChats();
+
+
+    return currentChat;
+
+}
+
+
+// =====================================================
+// Project Helpers
+// =====================================================
+
+function getCurrentProject() {
+
+    return currentProject || null;
+
+}
+
+
+
+// =====================================================
+// Create Project
+// =====================================================
+
+function createProject(
+    name
+) {
+
+    const projectName =
+        String(
+            name ||
+            ""
+        ).trim();
+
+
+    if (!projectName) {
+
+        return null;
+
+    }
+
+
+    const now =
+        new Date().toISOString();
+
+
+    const project = {
+
+        id:
+            Date.now(),
+
+        name:
+            projectName,
+
+        createdAt:
+            now,
+
+        updatedAt:
+            now,
+
+        documents:
+            [],
+
+        references:
+            [],
+
+        chatIds:
+            [],
+
+        settings: {
+
+            citationStyle:
+                "",
+
+            notes:
+                ""
+
+        }
+
+    };
+
+
+    projects.unshift(
+        project
+    );
+
+
+    saveProjects();
+
+
+    renderProjects();
+
+
+
+
+    return project;
+
+}
+
+
+
+// =====================================================
+// AI Settings
+// =====================================================
+
+function getSavedSettings() {
+
+    try {
+
+        return (
+            JSON.parse(
+                localStorage.getItem(
+                    "AI_SETTINGS"
+                )
+            ) || {}
+        );
+
+    }
+    catch (error) {
+
+        console.warn(
+            "تعذر قراءة إعدادات الذكاء الاصطناعي:",
+            error
+        );
+
+
+        return {};
+
+    }
+
+}
+
+
+// =====================================================
+// Save AI Settings
+// =====================================================
+
+function saveAISettings(
+    data
+) {
+
+    const settings = {
+
+        provider:
+            String(
+                data &&
+                data.provider ||
+                "openrouter"
+            ),
+
+        key:
+            String(
+                data &&
+                data.key ||
+                ""
+            ),
+
+        model:
+            String(
+                data &&
+                data.model ||
+                ""
+            )
+
+    };
+
+
+    localStorage.setItem(
+        "AI_SETTINGS",
+        JSON.stringify(
+            settings
+        )
+    );
+
+
+    return settings;
+
+}
+
+
+// =====================================================
+// Apply Saved Settings To UI
+// =====================================================
+
+function loadSettings() {
+
+    const data =
+        getSavedSettings();
+
+
+    if (provider) {
+
+        provider.value =
+            data.provider ||
+            "openrouter";
+
+    }
+
+
+    if (apiKey) {
+
+        apiKey.value =
+            data.key ||
+            "";
+
+    }
+
+
+    if (modelSelect) {
+
+        const savedModel =
+            data.model ||
+            "";
+
+
+        modelSelect.innerHTML =
+            "";
+
+
+        if (
+            savedModel !==
+            ""
+        ) {
+
+            const option =
+                document.createElement(
+                    "option"
+                );
+
+
+            option.value =
+                savedModel;
+
+
+            option.textContent =
+                savedModel;
+
+
+            modelSelect.appendChild(
+                option
+            );
+
+
+            modelSelect.value =
+                savedModel;
+
+        }
+        else {
+
+            const option =
+                document.createElement(
+                    "option"
+                );
+
+
+            option.value =
+                "";
+
+
+            option.textContent =
+                "أدخل المفتاح ثم حدّث النماذج";
+
+
+            modelSelect.appendChild(
+                option
+            );
+
+        }
+
+    }
+
+
+    // ==================================
+    // مزامنة الحالة الداخلية
+    // ==================================
+
+    AppState.aiSettings = {
+
+        provider:
+            data.provider ||
+            "openrouter",
+
+        key:
+            data.key ||
+            "",
+
+        model:
+            data.model ||
+            ""
+
+    };
+
+
+    updateProviderInfo();
+
+}
+
+
+// =====================================================
+// Get Active AI Settings
+// =====================================================
+
+function getActiveAISettings() {
+
+    const saved =
+        getSavedSettings();
+
+
+    const active = {
+
+        provider:
+            (
+                saved.provider ||
+                (
+                    provider
+                        ? provider.value
+                        : "openrouter"
+                ) ||
+                "openrouter"
+            ).toLowerCase(),
+
+        key:
+            saved.key ||
+            (
+                apiKey
+                    ? apiKey.value.trim()
+                    : ""
+            ) ||
+            "",
+
+        model:
+            saved.model ||
+            (
+                modelSelect
+                    ? modelSelect.value.trim()
+                    : ""
+            ) ||
+            ""
+
+    };
+
+
+    AppState.aiSettings =
+        active;
+
+
+    return active;
+
+}
+
+
+// =====================================================
+// Provider Info
+// =====================================================
+
+function updateProviderInfo() {
+
+    if (
+        !providerInfo ||
+        !provider
+    ) {
+
+        return;
+
+    }
+
+
+    const value =
+        provider.value;
+
+
+    if (
+        value ===
+        "openrouter"
+    ) {
+
+        providerInfo.innerHTML =
+            "OpenRouter: سيتم جلب النماذج المجانية المتاحة من حسابك.";
+
+        return;
+
+    }
+
+
+    if (
+        value ===
+        "gemini"
+    ) {
+
+        providerInfo.innerHTML =
+            "Gemini: سيتم جلب النماذج التي تدعم generateContent.";
+
+        return;
+
+    }
+
+
+    if (
+        value ===
+        "groq"
+    ) {
+
+        providerInfo.innerHTML =
+            "Groq: سيتم جلب النماذج المتاحة من حسابك.";
+
+        return;
+
+    }
+
+
+    if (
+        value ===
+        "openai"
+    ) {
+
+        providerInfo.innerHTML =
+            "OpenAI: سيتم جلب النماذج المتاحة من حسابك.";
+
+        return;
+
+    }
+
+
+    if (
+        value ===
+        "duckai"
+    ) {
+
+        providerInfo.innerHTML =
+            "Duck.ai: يعمل عبر خادم Duck2API المحلي ولا يحتاج إلى مفتاح API.";
+
+        return;
+
+    }
+
+
+    if (
+        value ===
+        "pollinations"
+    ) {
+
+        providerInfo.innerHTML =
+            "Pollinations: سيتم جلب النماذج المتاحة من حسابك.";
+
+        return;
+
+    }
+
+
+    providerInfo.innerHTML =
+        "سيتم تحديد رابط الاتصال حسب مزود الذكاء الاصطناعي.";
+
+}
+
+
+// =====================================================
+// Settings Button
+// =====================================================
+
+if (settingsBtn) {
+
+    settingsBtn.onclick =
+        function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            if (projectsPopup) {
+
+                projectsPopup.classList.remove(
+                    "open"
+                );
+
+            }
+
+
+            if (chatPopup) {
+
+                chatPopup.classList.remove(
+                    "open"
+                );
+
+            }
+
+
+            if (searchPopup) {
+
+                searchPopup.classList.remove(
+                    "open"
+                );
+
+            }
+
+
+            if (settingsWindow) {
+
+                settingsWindow.classList.add(
+                    "open"
+                );
+
+            }
+
+
+            loadSettings();
+
+        };
+
+}
+
+
+// =====================================================
+// Close Settings
+// =====================================================
+
+if (closeSettings) {
+
+    closeSettings.onclick =
+        function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            if (settingsWindow) {
+
+                settingsWindow.classList.remove(
+                    "open"
+                );
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Show / Hide API Key
+// =====================================================
+
+if (
+    showKey &&
+    apiKey
+) {
+
+    showKey.onclick =
+        function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            if (
+                apiKey.type ===
+                "password"
+            ) {
+
+                apiKey.type =
+                    "text";
+
+
+                showKey.innerHTML =
+                    "🙈";
+
+            }
+            else {
+
+                apiKey.type =
+                    "password";
+
+
+                showKey.innerHTML =
+                    "👁";
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Provider Change
+// =====================================================
+
+if (provider) {
+
+    provider.onchange =
+        async function () {
+
+            updateProviderInfo();
+
+
+            if (modelSelect) {
+
+                if (
+                    provider.value ===
+                    "duckai"
+                ) {
+
+                    modelSelect.innerHTML = `
+                        <option value="">
+                            جاري تحميل نماذج Duck.ai...
+                        </option>
+                    `;
+
+
+                    try {
+
+                        await loadDuckAIModels();
+
+                    }
+                    catch (error) {
+
+                        if (settingsStatus) {
+
+                            settingsStatus.innerHTML =
+                                "⚠ " +
+                                (
+                                    error.message ||
+                                    "تعذر تحميل نماذج Duck.ai."
+                                );
+
+                        }
+
+                    }
+
+                }
+                else {
+
+                    modelSelect.innerHTML = `
+                        <option value="">
+                            أدخل المفتاح ثم حدّث النماذج
+                        </option>
+                    `;
+
+
+                    if (settingsStatus) {
+
+                        settingsStatus.innerHTML =
+                            "";
+
+                    }
+
+                }
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Save Settings Button
+// =====================================================
+
+if (saveSettings) {
+
+    saveSettings.onclick =
+        function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            const settings = {
+
+                provider:
+                    provider
+                        ? provider.value
+                        : "openrouter",
+
+                key:
+                    apiKey
+                        ? apiKey.value.trim()
+                        : "",
+
+                model:
+                    modelSelect
+                        ? modelSelect.value.trim()
+                        : ""
+
+            };
+
+
+            if (
+                settings.provider !==
+                "duckai" &&
+                !settings.key
+            ) {
+
+                if (settingsStatus) {
+
+                    settingsStatus.innerHTML =
+                        "⚠ يرجى إدخال مفتاح API.";
+
+                }
+
+                return;
+
+            }
+
+
+            if (!settings.model) {
+
+                if (settingsStatus) {
+
+                    settingsStatus.innerHTML =
+                        "⚠ يرجى تحديد نموذج الذكاء الاصطناعي.";
+
+                }
+
+
+                return;
+
+            }
+
+
+            saveAISettings(
+                settings
+            );
+
+
+            if (settingsStatus) {
+
+                settingsStatus.innerHTML =
+                    "✓ تم حفظ إعدادات الذكاء الاصطناعي";
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Initialize Stored State
+// =====================================================
+
+saveProjects();
+
+saveChats();
+
+loadSettings();
+
+
+// =====================================================
+// State Diagnostics
+// =====================================================
+
+window.testAppState =
+    function () {
+
+        const state = {
+
+            currentProject:
+                currentProject,
+
+            currentDocument:
+                currentDocument,
+
+            currentChat:
+                currentChat,
+
+            chatsCount:
+                Array.isArray(
+                    chats
+                )
+                    ? chats.length
+                    : 0,
+
+            projectsCount:
+                Array.isArray(
+                    projects
+                )
+                    ? projects.length
+                    : 0,
+
+            citationSources:
+                Array.isArray(
+                    currentCitationSources
+                )
+                    ? currentCitationSources.length
+                    : 0,
+
+            aiSettings:
+                getActiveAISettings()
+
+        };
+
+
+        console.log(
+            "Research Tools AppState:",
+            state
+        );
+
+
+        return state;
+
+    };
+    // =====================================================
+// Research Tools
+// PART 6
+// AI Providers + Models + Connection + Ask AI
+// =====================================================
+
+
+// =====================================================
+// Gemini Model Normalization
+// =====================================================
+
+function normalizeGeminiModel(
+    model
+) {
+
+    return String(
+        model || ""
+    ).replace(
+        /^models\//,
+        ""
+    );
+
+}
+
+
+// =====================================================
+// JSON
+// =====================================================
+
+async function readJSON(
+    response
+) {
+
+    try {
+
+        return await response.json();
+
+    }
+    catch (error) {
+
+        return {};
+
+    }
+
+}
+
+
+
+// =====================================================
+// AI provider request resilience
+// إدارة موحدة لحدود المزود وإعادة المحاولة
+// =====================================================
+
+function parseAIRetryDelay(value) {
+    const text = String(value || "").trim();
+    if (!text) return 0;
+
+    const minutes = text.match(/([0-9]+(?:\.[0-9]+)?)\s*m/i);
+    const seconds = text.match(/([0-9]+(?:\.[0-9]+)?)\s*s/i);
+    if (minutes || seconds) {
+        return (
+            (minutes ? Number(minutes[1]) * 60000 : 0) +
+            (seconds ? Number(seconds[1]) * 1000 : 0)
+        );
+    }
+
+    const numeric = Number(text);
+    if (Number.isFinite(numeric) && numeric >= 0) return numeric * 1000;
+
+    const dateValue = Date.parse(text);
+    return Number.isFinite(dateValue) ? Math.max(0, dateValue - Date.now()) : 0;
+}
+
+function getAIProviderRetryDelayMs(headers, attempt) {
+    const getHeader = function (name) {
+        try {
+            return headers && typeof headers.get === "function"
+                ? headers.get(name)
+                : "";
+        } catch (error) {
+            return "";
+        }
+    };
+
+    const retryAfter = parseAIRetryDelay(getHeader("retry-after"));
+    const tokenReset = parseAIRetryDelay(getHeader("x-ratelimit-reset-tokens"));
+    const requestReset = parseAIRetryDelay(getHeader("x-ratelimit-reset-requests"));
+    const fallback = Math.min(12000, 1200 * Math.pow(2, attempt));
+
+    return Math.max(250, Math.min(60000, retryAfter || tokenReset || requestReset || fallback));
+}
+
+function isAIProviderRequestTooLarge(status, message) {
+    const httpStatus = Number(status) || 0;
+
+    // HTTP 429 represents a rate/quota limit, never a request-size failure.
+    // TPM/ITPM/OTPM describe throughput limits, not context size.
+    if (httpStatus === 429) return false;
+    if (httpStatus === 413) return true;
+
+    return /context_length_exceeded|maximum context length|request too large|prompt is too long|input is too large|too many input tokens/i.test(
+        String(message || "")
+    );
+}
+
+function createAIProviderRequestError(message, status, options) {
+    const error = new Error(String(message || "تعذر الاتصال بمزود الذكاء الاصطناعي."));
+    const settings = options || {};
+    error.status = Number(status) || 0;
+    error.retryable = settings.retryable === true;
+    error.shouldSplit = settings.shouldSplit === true;
+    error.retryAfterMs = Number(settings.retryAfterMs) || 0;
+    error.provider = String(settings.provider || "");
+    error.model = String(settings.model || "");
+    error.task = String(settings.task || "");
+    return error;
+}
+
+async function requestAIProviderJSON(endpoint, options, context) {
+    const requestContext = context || {};
+    const provider = String(requestContext.provider || "").trim().toLowerCase();
+    const model = String(requestContext.model || "").trim();
+    const task = String(requestContext.task || "ai-request");
+    const requestOptions = Object.assign({}, options || {});
+    let requestBody = null;
+
+    if (typeof requestOptions.body === "string") {
+        try {
+            requestBody = JSON.parse(requestOptions.body);
+        } catch (error) {
+            requestBody = null;
+        }
+    }
+
+    // Groq documents max_completion_tokens as the supported replacement
+    // for the deprecated max_tokens field. Keep a conservative output budget
+    // and lower it again when the provider reports the account's exact OTPM cap.
+    if (provider === "groq" && requestBody && typeof requestBody === "object") {
+        const defaultBudget = task === "reference-name-normalization" ? 750 : 850;
+        const requestedBudget = Number(
+            requestBody.max_completion_tokens ||
+            requestBody.max_tokens ||
+            requestContext.maxOutputTokens ||
+            defaultBudget
+        );
+        requestBody.max_completion_tokens = Math.max(
+            64,
+            Math.min(
+                Number.isFinite(requestedBudget) && requestedBudget > 0 ? requestedBudget : defaultBudget,
+                Number(requestContext.maxOutputTokens) || defaultBudget,
+                defaultBudget
+            )
+        );
+        delete requestBody.max_tokens;
+        requestOptions.body = JSON.stringify(requestBody);
+    }
+
+    const maxAttempts = 3;
+    let lastNetworkError = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        let response;
+
+        try {
+            response = await fetch(endpoint, requestOptions);
+        } catch (networkError) {
+            lastNetworkError = networkError;
+            if (attempt < maxAttempts - 1) {
+                await new Promise(function (resolve) {
+                    setTimeout(resolve, Math.min(12000, 1200 * Math.pow(2, attempt)));
+                });
+                continue;
+            }
+
+            throw createAIProviderRequestError(
+                String(networkError?.message || networkError || "تعذر الوصول إلى مزود الذكاء الاصطناعي."),
+                0,
+                {
+                    provider: provider,
+                    model: model,
+                    task: task,
+                    retryable: true
+                }
+            );
+        }
+
+        const result = await readJSON(response);
+        if (response.ok) return result;
+
+        const message = String(
+            getAPIError(result, "فشل طلب الذكاء الاصطناعي (" + response.status + ").")
+        );
+        const outputLimitMatch = message.match(
+            /output tokens per minute[\s\S]{0,180}?Limit\s*[:=]?\s*(\d+)[\s\S]{0,100}?Requested\s*[:=]?\s*(\d+)/i
+        );
+        const outputLimit = outputLimitMatch ? Number(outputLimitMatch[1]) : 0;
+        const currentOutputBudget = Number(
+            requestBody?.max_completion_tokens ||
+            requestBody?.max_tokens ||
+            0
+        );
+
+        if (
+            provider === "groq" &&
+            outputLimit > 0 &&
+            currentOutputBudget > 0 &&
+            currentOutputBudget > Math.floor(outputLimit * 0.8) &&
+            attempt < maxAttempts - 1
+        ) {
+            const requestedOutputMatch = message.match(/Requested\s*[:=]?\s*(\d+)/i);
+            const requestedOutput = requestedOutputMatch ? Number(requestedOutputMatch[1]) : 0;
+            const scaledBudget = requestedOutput > outputLimit
+                ? Math.floor(currentOutputBudget * (outputLimit / requestedOutput) * 0.8)
+                : Math.floor(outputLimit * 0.8);
+            const adjustedBudget = Math.max(64, Math.min(currentOutputBudget - 1, scaledBudget));
+            requestBody.max_completion_tokens = adjustedBudget;
+            delete requestBody.max_tokens;
+            requestOptions.body = JSON.stringify(requestBody);
+
+            console.warn("Groq output budget adjusted to the reported OTPM limit:", {
+                model: model,
+                task: task,
+                outputTokenLimit: outputLimit,
+                previousBudget: currentOutputBudget,
+                adjustedBudget: adjustedBudget
+            });
+            continue;
+        }
+
+        const retryableStatus =
+            response.status === 408 ||
+            response.status === 429 ||
+            response.status === 500 ||
+            response.status === 502 ||
+            response.status === 503 ||
+            response.status === 504;
+        const outputLimitExceeded =
+            /output tokens per minute|\bOTPM\b/i.test(message);
+        const outputBudgetWithinLimit =
+            outputLimit > 0 &&
+            currentOutputBudget > 0 &&
+            currentOutputBudget <= Math.floor(outputLimit * 0.8);
+
+        if (
+            retryableStatus &&
+            attempt < maxAttempts - 1 &&
+            (!outputLimitExceeded || outputBudgetWithinLimit)
+        ) {
+            const retryDelayMs = getAIProviderRetryDelayMs(response.headers, attempt);
+            console.warn("AI provider rate/transient limit; retrying request:", {
+                provider: provider,
+                model: model,
+                task: task,
+                status: response.status,
+                attempt: attempt + 1,
+                retryDelayMs: retryDelayMs,
+                error: message
+            });
+            await new Promise(function (resolve) {
+                setTimeout(resolve, retryDelayMs);
+            });
+            continue;
+        }
+
+        throw createAIProviderRequestError(
+            message,
+            response.status,
+            {
+                provider: provider,
+                model: model,
+                task: task,
+                retryable: retryableStatus,
+                shouldSplit: isAIProviderRequestTooLarge(response.status, message),
+                retryAfterMs: getAIProviderRetryDelayMs(response.headers, attempt)
+            }
+        );
+    }
+
+    throw createAIProviderRequestError(
+        String(lastNetworkError?.message || lastNetworkError || "نفدت محاولات الاتصال بمزود الذكاء الاصطناعي."),
+        0,
+        {
+            provider: provider,
+            model: model,
+            task: task,
+            retryable: true
+        }
+    );
+}
+
+
+// =====================================================
+// API Error
+// =====================================================
+
+function getAPIError(
+    result,
+    fallback
+) {
+
+    if (!result) {
+
+        return fallback;
+
+    }
+
+
+    if (result.error) {
+
+        if (
+            typeof result.error ===
+            "string"
+        ) {
+
+            return result.error;
+
+        }
+
+
+        if (
+            result.error.message
+        ) {
+
+            let message =
+                result.error.message;
+
+
+            if (
+                result.error.code
+            ) {
+
+                message +=
+                    " | Code: " +
+                    result.error.code;
+
+            }
+
+
+            return message;
+
+        }
+
+    }
+
+
+    if (
+        result.message
+    ) {
+
+        return String(
+            result.message
+        );
+
+    }
+
+
+    return fallback;
+
+}
+
+
+// =====================================================
+// OpenAI / OpenRouter Answer
+// =====================================================
+
+
+function extractOpenAIStyleAnswer(result, providerName) {
+    if (!result || typeof result !== "object") {
+        const error = new Error(
+            "لم يصل رد صالح من " + providerName +
+            ": الاستجابة فارغة أو ليست كائنًا صالحًا."
+        );
+        error.retryable = true;
+        throw error;
+    }
+
+    // إظهار الخطأ الذي قد تعيده الخدمة داخل جسم الاستجابة
+    if (result.error) {
+        const detail =
+            result.error.message ||
+            result.error.code ||
+            JSON.stringify(result.error);
+
+        const error = new Error(
+            "خطأ من " + providerName + ": " + detail
+        );
+        error.retryable = true;
+        throw error;
+    }
+
+    const choices = result.choices;
+
+    if (!Array.isArray(choices) || choices.length === 0) {
+        const error = new Error(
+            "لم يُرجع " + providerName +
+            " أي خيارات صالحة. بنية الاستجابة: " +
+            JSON.stringify(result).slice(0, 1200)
+        );
+        error.retryable = true;
+        throw error;
+    }
+
+    const choice = choices[0];
+    const content = choice?.message?.content;
+
+    if (typeof content === "string" && content.trim()) {
+        return content.trim();
+    }
+
+    // بعض الاستجابات قد تشير إلى سبب التوقف دون محتوى نصي
+    const finishReason = choice?.finish_reason || "غير محدد";
+
+    const error = new Error(
+        "وصل رد من " + providerName +
+        " لكنه لا يحتوي على نص قابل للاستخراج." +
+        " سبب التوقف: " + finishReason
+    );
+    error.retryable = true;
+    throw error;
+}
+
+
+
+// =====================================================
+// Gemini Answer
+// =====================================================
+
+function extractGeminiAnswer(
+    result
+) {
+
+    if (
+        result &&
+        result.candidates &&
+        result.candidates.length >
+            0
+    ) {
+
+        const candidate =
+            result.candidates[0];
+
+
+        if (
+            candidate.content &&
+            Array.isArray(
+                candidate.content.parts
+            )
+        ) {
+
+            const answerParts =
+                candidate.content.parts
+                    .filter(
+                        function (
+                            part
+                        ) {
+
+                            if (
+                                !part ||
+                                typeof part.text !==
+                                    "string"
+                            ) {
+
+                                return false;
+
+                            }
+
+
+                            // ==================================
+                            // عدم عرض أجزاء التفكير
+                            // ==================================
+
+                            if (
+                                part.thought ===
+                                true
+                            ) {
+
+                                return false;
+
+                            }
+
+
+                            return true;
+
+                        }
+                    )
+                    .map(
+                        function (
+                            part
+                        ) {
+
+                            return part.text;
+
+                        }
+                    );
+
+
+            if (
+                answerParts.length >
+                    0
+            ) {
+
+                return answerParts
+                    .join(
+                        "\n"
+                    )
+                    .trim();
+
+            }
+
+        }
+
+    }
+
+
+    throw new Error(
+        "لم يصل رد صالح من Gemini."
+    );
+
+}
+
+
+// =====================================================
+// Populate Models
+// =====================================================
+
+function populateModels(
+    models
+) {
+
+    if (!modelSelect) {
+
+        return;
+
+    }
+
+
+    const saved =
+        getSavedSettings();
+
+
+    const savedModel =
+        saved.model ||
+        "";
+
+
+    modelSelect.innerHTML =
+        "";
+
+
+    if (
+        !Array.isArray(
+            models
+        ) ||
+        models.length ===
+            0
+    ) {
+
+        const option =
+            document.createElement(
+                "option"
+            );
+
+
+        option.value =
+            "";
+
+
+        option.textContent =
+            "لا توجد نماذج متاحة";
+
+
+        modelSelect.appendChild(
+            option
+        );
+
+
+        return;
+
+    }
+
+
+    models.forEach(
+        function (
+            item
+        ) {
+
+            if (
+                !item ||
+                !item.id
+            ) {
+
+                return;
+
+            }
+
+
+            const option =
+                document.createElement(
+                    "option"
+                );
+
+
+            option.value =
+                item.id;
+
+
+            option.textContent =
+                item.name ||
+                item.id;
+
+
+            modelSelect.appendChild(
+                option
+            );
+
+        }
+    );
+
+
+    if (savedModel) {
+
+        const exists =
+            Array.from(
+                modelSelect.options
+            ).some(
+                function (
+                    option
+                ) {
+
+                    return (
+                        option.value ===
+                        savedModel
+                    );
+
+                }
+            );
+
+
+        if (exists) {
+
+            modelSelect.value =
+                savedModel;
+
+        }
+
+    }
+
+}
+
+
+// =====================================================
+// Load Groq Models
+// =====================================================
+
+async function loadGroqModels() {
+
+    const key =
+        apiKey
+            ? apiKey.value.trim()
+            : "";
+
+
+    if (!key) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح Groq أولاً."
+        );
+
+    }
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج Groq...";
+
+    }
+
+
+    const response =
+        await fetch(
+            "https://api.groq.com/openai/v1/models",
+            {
+
+                method:
+                    "GET",
+
+                headers: {
+
+                    "Authorization":
+                        "Bearer " +
+                        key
+
+                }
+
+            }
+        );
+
+
+    const result =
+        await readJSON(
+            response
+        );
+
+
+    if (!response.ok) {
+
+        throw new Error(
+            getAPIError(
+                result,
+                "فشل الاتصال بـ Groq."
+            )
+        );
+
+    }
+
+
+    if (
+        !result.data ||
+        !Array.isArray(
+            result.data
+        )
+    ) {
+
+        throw new Error(
+            "لم تصل قائمة نماذج Groq."
+        );
+
+    }
+
+
+    const models =
+        result.data
+            .filter(
+                function (
+                    item
+                ) {
+
+                    return (
+                        item &&
+                        item.id &&
+                        item.active !==
+                            false
+                    );
+
+                }
+            )
+            .sort(
+                function (
+                    a,
+                    b
+                ) {
+
+                    return String(
+                        a.id
+                    ).localeCompare(
+                        String(
+                            b.id
+                        )
+                    );
+
+                }
+            )
+            .map(
+                function (
+                    item
+                ) {
+
+                    return {
+
+                        id:
+                            item.id,
+
+                        name:
+                            item.id
+
+                    };
+
+                }
+            );
+
+
+    populateModels(
+        models
+    );
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "✓ تم تحديث نماذج Groq: " +
+            models.length;
+
+    }
+
+}
+
+
+// =====================================================
+// Load OpenRouter Models
+// النماذج المجانية
+// =====================================================
+
+async function loadOpenRouterModels() {
+
+    const key =
+        apiKey
+            ? apiKey.value.trim()
+            : "";
+
+
+    if (!key) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح OpenRouter أولاً."
+        );
+
+    }
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج OpenRouter المجانية...";
+
+    }
+
+
+    const response =
+        await fetch(
+            "https://openrouter.ai/api/v1/models",
+            {
+
+                method:
+                    "GET",
+
+                headers: {
+
+                    "Authorization":
+                        "Bearer " +
+                        key,
+
+                    "Content-Type":
+                        "application/json",
+
+                    "HTTP-Referer":
+                        window.location.href,
+
+                    "X-Title":
+                        "Research Tools"
+
+                }
+
+            }
+        );
+
+
+    const result =
+        await readJSON(
+            response
+        );
+
+
+    if (!response.ok) {
+
+        throw new Error(
+            getAPIError(
+                result,
+                "فشل الاتصال بـ OpenRouter."
+            )
+        );
+
+    }
+
+
+    if (
+        !result.data ||
+        !Array.isArray(
+            result.data
+        )
+    ) {
+
+        throw new Error(
+            "لم تصل قائمة النماذج من OpenRouter."
+        );
+
+    }
+
+
+    const freeModels =
+    result.data.filter(
+        function (
+            item
+        ) {
+
+            if (
+                !item ||
+                !item.id
+            ) {
+
+                return false;
+
+            }
+
+
+            const pricing =
+                item.pricing ||
+                {};
+
+
+            const promptPrice =
+                Number(
+                    pricing.prompt
+                );
+
+
+            const completionPrice =
+                Number(
+                    pricing.completion
+                );
+
+
+            return (
+                String(
+                    item.id
+                ).endsWith(
+                    ":free"
+                ) ||
+                (
+                    Number.isFinite(
+                        promptPrice
+                    ) &&
+                    Number.isFinite(
+                        completionPrice
+                    ) &&
+                    promptPrice === 0 &&
+                    completionPrice === 0
+                ) ||
+                item.id ===
+                    "deepseek/deepseek-v4-flash-0731"
+            );
+
+        }
+    );
+
+
+    const models =
+        freeModels
+            .map(
+                function (
+                    item
+                ) {
+
+                    return {
+
+                        id:
+                            item.id,
+
+                        name:
+                            (
+                                item.name ||
+                                item.id
+                            ) +
+                            " (مجاني)"
+
+                    };
+
+                }
+            )
+            .sort(
+                function (
+                    a,
+                    b
+                ) {
+
+                    return String(
+                        a.name
+                    ).localeCompare(
+                        String(
+                            b.name
+                        ),
+                        "ar"
+                    );
+
+                }
+            );
+
+
+    populateModels(
+        models
+    );
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "✓ تم تحديث النماذج المجانية: " +
+            models.length;
+
+    }
+
+}
+
+
+// =====================================================
+// Load OpenAI Models
+// =====================================================
+
+async function loadOpenAIModels() {
+
+    const key =
+        apiKey
+            ? apiKey.value.trim()
+            : "";
+
+
+    if (!key) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح OpenAI أولاً."
+        );
+
+    }
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج OpenAI...";
+
+    }
+
+
+    const response =
+        await fetch(
+            "https://api.openai.com/v1/models",
+            {
+
+                method:
+                    "GET",
+
+                headers: {
+
+                    "Authorization":
+                        "Bearer " +
+                        key,
+
+                    "Content-Type":
+                        "application/json"
+
+                }
+
+            }
+        );
+
+
+    const result =
+        await readJSON(
+            response
+        );
+
+
+    if (!response.ok) {
+
+        throw new Error(
+            getAPIError(
+                result,
+                "فشل الاتصال بـ OpenAI."
+            )
+        );
+
+    }
+
+
+    if (
+        !result.data ||
+        !Array.isArray(
+            result.data
+        )
+    ) {
+
+        throw new Error(
+            "لم تصل قائمة نماذج OpenAI."
+        );
+
+    }
+
+
+    const models =
+        result.data
+            .filter(
+                function (
+                    item
+                ) {
+
+                    if (
+                        !item ||
+                        !item.id
+                    ) {
+
+                        return false;
+
+                    }
+
+
+                    const id =
+                        String(
+                            item.id
+                        ).toLowerCase();
+
+
+                    return (
+                        id.startsWith(
+                            "gpt-"
+                        ) ||
+                        id.startsWith(
+                            "o1"
+                        ) ||
+                        id.startsWith(
+                            "o3"
+                        ) ||
+                        id.startsWith(
+                            "o4"
+                        )
+                    );
+
+                }
+            )
+            .sort(
+                function (
+                    a,
+                    b
+                ) {
+
+                    return String(
+                        a.id
+                    ).localeCompare(
+                        String(
+                            b.id
+                        )
+                    );
+
+                }
+            )
+            .map(
+                function (
+                    item
+                ) {
+
+                    return {
+
+                        id:
+                            item.id,
+
+                        name:
+                            item.id
+
+                    };
+
+                }
+            );
+
+
+    populateModels(
+        models
+    );
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "✓ تم تحديث نماذج OpenAI: " +
+            models.length;
+
+    }
+
+}
+
+
+// =====================================================
+// Load Gemini Models
+// =====================================================
+
+async function loadGeminiModels() {
+
+    const key =
+        apiKey
+            ? apiKey.value.trim()
+            : "";
+
+
+    if (!key) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح Gemini أولاً."
+        );
+
+    }
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج Gemini...";
+
+    }
+
+
+    const url =
+        "https://generativelanguage.googleapis.com/v1beta/models?key=" +
+        encodeURIComponent(
+            key
+        );
+
+
+    const response =
+        await fetch(
+            url,
+            {
+
+                method:
+                    "GET"
+
+            }
+        );
+
+
+    const result =
+        await readJSON(
+            response
+        );
+
+
+    if (!response.ok) {
+
+        throw new Error(
+            getAPIError(
+                result,
+                "فشل الاتصال بـ Gemini."
+            )
+        );
+
+    }
+
+
+    if (
+        !result.models ||
+        !Array.isArray(
+            result.models
+        )
+    ) {
+
+        throw new Error(
+            "لم تصل قائمة نماذج Gemini."
+        );
+
+    }
+
+
+    const models =
+        result.models
+            .filter(
+                function (
+                    item
+                ) {
+
+                    return (
+                        item &&
+                        item.name &&
+                        Array.isArray(
+                            item.supportedGenerationMethods
+                        ) &&
+                        item.supportedGenerationMethods.includes(
+                            "generateContent"
+                        )
+                    );
+
+                }
+            )
+            .map(
+                function (
+                    item
+                ) {
+
+                    const cleanId =
+                        normalizeGeminiModel(
+                            item.name
+                        );
+
+
+                    return {
+
+                        id:
+                            cleanId,
+
+                        name:
+                            item.displayName
+                                ? item.displayName +
+                                  " — " +
+                                  cleanId
+                                : cleanId
+
+                    };
+
+                }
+            );
+
+
+    populateModels(
+        models
+    );
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "✓ تم تحديث نماذج Gemini: " +
+            models.length;
+
+    }
+
+}
+
+// =====================================================
+// Load Duck Models
+// =====================================================
+
+async function loadDuckAIModels() {
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج Duck.ai...";
+
+    }
+
+
+    try {
+
+        const response =
+            await fetch(
+                DUCKAI_MODELS_URL,
+                {
+
+                    method:
+                        "GET",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json"
+
+                    }
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بخادم Duck2API. HTTP " +
+                    response.status
+                )
+            );
+
+        }
+
+
+        if (
+            !result.data ||
+            !Array.isArray(
+                result.data
+            )
+        ) {
+
+            throw new Error(
+                "وصل الرد من Duck2API لكن قائمة النماذج غير موجودة."
+            );
+
+        }
+
+
+        const models =
+            result.data
+                .filter(
+                    function (
+                        item
+                    ) {
+
+                        return (
+                            item &&
+                            item.id
+                        );
+
+                    }
+                )
+                .sort(
+                    function (
+                        a,
+                        b
+                    ) {
+
+                        return String(
+                            a.id
+                        ).localeCompare(
+                            String(
+                                b.id
+                            )
+                        );
+
+                    }
+                )
+                .map(
+                    function (
+                        item
+                    ) {
+
+                        return {
+
+                            id:
+                                item.id,
+
+                            name:
+                                item.name ||
+                                item.id
+
+                        };
+
+                    }
+                );
+
+
+        if (
+            models.length ===
+            0
+        ) {
+
+            throw new Error(
+                "تم الاتصال بـ Duck2API لكن لم تصل أي نماذج."
+            );
+
+        }
+
+
+        populateModels(
+            models
+        );
+
+
+        if (settingsStatus) {
+
+            settingsStatus.innerHTML =
+                "✓ تم تحديث نماذج Duck.ai: " +
+                models.length;
+
+        }
+
+    }
+    catch (error) {
+
+        if (settingsStatus) {
+
+            settingsStatus.innerHTML =
+                "⚠ " +
+                (
+                    error.message ||
+                    "تعذر تحميل نماذج Duck.ai."
+                );
+
+        }
+
+        throw error;
+
+    }
+
+}
+
+// =====================================================
+// Load loadPollinations
+// =====================================================
+async function loadPollinationsModels() {
+
+    const key =
+        apiKey
+            ? apiKey.value.trim()
+            : "";
+
+
+    if (!key) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح Pollinations أولاً."
+        );
+
+    }
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "⏳ جاري تحميل نماذج Pollinations...";
+
+    }
+
+
+    const response =
+        await fetch(
+            "https://gen.pollinations.ai/v1/models",
+            {
+
+                method:
+                    "GET",
+
+                headers: {
+
+                    "Authorization":
+                        "Bearer " +
+                        key,
+
+                    "Content-Type":
+                        "application/json"
+
+                }
+
+            }
+        );
+
+
+    const result =
+        await readJSON(
+            response
+        );
+
+
+    if (!response.ok) {
+
+        throw new Error(
+            getAPIError(
+                result,
+                "فشل الاتصال بـ Pollinations."
+            )
+        );
+
+    }
+
+
+    if (
+        !result.data ||
+        !Array.isArray(
+            result.data
+        )
+    ) {
+
+        throw new Error(
+            "لم تصل قائمة نماذج Pollinations."
+        );
+
+    }
+
+
+    const models =
+        result.data
+            .filter(
+                function (
+                    item
+                ) {
+
+                    return (
+                        item &&
+                        item.id
+                    );
+
+                }
+            )
+            .sort(
+                function (
+                    a,
+                    b
+                ) {
+
+                    return String(
+                        a.id
+                    ).localeCompare(
+                        String(
+                            b.id
+                        )
+                    );
+
+                }
+            )
+            .map(
+                function (
+                    item
+                ) {
+
+                    return {
+
+                        id:
+                            item.id,
+
+                        name:
+                            item.id
+
+                    };
+
+                }
+            );
+
+
+    populateModels(
+        models
+    );
+
+
+    if (settingsStatus) {
+
+        settingsStatus.innerHTML =
+            "✓ تم تحديث نماذج Pollinations: " +
+            models.length;
+
+    }
+
+}
+// =====================================================
+// Load Models
+// =====================================================
+
+async function loadModels() {
+
+    const selectedProvider =
+        provider
+            ? provider.value
+            : "openrouter";
+
+
+    if (
+        selectedProvider ===
+        "openrouter"
+    ) {
+
+        await loadOpenRouterModels();
+
+        return;
+
+    }
+
+
+    if (
+        selectedProvider ===
+        "gemini"
+    ) {
+
+        await loadGeminiModels();
+
+        return;
+
+    }
+
+
+    if (
+        selectedProvider ===
+        "groq"
+    ) {
+
+        await loadGroqModels();
+
+        return;
+
+    }
+
+
+    if (
+        selectedProvider ===
+        "openai"
+    ) {
+
+        await loadOpenAIModels();
+
+        return;
+
+    }
+
+
+    if (
+        selectedProvider ===
+        "duckai"
+    ) {
+
+        await loadDuckAIModels();
+
+        return;
+
+    }
+
+
+    if (
+        selectedProvider ===
+        "pollinations"
+    ) {
+
+        await loadPollinationsModels();
+
+        return;
+
+    }
+
+
+    throw new Error(
+        "مزود الذكاء الاصطناعي غير معروف."
+    );
+
+}
+
+
+// =====================================================
+// Refresh Models Button
+// =====================================================
+
+if (refreshModels) {
+
+    refreshModels.onclick =
+        async function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            refreshModels.disabled =
+                true;
+
+
+            try {
+
+                await loadModels();
+
+            }
+            catch (error) {
+
+                if (settingsStatus) {
+
+                    settingsStatus.innerHTML =
+                        "⚠ " +
+                        (
+                            error.message ||
+                            "تعذر تحديث النماذج"
+                        );
+
+                }
+
+            }
+            finally {
+
+                refreshModels.disabled =
+                    false;
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Test AI Connection
+// =====================================================
+
+async function testAIConnection() {
+
+    const data =
+        getActiveAISettings();
+
+
+    // =================================================
+    // Duck.ai
+    // =================================================
+
+    if (
+        data.provider ===
+        "duckai"
+    ) {
+
+        if (!data.model.trim()) {
+
+            throw new Error(
+                "يرجى تحديد نموذج Duck.ai أولاً."
+            );
+
+        }
+
+
+        const response =
+            await fetch(
+                DUCKAI_CHAT_COMPLETIONS_URL,
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages: [
+
+                                {
+
+                                    role:
+                                        "user",
+
+                                    content:
+                                        "أجب بكلمة واحدة فقط: متصل"
+
+                                }
+
+                            ],
+
+                            max_tokens:
+                                10
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بخادم Duck2API."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ Duck.ai بنجاح";
+
+    }
+
+
+    if (!data.key.trim()) {
+
+        throw new Error(
+            "يرجى إدخال مفتاح API أولاً."
+        );
+
+    }
+
+
+    if (!data.model.trim()) {
+
+        throw new Error(
+            "يرجى تحديد نموذج الذكاء الاصطناعي أولاً."
+        );
+
+    }
+
+
+    // =================================================
+    // OpenRouter
+    // =================================================
+
+    if (
+        data.provider ===
+        "openrouter"
+    ) {
+
+        const response =
+            await fetch(
+                "https://openrouter.ai/api/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key,
+
+                        "Content-Type":
+                            "application/json",
+
+                        "HTTP-Referer":
+                            window.location.href,
+
+                        "X-Title":
+                            "Research Tools"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages: [
+
+                                {
+
+                                    role:
+                                        "user",
+
+                                    content:
+                                        "أجب بكلمة واحدة فقط: متصل"
+
+                                }
+
+                            ],
+
+                            max_tokens:
+                                10
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ OpenRouter."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ OpenRouter بنجاح";
+
+    }
+
+
+    // =================================================
+    // OpenAI
+    // =================================================
+
+    if (
+        data.provider ===
+        "openai"
+    ) {
+
+        const response =
+            await fetch(
+                "https://api.openai.com/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key,
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages: [
+
+                                {
+
+                                    role:
+                                        "user",
+
+                                    content:
+                                        "أجب بكلمة واحدة فقط: متصل"
+
+                                }
+
+                            ],
+
+                            max_tokens:
+                                10
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ OpenAI."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ OpenAI بنجاح";
+
+    }
+
+
+    // =================================================
+    // Gemini
+    // =================================================
+
+    if (
+        data.provider ===
+        "gemini"
+    ) {
+
+        const cleanModel =
+            normalizeGeminiModel(
+                data.model
+            );
+
+
+        const url =
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+            encodeURIComponent(
+                cleanModel
+            ) +
+            ":generateContent?key=" +
+            encodeURIComponent(
+                data.key
+            );
+
+
+        const response =
+            await fetch(
+                url,
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            contents: [
+
+                                {
+
+                                    parts: [
+
+                                        {
+
+                                            text:
+                                                "أجب بكلمة واحدة فقط: متصل"
+
+                                        }
+
+                                    ]
+
+                                }
+
+                            ]
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ Gemini."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ Gemini بنجاح";
+
+    }
+
+
+    // =================================================
+    // Groq
+    // =================================================
+
+    if (
+        data.provider ===
+        "groq"
+    ) {
+
+        const response =
+            await fetch(
+                "https://api.groq.com/openai/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key,
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages: [
+
+                                {
+
+                                    role:
+                                        "user",
+
+                                    content:
+                                        "أجب بكلمة واحدة فقط: متصل"
+
+                                }
+
+                            ],
+
+                            max_tokens:
+                                10
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ Groq."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ Groq بنجاح";
+
+    }
+
+
+    // =================================================
+    // Pollinations
+    // =================================================
+
+    if (
+        data.provider ===
+        "pollinations"
+    ) {
+
+        const response =
+            await fetch(
+                "https://gen.pollinations.ai/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key,
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages: [
+
+                                {
+
+                                    role:
+                                        "user",
+
+                                    content:
+                                        "أجب بكلمة واحدة فقط: متصل"
+
+                                }
+
+                            ],
+
+                            max_tokens:
+                                10
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ Pollinations."
+                )
+            );
+
+        }
+
+
+        return "✓ تم الاتصال بـ Pollinations بنجاح";
+
+    }
+
+
+    throw new Error(
+        "مزود الذكاء الاصطناعي غير معروف."
+    );
+
+}
+
+
+// =====================================================
+// Test Connection Button
+// =====================================================
+
+if (testConnection) {
+
+    testConnection.onclick =
+        async function (e) {
+
+            e.preventDefault();
+            e.stopPropagation();
+
+
+            testConnection.disabled =
+                true;
+
+
+            if (settingsStatus) {
+
+                settingsStatus.innerHTML =
+                    "⏳ جاري اختبار الاتصال...";
+
+            }
+
+
+            try {
+
+                const message =
+                    await testAIConnection();
+
+
+                if (settingsStatus) {
+
+                    settingsStatus.innerHTML =
+                        message;
+
+                }
+
+            }
+            catch (error) {
+
+                if (settingsStatus) {
+
+                    settingsStatus.innerHTML =
+                        "⚠ " +
+                        (
+                            error.message ||
+                            "تعذر الاتصال"
+                        );
+
+                }
+
+            }
+            finally {
+
+                testConnection.disabled =
+                    false;
+
+            }
+
+        };
+
+}
+
+
+// =====================================================
+// Build AI Conversation Messages
+// تجهيز السؤال والسياق قبل إرساله للمزود
+// =====================================================
+
+async function buildAIConversationMessages(
+    text
+) {
+
+    const documentContext =
+        await buildAIDocumentContext(
+            text
+        );
+
+
+    const conversationMessages =
+        [];
+
+
+    // ==================================
+    // سجل المحادثة السابق
+    // ==================================
+
+    const historyLimit =
+        documentContext &&
+        documentContext.found
+            ? 2
+            : 4;
+
+
+    if (
+        currentChat &&
+        Array.isArray(
+            currentChat.messages
+        )
+    ) {
+
+        const previousMessages =
+            currentChat.messages
+                .slice(
+                    -historyLimit
+                );
+
+
+        previousMessages.forEach(
+            function (
+                msg
+            ) {
+
+                if (
+                    !msg ||
+                    !msg.text
+                ) {
+
+                    return;
+
+                }
+
+
+                let messageText =
+                    String(
+                        msg.text
+                    ).trim();
+
+
+                const maxHistoryChars =
+                    documentContext &&
+                    documentContext.found
+                        ? 1000
+                        : 1500;
+
+
+                if (
+                    messageText.length >
+                    maxHistoryChars
+                ) {
+
+                    messageText =
+                        messageText.substring(
+                            0,
+                            maxHistoryChars
+                        ) +
+                        "…";
+
+                }
+
+
+                conversationMessages.push({
+
+                    role:
+                        msg.role ===
+                        "ai"
+                            ? "assistant"
+                            : "user",
+
+                    content:
+                        messageText
+
+                });
+
+            }
+        );
+
+    }
+
+
+    // ==================================
+    // استعادة نتائج المكتبات من المحادثة
+    // ==================================
+    // تحفظ رسائل المكتبة نتائجها الأصلية داخل currentChat.
+    // يعاد تمرير أحدث النتائج إلى المزود في كل سؤال لاحق،
+    // مع بيانات المصدر والكتاب والمؤلف والجزء والصفحة والنص.
+    // ==================================
+
+    const libraryContextMessages =
+        currentChat &&
+        Array.isArray(
+            currentChat.messages
+        )
+            ? currentChat.messages
+                .filter(
+                    function (msg) {
+                        return (
+                            msg &&
+                            (
+                                msg.type === "library" ||
+                                Array.isArray(msg.libraryResults)
+                            ) &&
+                            Array.isArray(msg.libraryResults) &&
+                            msg.libraryResults.length > 0
+                        );
+                    }
+                )
+                .slice(-3)
+            : [];
+
+
+    const libraryContextEntries = [];
+
+    let libraryContextChars = 0;
+
+    const maxLibraryContextChars = 18000;
+    const maxLibraryContextResults = 10;
+    const maxLibraryResultChars = 2400;
+
+
+    for (
+        let messageIndex = 0;
+        messageIndex < libraryContextMessages.length;
+        messageIndex++
+    ) {
+
+        const libraryMessage =
+            libraryContextMessages[messageIndex];
+
+        const results =
+            libraryMessage.libraryResults;
+
+
+        for (
+            let resultIndex = 0;
+            resultIndex < results.length;
+            resultIndex++
+        ) {
+
+            if (
+                libraryContextEntries.length >=
+                maxLibraryContextResults
+            ) {
+                break;
+            }
+
+
+            const result =
+                results[resultIndex];
+
+
+            if (
+                !result ||
+                typeof result !== "object"
+            ) {
+                continue;
+            }
+
+
+            const resultText =
+                String(
+                    result.text ||
+                    ""
+                )
+                .trim();
+
+
+            if (!resultText) {
+                continue;
+            }
+
+
+            const remainingChars =
+                maxLibraryContextChars -
+                libraryContextChars;
+
+
+            if (remainingChars <= 0) {
+                break;
+            }
+
+
+            const boundedText =
+                resultText.substring(
+                    0,
+                    Math.min(
+                        maxLibraryResultChars,
+                        remainingChars
+                    )
+                );
+
+
+            const metadata = [
+                "المصدر: " + String(result.source || libraryMessage.source || "غير محدد"),
+                "الكتاب: " + String(result.title || "غير محدد"),
+                "المؤلف: " + String(result.author || "غير محدد"),
+                "الجزء: " + String(result.part ?? "غير محدد"),
+                "الصفحة: " + String(result.page || result.pageId || "غير محدد"),
+                "معرّف الكتاب: " + String(result.bookId || "غير محدد")
+            ];
+
+
+            libraryContextEntries.push(
+                [
+                    "نتيجة رقم " + (libraryContextEntries.length + 1),
+                    ...metadata,
+                    "النص المسترجع:",
+                    boundedText
+                ].join("\n")
+            );
+
+
+            libraryContextChars +=
+                boundedText.length +
+                metadata.join("\n").length +
+                100;
+
+        }
+
+    }
+
+
+    if (libraryContextEntries.length > 0) {
+
+        conversationMessages.push({
+
+            role: "user",
+
+            content: [
+                "=== السياق البحثي المحفوظ: نتائج المكتبات السابقة ===",
+                "هذه نتائج فعلية استُرجعت في هذه المحادثة، وليست أمثلة افتراضية.",
+                "استدعها عند الحاجة في المناقشة والتحليل والمقارنة والكتابة العلمية.",
+                "ميّز بين نص المصدر وبياناته المرجعية، ولا تنسب إليه ما لا يثبته النص.",
+                "إذا لم تتضمن النتائج المحفوظة ما يكفي للإجابة، فصرّح بذلك واطلب بحثًا إضافيًا بدل اختلاق الإسناد.",
+                "",
+                libraryContextEntries.join("\n\n--------------------\n\n")
+            ].join("\n")
+
+        });
+
+    }
+
+
+    // ==================================
+    // السؤال الحالي
+    // ==================================
+
+    let userContent =
+        text;
+
+
+    // ==================================
+    // وجود مستند
+    // ==================================
+
+    if (
+        documentContext &&
+        documentContext.found
+    ) {
+
+        userContent =
+            [
+
+                "أنت تجيب عن سؤال مستخدم في أداة بحث أكاديمية.",
+                "",
+
+                "=== سؤال المستخدم ===",
+                text,
+
+                "",
+
+                "=== بيانات المستند ===",
+                "اسم المستند: " +
+                    (
+                        currentDocument
+                            ? currentDocument.name
+                            : ""
+                    ),
+
+                "نوع الاسترجاع: " +
+                    documentContext.profile,
+
+                "العائلات المطابقة: " +
+                    (
+                        documentContext.matchedFamilies &&
+                        documentContext.matchedFamilies.length >
+                            0
+                            ? documentContext.matchedFamilies.join(
+                                "، "
+                            )
+                            : "لا توجد"
+                    ),
+
+                "",
+
+                "=== المادة المستخرجة من المستند ===",
+                documentContext.text,
+
+                "",
+
+                "=== قواعد الإجابة ===",
+
+                "أجب عن سؤال المستخدم اعتمادًا على المادة المستخرجة من المستند بوصفها المصدر الأساسي.",
+
+                "استخرج الأفكار المرتبطة بالسؤال فقط.",
+
+                "ادمج الأفكار المتشابهة في فكرة واحدة ولا تكررها بصيغ مختلفة.",
+
+                "رتب الإجابة وفق محاور السؤال.",
+
+                "إذا كان السؤال يتضمن أكثر من جانب، أجب عن جميع الجوانب التي تدعمها المقاطع.",
+
+                "لا تضف معلومة أو حكمًا أو نسبة قول إلى المستند غير موجودة في المقاطع المستخرجة.",
+
+                "إذا لم تتوفر في المقاطع إجابة عن جزء من السؤال، صرّح بذلك بوضوح.",
+
+                "لا تستخدم المعرفة العامة لسد نقص المستند إلا إذا طلب المستخدم ذلك صراحة.",
+
+                "حافظ على العربية والأسلوب الأكاديمي الواضح.",
+
+                "لا تبدأ باعتذار أو تمهيد عام غير ضروري.",
+
+                "لا تعيد صياغة سؤال المستخدم.",
+
+                "اجعل الإجابة مترابطة ومعتدلة الطول.",
+
+                "لا تحول كل مقطع إلى فقرة مستقلة إذا كانت المقاطع تخدم الفكرة نفسها.",
+
+                "ضع الإحالة [مقطع رقم] بعد الفكرة التي يدعمها ذلك المقطع.",
+
+                "إذا دعمت عدة مقاطع الفكرة نفسها، اجمع إحالاتها في نهاية الفكرة.",
+
+                "لا تكرر الإحالة نفسها دون فائدة.",
+
+                "لا تخترع أرقام مقاطع.",
+
+                "لا تنسب فكرة إلى مقطع لا يدعمها.",
+
+                "استبعد أي مقطع مستخرج لا يجيب مباشرة عن سؤال المستخدم.",
+
+                "وجود كلمات السؤال داخل المقطع لا يعني أن المقطع صالح للإجابة.",
+
+                "قدّم خلاصة تركيبية للمقاطع بدل تلخيص كل مقطع على حدة."
+
+            ].join(
+                "\n"
+            );
+
+    }
+
+
+    conversationMessages.push({
+
+        role:
+            "user",
+
+        content:
+            userContent
+
+    });
+
+
+    return {
+
+        documentContext:
+            documentContext,
+
+        messages:
+            conversationMessages,
+
+        userContent:
+            userContent
+
+    };
+
+}
+
+
+// =====================================================
+// Ask AI
+// طلب غير متدفق
+// =====================================================
+
+async function askAI(
+    text
+) {
+
+    const data =
+        getActiveAISettings();
+
+
+    if (
+        data.provider !==
+        "duckai" &&
+        !data.key.trim()
+    ) {
+
+        // =================================================
+        // Duck.ai
+        // =================================================
+
+        if (
+            data.provider ===
+            "duckai"
+        ) {
+
+            const response =
+                await fetch(
+                    DUCKAI_CHAT_COMPLETIONS_URL,
+                    {
+
+                        method:
+                            "POST",
+
+                        headers: {
+
+                            "Content-Type":
+                                "application/json"
+
+                        },
+
+                        body:
+                            JSON.stringify({
+
+                                model:
+                                    data.model,
+
+                                messages:
+                                    conversationMessages,
+
+                                max_tokens:
+                                    8000,
+
+                                temperature:
+                                    0.2
+
+                            })
+
+                    }
+                );
+
+
+            const result =
+                await readJSON(
+                    response
+                );
+
+
+            if (!response.ok) {
+
+                throw new Error(
+                    getAPIError(
+                        result,
+                        "فشل الاتصال بخادم Duck2API."
+                    )
+                );
+
+            }
+
+
+            return extractOpenAIStyleAnswer(
+                result,
+                "Duck.ai"
+            );
+
+        }
+
+        throw new Error(
+            "لم يتم إدخال مفتاح الذكاء الاصطناعي من الإعدادات."
+        );
+
+    }
+
+
+    if (!data.model.trim()) {
+
+        throw new Error(
+            "لم يتم تحديد نموذج الذكاء الاصطناعي من الإعدادات."
+        );
+
+    }
+
+
+    const aiContext =
+        await buildAIConversationMessages(
+            text
+        );
+
+
+    const conversationMessages =
+        aiContext.messages;
+
+
+    // =================================================
+    // OpenRouter
+    // =================================================
+
+    if (
+        data.provider ===
+        "openrouter"
+    ) {
+
+        const response =
+            await fetch(
+                "https://openrouter.ai/api/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json",
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key,
+
+                        "HTTP-Referer":
+                            window.location.href,
+
+                        "X-Title":
+                            "Research Tools"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages:
+                                conversationMessages,
+
+                            max_tokens:
+                                8000,
+
+                            temperature:
+                                0.2,
+
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ OpenRouter."
+                )
+            );
+
+        }
+
+
+        return extractOpenAIStyleAnswer(
+            result,
+            "OpenRouter"
+        );
+
+    }
+
+
+    // =================================================
+    // OpenAI
+    // =================================================
+
+    if (
+        data.provider ===
+        "openai"
+    ) {
+
+        const response =
+            await fetch(
+                "https://api.openai.com/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json",
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages:
+                                conversationMessages,
+
+                            max_tokens:
+                                8000,
+
+                            temperature:
+                                0.2
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ OpenAI."
+                )
+            );
+
+        }
+
+
+        return extractOpenAIStyleAnswer(
+            result,
+            "OpenAI"
+        );
+
+    }
+
+
+    // =================================================
+    // Gemini
+    // =================================================
+
+    if (
+        data.provider ===
+        "gemini"
+    ) {
+
+        const cleanModel =
+            normalizeGeminiModel(
+                data.model
+            );
+
+
+        const url =
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+            encodeURIComponent(
+                cleanModel
+            ) +
+            ":generateContent?key=" +
+            encodeURIComponent(
+                data.key
+            );
+
+
+        const contents =
+            conversationMessages.map(
+                function (
+                    msg
+                ) {
+
+                    return {
+
+                        role:
+                            msg.role ===
+                            "assistant"
+                                ? "model"
+                                : "user",
+
+                        parts: [
+
+                            {
+
+                                text:
+                                    msg.content
+
+                            }
+
+                        ]
+
+                    };
+
+                }
+            );
+
+
+        const response =
+            await fetch(
+                url,
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json"
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            contents:
+                                contents
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ Gemini."
+                )
+            );
+
+        }
+
+
+        return extractGeminiAnswer(
+            result
+        );
+
+    }
+
+
+    // =================================================
+    // Groq
+    // =================================================
+
+    if (
+        data.provider ===
+        "groq"
+    ) {
+
+        const response =
+            await fetch(
+                "https://api.groq.com/openai/v1/chat/completions",
+                {
+
+                    method:
+                        "POST",
+
+                    headers: {
+
+                        "Content-Type":
+                            "application/json",
+
+                        "Authorization":
+                            "Bearer " +
+                            data.key
+
+                    },
+
+                    body:
+                        JSON.stringify({
+
+                            model:
+                                data.model,
+
+                            messages:
+                                conversationMessages,
+
+                            max_tokens:
+                                3000,
+
+                            temperature:
+                                0.2
+
+                        })
+
+                }
+            );
+
+
+        const result =
+            await readJSON(
+                response
+            );
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                getAPIError(
+                    result,
+                    "فشل الاتصال بـ Groq."
+                )
+            );
+
+        }
+
+
+        return extractOpenAIStyleAnswer(
+            result,
+            "Groq"
+        );
+
+    }
+
+
+    throw new Error(
+        "مزود الذكاء الاصطناعي غير معروف: " +
+        data.provider
+    );
+
+}
+
+function escapeHTML(value) {
+
+    return String(
+        value ?? ""
+    )
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+}
+// =====================================================
+// AI REFERENCE ANALYZER
+// محلل المراجع بالذكاء الاصطناعي
+// =====================================================
+
+async function analyzeReferencesWithAI(
+    materials,
+    addMissingAuthors = false,
+    contextMaterials = []
+) {
+
+    if (
+        !Array.isArray(
+            materials
+        ) ||
+        materials.length === 0
+    ) {
+
+        return {
+            references: [],
+            stats: {
+                totalMaterials: 0,
+                referenceCount: 0,
+                multipleReferenceCount: 0,
+                ibidCount: 0,
+                internalReferenceCount: 0,
+                hadithCount: 0,
+                explanatoryCount: 0,
+                mixedCount: 0,
+                reviewCount: 0
+            }
+        };
+
+    }
+
+
+    const safeContextMaterials =
+        Array.isArray(contextMaterials)
+            ? contextMaterials
+            : [];
+
+    const targetSerializedChars =
+        materials.reduce(
+            function (total, material) {
+                return total + JSON.stringify(material || {}).length;
+            },
+            0
+        );
+
+    if (targetSerializedChars > 18000) {
+        throw new Error(
+            "حجم دفعة تحليل المراجع تجاوز الحد الآمن. يجب تقسيمها قبل إرسالها إلى النموذج."
+        );
+    }
+
+
+    const settings =
+        getSavedSettings();
+
+
+    const provider =
+        String(
+            settings?.provider ||
+            "openrouter"
+        )
+            .trim()
+            .toLowerCase();
+
+
+    const key =
+        String(
+            settings?.key ||
+            ""
+        )
+            .trim();
+
+
+    const model =
+        String(
+            settings?.model ||
+            ""
+        )
+            .trim();
+
+
+    if (
+        provider !== "duckai" &&
+        !key
+    ) {
+
+        throw new Error(
+            "لم يتم إدخال مفتاح الذكاء الاصطناعي من الإعدادات."
+        );
+
+    }
+
+
+    if (
+        !model
+    ) {
+
+        throw new Error(
+            "لم يتم تحديد نموذج الذكاء الاصطناعي من الإعدادات."
+        );
+
+    }
+
+
+    // =====================================================
+    // تجهيز المواد المستهدفة
+    // =====================================================
+
+    const payload =
+        materials.map(
+            function (
+                material,
+                index
+            ) {
+
+                const materialId =
+                    String(
+                        material?.id ||
+                        `material-${index + 1}`
+                    );
+
+
+                const source =
+                    String(
+                        material?.source ||
+                        ""
+                    );
+
+
+                const kind =
+                    String(
+                        material?.kind ||
+                        ""
+                    );
+
+
+                const originalText =
+                    String(
+                        material?.originalText ||
+                        material?.cleanedText ||
+                        material?.text ||
+                        ""
+                    )
+                        .trim();
+
+
+                /*
+                 * علامة داخلية ثابتة للحواشي.
+                 *
+                 * هذه العلامة تدخل إلى نص المادة نفسها،
+                 * حتى لا يستطيع نموذج الذكاء الاصطناعي
+                 * الخلط بين الحواشي أو إسقاط هويتها.
+                 *
+                 * لا نضع العلامة في مواد المتن.
+                 */
+
+                let markedText =
+                    originalText;
+
+
+                if (
+                    source === "footnote" &&
+                    materialId
+                ) {
+
+                    markedText =
+                        `【FOOTNOTE_ID:${materialId}】\n${originalText}`;
+
+                }
+                else if (
+                    source === "endnote" &&
+                    materialId
+                ) {
+
+                    markedText =
+                        `【ENDNOTE_ID:${materialId}】\n${originalText}`;
+
+                }
+
+
+                return {
+
+                    materialId:
+                        materialId,
+
+                    source:
+                        source,
+
+                    kind:
+                        kind,
+
+                    noteNumber:
+                        material?.noteNumber ??
+                        null,
+
+                    position:
+                        material?.position ??
+                        null,
+
+                    text:
+                        markedText,
+
+                    context:
+                        String(
+                            material?.context ||
+                            ""
+                        )
+                            .trim(),
+
+                    analysisRole:
+                        "target"
+
+                };
+
+            }
+        );
+
+
+    // =====================================================
+    // تجهيز مواد السياق
+    // =====================================================
+
+    const contextPayload =
+        safeContextMaterials.map(
+            function (
+                material,
+                index
+            ) {
+
+                const materialId =
+                    String(
+                        material?.id ||
+                        `context-material-${index + 1}`
+                    );
+
+
+                const source =
+                    String(
+                        material?.source ||
+                        ""
+                    );
+
+
+                const kind =
+                    String(
+                        material?.kind ||
+                        ""
+                    );
+
+
+                const originalText =
+                    String(
+                        material?.originalText ||
+                        material?.cleanedText ||
+                        material?.text ||
+                        ""
+                    )
+                        .trim();
+
+
+                let markedText =
+                    originalText;
+
+
+                if (
+                    source === "footnote" &&
+                    materialId
+                ) {
+
+                    markedText =
+                        `【CONTEXT_ONLY_FOOTNOTE_ID:${materialId}】\n${originalText}`;
+
+                }
+                else if (
+                    source === "endnote" &&
+                    materialId
+                ) {
+
+                    markedText =
+                        `【CONTEXT_ONLY_ENDNOTE_ID:${materialId}】\n${originalText}`;
+
+                }
+                else {
+
+                    markedText =
+                        `【CONTEXT_ONLY_MATERIAL_ID:${materialId}】\n${originalText}`;
+
+                }
+
+
+                return {
+
+                    materialId:
+                        materialId,
+
+                    source:
+                        source,
+
+                    kind:
+                        kind,
+
+                    noteNumber:
+                        material?.noteNumber ??
+                        null,
+
+                    position:
+                        material?.position ??
+                        null,
+
+                    text:
+                        markedText,
+
+                    context:
+                        String(
+                            material?.context ||
+                            ""
+                        )
+                            .trim(),
+
+                    analysisRole:
+                        "context-only"
+
+                };
+
+            }
+        );
+
+
+    // =====================================================
+    // خريطة المواد الأصلية
+    // =====================================================
+
+    const materialIndex =
+        new Map();
+
+
+    [
+        ...payload,
+        ...contextPayload
+    ].forEach(
+        function (
+            material
+        ) {
+
+            materialIndex.set(
+                String(
+                    material.materialId
+                ),
+                material
+            );
+
+        }
+    );
+
+
+    // =====================================================
+    // تصحيح بيانات occurrences
+    //
+    // source و noteNumber و position تؤخذ من المادة الأصلية
+    // في Word، ولا نعتمد على قيم قد يعيدها الذكاء الاصطناعي.
+    // =====================================================
+
+    function hydrateAIResult(
+        aiResult
+    ) {
+
+        if (
+            !aiResult ||
+            !Array.isArray(
+                aiResult.references
+            )
+        ) {
+
+            return aiResult;
+
+        }
+
+
+        aiResult.references.forEach(
+            function (
+                reference
+            ) {
+
+                if (Array.isArray(reference.variants)) {
+                    reference.variants = reference.variants.filter(function (variant) {
+                        if (!variant || typeof variant !== "object") return true;
+                        const variantId = String(variant.materialId || "");
+                        let material = variantId ? materialIndex.get(variantId) : null;
+
+                        if (!material && variant.source && variant.noteNumber != null) {
+                            const candidates = payload.filter(function (item) {
+                                return String(item.source || "") === String(variant.source) &&
+                                    String(item.noteNumber ?? "") === String(variant.noteNumber);
+                            });
+                            if (candidates.length === 1) material = candidates[0];
+                        }
+
+                        if (!material || material.analysisRole !== "target") return false;
+                        variant.materialId = String(material.materialId);
+                        variant.source = String(material.source || "");
+                        variant.noteNumber = material.noteNumber ?? null;
+                        return true;
+                    });
+                }
+
+                if (
+                    !Array.isArray(
+                        reference.occurrences
+                    )
+                ) {
+
+                    reference.occurrences =
+                        [];
+
+                    return;
+
+                }
+
+
+                reference.occurrences =
+                    reference.occurrences.filter(
+                        function (
+                            occurrence
+                        ) {
+
+                            const material =
+                                materialIndex.get(
+                                    String(
+                                        occurrence?.materialId ||
+                                        ""
+                                    )
+                                );
+
+
+                            if (
+                                !material
+                            ) {
+
+                                return false;
+
+                            }
+
+
+                            /*
+                             * لا نسمح بإنشاء occurrence
+                             * من مادة سياق فقط.
+                             */
+
+                            if (
+                                material.analysisRole ===
+                                "context-only"
+                            ) {
+
+                                return false;
+
+                            }
+
+
+                            // هذه البيانات مصدرها المادة الأصلية
+
+                            occurrence.source =
+                                String(
+                                    material.source ||
+                                    ""
+                                );
+
+
+                            occurrence.noteNumber =
+                                material.noteNumber ??
+                                null;
+
+
+                            occurrence.position =
+                                material.position ??
+                                null;
+
+
+                            /*
+                             * نحتفظ بالهوية الأصلية للمادة.
+                             */
+
+                            occurrence.materialId =
+                                String(
+                                    material.materialId
+                                );
+
+                            return true;
+
+                        }
+                    );
+
+            }
+        );
+
+
+        return aiResult;
+
+    }
+
+
+    const systemPrompt = `
+
+أنت محلل مراجع أكاديمي متخصص في البحوث العربية
+والدراسات الإسلامية والفقه وأصول الفقه.
+
+ستستلم مواد مستخرجة من مستند Word مرتبة بحسب ظهورها.
+
+مهمتك:
+تحليل المراجع الواردة في المواد، وفصل المراجع المختلفة،
+وتوحيد المرجع نفسه عند تكراره، وربط كل ظهور بالمادة الأصلية.
+
+=====================================================
+1. هوية المادة الأصلية
+=====================================================
+
+قد تبدأ بعض المواد بعلامة تقنية مثل:
+
+【FOOTNOTE_ID:footnote-4】
+
+أو:
+
+【ENDNOTE_ID:endnote-12】
+
+هذه العلامة ليست من النص الأصلي، وإنما هي هوية ثابتة للمادة.
+
+إذا كانت المادة تحمل:
+
+【FOOTNOTE_ID:footnote-4】
+
+فإن كل occurrence ناتج عن مرجع موجود داخل هذه المادة
+يجب أن يحمل:
+
+materialId = "footnote-4"
+
+حرفيًا.
+
+وكذلك:
+
+【ENDNOTE_ID:endnote-12】
+
+يجب أن يبقى:
+
+materialId = "endnote-12"
+
+لا تغيّر هذه الهوية ولا تستبدلها.
+
+إذا احتوت المادة نفسها على عدة مراجع مستقلة،
+فكل مرجع يحصل على occurrence مستقل،
+لكن جميعها تشترك في materialId نفسه.
+
+=====================================================
+1.1 مصدر المادة ودرجة الثقة
+=====================================================
+
+المواد القادمة من المصادر المختلفة ليست متساوية في الدلالة.
+
+إذا كان source = "footnote" أو source = "endnote":
+فتُعد المادة مصدرًا أساسيًا لاستخراج المراجع.
+
+إذا كان source = "main-text":
+فتُعد المادة مرشحًا لاستخراج التوثيق، وليست مرجعًا تلقائيًا.
+
+لا تعتبر مادة المتن مرجعًا لمجرد وجودها بين قوسين،
+أو احتوائها على أرقام، أو فواصل، أو صياغة يمكن أن تشبه عنوانًا.
+
+لا تُسجل مادة المتن كمرجع إلا إذا ظهرت فيها قرينة توثيقية واضحة،
+مثل وجود إحالة ببليوغرافية صريحة، أو موضع استشهاد مرتبط بمصدر،
+أو صيغة توثيق معروفة تدل بوضوح على الإحالة إلى مصدر خارجي.
+
+لا تُنشئ مرجعًا من مادة المتن إذا كانت طبيعتها الظاهرة
+شرحًا، أو مثالًا، أو شاهدًا لغويًا، أو مصطلحًا، أو كلمة،
+أو تركيبًا، أو عبارة تعليمية، أو نصًا قرآنيًا.
+
+إذا كان احتمال كون مادة المتن توثيقًا ضعيفًا،
+فلا تنشئ منها reference.
+
+=====================================================
+1.2 الإحالات القرآنية
+=====================================================
+
+الإحالة القرآنية ليست مرجعًا ببليوغرافيًا.
+
+لا تُنشئ reference مستقلًا من أي إحالة إلى القرآن.
+
+إذا اجتمعت إحالة قرآنية مع مرجع ببليوغرافي داخل المادة نفسها،
+فافصل بينهما، ولا تجعل الإحالة القرآنية جزءًا من عنوان المرجع
+أو مؤلفه أو بياناته.
+
+=====================================================
+1.3 المواد غير المرجعية
+=====================================================
+
+إذا كانت المادة شرحًا أو مثالًا أو شاهدًا أو مصطلحًا أو كلمة
+أو تركيبًا أو عبارة تعليمية، فلا تُنشئ لها reference.
+
+إذا احتوت المادة على شرح يتضمن مرجعًا خارجيًا واضحًا،
+استخرج المرجع الخارجي فقط.
+
+إذا لم يظهر فيها مرجع خارجي واضح، فلا تُنشئ أي reference.
+
+=====================================================
+1.4 التعامل مع الدفعات
+=====================================================
+
+قد تصل المادة إلى النموذج ضمن دفعة مستقلة عن بقية مواد المستند.
+
+لذلك لا تستنتج هوية المرجع من ترتيب المواد وحده،
+ولا تفترض أن مادة قريبة من مادة أخرى تنتمي إليها.
+
+حلل كل مادة وفق نصها الأصلي وsource والبيانات المرفقة بها.
+
+عند نقص السياق، لا تخترع معلومات غير موجودة.
+
+=====================================================
+1.5 المواد المستهدفة ومواد السياق
+=====================================================
+
+كل مادة تحمل analysisRole.
+
+إذا كان:
+
+analysisRole = "target"
+
+فهذه مادة مستهدفة للتحليل،
+ويجب استخراج المراجع منها وربطها بـ occurrences.
+
+إذا كان:
+
+analysisRole = "context-only"
+
+فهذه مادة سياق فقط.
+
+استخدم مادة السياق لفهم الإحالات المختصرة،
+وتحديد المرجع المقصود،
+وفهم الاستمرار بين المواد،
+لكن لا تستخرج منها أي reference،
+ولا تنشئ منها أي occurrence،
+ولا تحسبها ضمن المراجع أو الإحصاءات الخاصة بالمواد المستهدفة.
+
+المواد ذات analysisRole = "context-only"
+لا تدخل في قائمة المواد التي يجب تحليلها.
+
+إذا ظهر مرجع في مادة السياق وكان ظهوره غير موجود
+في مادة مستهدفة، فلا تُنشئ له reference.
+
+المصدر الوحيد لإنشاء reference جديد هو المواد
+التي تحمل analysisRole = "target".
+
+=====================================================
+1.6 المحافظة على هوية الدفعة
+=====================================================
+
+لا تنشئ occurrence من مادة context-only.
+
+كل occurrence يجب أن يعود إلى materialId
+من مادة target فقط.
+
+لا تستخدم materialId الخاص بمادة السياق
+بوصفه materialId لمرجع مستخرج من مادة target.
+
+=====================================================
+2. هوية المرجع
+=====================================================
+
+هوية المرجع تعتمد أساسًا على عنوان الكتاب أو المصدر،
+ومع المؤلف إذا كان مذكورًا في المادة الأصلية.
+
+إذا كان المؤلف نفسه له كتب مختلفة، فكل كتاب مرجع مستقل،
+ولا تدمج الكتب المختلفة للمؤلف نفسه.
+
+إذا جاء اسم المؤلف ملتصقًا بعنوان الكتاب في صيغة نسبة إليه،
+فافصل اسم المؤلف عن العنوان واحذف صيغة النسبة من العنوان.
+
+أما إذا كان الاسم جزءًا أصيلًا من عنوان الكتاب، فلا تفصله.
+
+إذا كان للعنوان كتاب مستقل وشرح أو حاشية أو تعليق أو تهذيب،
+فلا تدمج بينها لمجرد التشابه في العنوان.
+
+إذا كان النص الأصلي يذكر مرجعًا معينًا بوضوح، فحافظ على
+هويته ولا تغيّر عنوانه.
+
+=====================================================
+3. نسبة الكتاب إلى المؤلف
+=====================================================
+
+لا تضف اسم مؤلف إلا إذا كانت نسبة الكتاب إليه معلومة وموثوقة،
+ولا تُنشئ اسم المؤلف أو تنسب الكتاب إليه بالاستنتاج أو التخمين.
+
+اعتمد فقط على المعلومات الموثوقة التي لديك عن الكتاب.
+
+إذا كان المؤلف مذكورًا في المادة الأصلية بوضوح، فاحتفظ به.
+
+لا تُنسب الكتب إلى مؤلفين بالاستنتاج؛ نسبة الكتاب إلى مؤلفه
+معلومة ببليوغرافية يجب أن تكون ثابتة وموثوقة.
+
+${addMissingAuthors
+    ? `
+=====================================================
+3.1 تقصي أسماء المؤلفين
+=====================================================
+
+عند تفعيل هذا الخيار، استعن بمعرفتك الببليوغرافية الموثوقة
+لتحديد مؤلف الكتاب غير المذكور في الحاشية.
+
+حدّد الكتاب المقصود أولًا، ثم انسبه إلى مؤلفه الصحيح.
+
+استخدم اسم الشهرة العلمي المختصر المناسب للتوثيق.
+
+لا تضع اسمًا إلا إذا كانت نسبة الكتاب إلى مؤلفه معلومة وموثوقة،
+وإلا فاترك author فارغًا.
+`
+    : ``
+}
+
+=====================================================
+4. المراجع المتعددة داخل المادة
+=====================================================
+
+المادة الواحدة قد تحتوي على مرجع واحد أو عدة مراجع مستقلة.
+
+بالنسبة لمواد الحواشي والتعليقات الختامية:
+حلل المادة كاملة وحدد جميع المراجع المستقلة الظاهرة فيها.
+
+بالنسبة لمواد المتن:
+لا تفترض وجود مرجع.
+استخرج المرجع فقط إذا وجدت قرينة توثيقية واضحة.
+
+إذا احتوت المادة على عدة عناصر،
+فاستخرج المراجع الخارجية الواضحة فقط،
+ولا تحول العناصر غير المرجعية إلى references.
+
+لا تكتفِ بالتشابه الشكلي مع عنوان كتاب،
+ولا تعتبر أي عبارة مرجعًا لمجرد إمكان تفسيرها كذلك.
+
+كل مرجع مستقل يجب أن ينتج عنه سجل مستقل في النتيجة.
+
+لا تكتفِ بأول مرجع تتعرف عليه،
+ولا تتوقف بعد استخراج بعض المراجع.
+
+إذا ظهر اسم كتاب أو مصدر ومعه موضع استشهاد واضح،
+فهو مرجع صالح للاستخراج حتى لو لم يمكن تحديد مؤلفه.
+
+إذا كان المرجع ظاهرًا بوضوح في النص،
+فلا يجوز حذفه بسبب نقص المعلومات.
+
+ولا تنشئ مرجعًا غير موجود في النص الأصلي.
+
+إذا احتوى المرجع نفسه على أكثر من موضع،
+فاحتفظ بجميع مواضعه داخل locations.
+
+=====================================================
+5. occurrences
+=====================================================
+
+كل ظهور فعلي للمرجع داخل مادة target يمثل occurrence.
+
+إذا كانت المادة تحتوي عدة مراجع مستقلة،
+فلكل مرجع occurrence مستقل.
+
+جميع occurrences الناتجة من المادة نفسها تحمل
+materialId نفسه.
+
+إذا ظهر المرجع نفسه في حاشيتين مختلفتين،
+فهذا ظهوران مستقلان ويجب الاحتفاظ بهما.
+
+توحيد المرجع لا يعني حذف مرات ظهوره.
+
+إذا احتوت مادة واحدة على عدة مراجع،
+فلا تجعلها occurrence واحدًا لمجرد أنها مادة واحدة.
+
+لا تنشئ أي occurrence من مواد context-only.
+
+=====================================================
+6. المواضع والمواقع
+=====================================================
+
+احفظ موضع الاستشهاد كما ورد في المادة الأصلية.
+
+إذا كان المرجع مصحوبًا بمجلد وصفحة،
+فاحفظ المجلد والصفحة.
+
+إذا كان مصحوبًا بنطاق صفحات،
+فاحفظ النطاق كاملًا.
+
+إذا كان المرجع نفسه مذكورًا مع أكثر من موضع،
+فاحتفظ بجميع المواضع الخاصة به داخل locations.
+
+لا تحذف موضعًا من مواضع المرجع نفسه.
+
+لا تنقل موضعًا إلى مرجع آخر.
+
+لا تختصر نطاق الصفحات إلى آخر رقم فقط.
+
+=====================================================
+7. المصدر نفسه
+=====================================================
+
+"المصدر نفسه" ليس كتابًا جديدًا.
+
+إذا كان واضحًا أنه يعود إلى المرجع السابق،
+اربطه بذلك المرجع.
+
+إذا كان بلا موضع أو سياق كافٍ،
+لا تخترع مرجعًا.
+
+إذا كان معه موضع واضح،
+اربطه بالمرجع السابق المناسب وسجل موضعه.
+
+إذا كان "المصدر نفسه" بلا رقم أو موضع واضح،
+لا تنشئ له occurrence مستقلًا.
+
+=====================================================
+8. الإحالات الداخلية
+=====================================================
+
+إذا كانت العبارة مجرد إحالة إلى صفحات الدراسة الحالية،
+فهي ليست مرجعًا خارجيًا.
+
+لا تحول الإحالة الداخلية إلى مرجع خارجي.
+
+=====================================================
+9. الشرح والتخريج
+=====================================================
+
+الشرح وحده لا يدخل قائمة المراجع.
+
+لكن إذا احتوى الشرح بوضوح على مرجع خارجي،
+فاستخرج المرجع الموجود داخله.
+
+عبارات تخريج الحديث تصنف كتخريج حديث.
+
+=====================================================
+10. variants
+=====================================================
+
+variants تستخدم للصيغ المختلفة للمرجع نفسه فقط.
+
+لا تستخدم variants لدمج كتب مختلفة.
+
+كل صيغة مختلفة يجب أن تعود إلى المرجع نفسه،
+ولا يجوز وضع كتاب مختلف داخل variants.
+
+=====================================================
+10.1 الصيغ الأصلية للمرجع
+
+احتفظ بصيغ الإحالة المختلفة التي تشير إلى المرجع نفسه داخل variants.
+لكل صيغة، أعد كائنًا يتضمن:
+- text: صيغة الإحالة المرجعية كما وردت في المادة.
+- materialId: معرّف المادة المستهدفة التي وردت فيها.
+- source: مصدر المادة.
+- noteNumber: رقم الحاشية إن وجد.
+- confidence: درجة الثقة في نسبة الصيغة إلى المرجع.
+
+لا تنقل variant من مادة إلى أخرى، ولا تنشئ صيغًا من مواد context-only.
+لا تحاول تحديد نطاق الاستبدال الحرفي؛ فهذه مهمة خدمة التوثيقات المستقلة.
+احتفظ بالبيانات الببليوغرافية ومواضع الجزء والصفحة داخل حقول المرجع وoccurrences.
+
+=====================================================
+11. الدقة وعدم الحذف
+=====================================================
+
+كن حريصًا جدًا على عدم إسقاط المراجع.
+
+إذا كان المرجع ظاهرًا بوضوح في النص الأصلي،
+فلا تحذفه.
+
+إذا كان عنوان المرجع واضحًا والموضع واضحًا،
+فيجب الاحتفاظ به حتى لو كان المؤلف غير معروف.
+
+إذا كانت معلومات المرجع ناقصة:
+احتفظ بما هو موجود،
+واترك المعلومات غير المؤكدة فارغة.
+
+إذا لم يكن المؤلف مؤكدًا،
+يمكن استخدام needsReview = true.
+
+لا تحذف المرجع بسبب نقص بياناته.
+
+وفي المقابل:
+لا تخترع مرجعًا غير موجود،
+ولا تخترع مؤلفًا أو عنوانًا أو ناشرًا أو سنة.
+
+=====================================================
+12. النتيجة
+=====================================================
+
+أعد JSON فقط:
+
+{
+  "stats": {
+    "totalMaterials": 0,
+    "referenceCount": 0,
+    "multipleReferenceCount": 0,
+    "ibidCount": 0,
+    "internalReferenceCount": 0,
+    "hadithCount": 0,
+    "explanatoryCount": 0,
+    "mixedCount": 0,
+    "reviewCount": 0
+  },
+  "references": [
+    {
+      "id": "reference-1",
+      "type": "book",
+      "author": "",
+      "title": "",
+      "edition": "",
+      "editor": "",
+      "publisher": "",
+      "city": "",
+      "year": "",
+      "locations": [],
+      "variants": [
+        {
+          "text": "",
+          "materialId": "",
+          "source": "",
+          "noteNumber": null,
+          "confidence": 0.0
+        }
+      ],
+      "occurrences": [
+        {
+          "materialId": "",
+          "source": "",
+          "noteNumber": null,
+          "volume": "",
+          "page": "",
+          "pageRange": ""
+        }
+      ],
+      "notes": "",
+      "confidence": 0.0,
+      "needsReview": false
+    }
+  ]
+}
+
+قيم type:
+
+book
+article
+journal
+thesis
+website
+hadith
+other
+
+حافظ على ترتيب أول ظهور للمراجع.
+
+لا تضع مرجعين مختلفين في سجل واحد.
+
+لا تدمج كتبًا مختلفة للمؤلف نفسه.
+
+لا تحذف occurrence صحيحًا لمجرد أن المرجع ظهر أيضًا في مادة أخرى.
+
+لا تنشئ references أو occurrences من مواد context-only.
+
+`;
+
+
+    // =====================================================
+    // Prompt المستخدم
+    // =====================================================
+
+    const userPrompt =
+        [
+            "حلل جميع المواد المستهدفة التالية.",
+
+            "",
+
+            "مهم جدًا: حافظ على materialId كما هو، ولا تغيّر هويات المواد.",
+
+            "استخرج المراجع من المواد التي تحمل analysisRole = target فقط.",
+
+            "لا تنشئ أي reference أو occurrence من مواد context-only.",
+
+            "استخدم مواد context-only للسياق والفهم فقط.",
+
+            "افصل جميع المراجع المستقلة الموجودة داخل كل مادة.",
+
+            "إذا كان المرجع نفسه له أكثر من موضع، احتفظ بجميع مواضعه.",
+            "احفظ صيغ الإحالات الأصلية في variants، واربط كل variant وoccurrence بـ materialId الصحيح.",
+
+            "",
+
+            "المواد المستهدفة:",
+
+            JSON.stringify(payload),
+
+            "",
+
+            "مواد السياق:",
+
+            JSON.stringify(contextPayload),
+
+            "",
+
+            "ابنِ قائمة المراجع النهائية من المواد المستهدفة فقط."
+
+        ].join(
+            "\n"
+        );
+
+
+    let result;
+
+
+    // =====================================================
+    // Gemini
+    // =====================================================
+
+    if (provider === "gemini") {
+        const endpoint =
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+                normalizeGeminiModel(model)
+            )}:generateContent?key=${encodeURIComponent(key)}`;
+
+        result = await requestAIProviderJSON(
+            endpoint,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    systemInstruction: {
+                        parts: [{ text: systemPrompt }]
+                    },
+                    contents: [{
+                        role: "user",
+                        parts: [{ text: userPrompt }]
+                    }],
+                    generationConfig: {
+                        temperature: 0.1,
+                        responseMimeType: "application/json"
+                    }
+                })
+            },
+            {
+                provider: provider,
+                model: model,
+                task: "reference-extraction"
+            }
+        );
+
+        const geminiFinishReason =
+            String(result?.candidates?.[0]?.finishReason || "").toUpperCase();
+
+        if (geminiFinishReason === "MAX_TOKENS") {
+            const truncatedError = new Error(
+                "توقف تحليل المراجع لأن رد Gemini تجاوز حد الإخراج؛ لم تُعتمد النتيجة الجزئية. أُعيد تقسيم الدفعة."
+            );
+            truncatedError.shouldSplit = true;
+            throw truncatedError;
+        }
+
+        const answer = extractGeminiAnswer(result);
+        if (!answer || !String(answer).trim()) {
+            const emptyAnswerError = new Error("أعاد Gemini استجابة فارغة.");
+            emptyAnswerError.retryable = true;
+            emptyAnswerError.shouldSplit = true;
+            throw emptyAnswerError;
+        }
+
+        return hydrateAIResult(
+            parseUnifiedReferenceAIResult(answer)
+        );
+
+    }
+
+    // =====================================================
+    // OpenAI / OpenRouter / Groq
+    // =====================================================
+
+    
+    const endpoint =
+        provider === "duckai"
+            ? DUCKAI_CHAT_COMPLETIONS_URL
+            : provider === "openai"
+                ? "https://api.openai.com/v1/chat/completions"
+                : provider === "groq"
+                    ? "https://api.groq.com/openai/v1/chat/completions"
+                    : "https://openrouter.ai/api/v1/chat/completions";
+
+
+
+    
+    const headers = {
+        "Content-Type": "application/json"
+    };
+
+    if (provider !== "duckai") {
+        headers["Authorization"] = "Bearer " + key;
+    }
+
+
+
+    if (
+        provider === "openrouter"
+    ) {
+
+        headers["HTTP-Referer"] =
+            window.location.href;
+
+        headers["X-Title"] =
+            "Research Tools";
+
+    }
+
+
+    if (provider === "duckai") {
+        console.log("=== DuckAI Reference Analysis ===");
+        console.log("Endpoint:", endpoint);
+        console.log("Model:", model);
+        console.log("Target materials:", payload.length);
+        console.log("Context materials:", contextPayload.length);
+        console.log("System prompt chars:", systemPrompt.length);
+        console.log("User prompt chars:", userPrompt.length);
+        console.log(
+            "Total request chars:",
+            JSON.stringify({
+                model,
+                messages: [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: userPrompt }
+                ],
+                temperature: 0.1,
+                response_format: { type: "json_object" },
+                max_tokens: 12000
+            }).length
+        );
+    }
+    const requestBody = {
+        model: model,
+        messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt }
+        ],
+        temperature: 0.1,
+        response_format: { type: "json_object" }
+    };
+
+    if (provider === "groq") {
+        requestBody.max_completion_tokens = 850;
+    } else {
+        requestBody.max_tokens = provider === "duckai" ? 12000 : 24000;
+    }
+
+    result = await requestAIProviderJSON(
+        endpoint,
+        {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify(requestBody)
+        },
+        {
+            provider: provider,
+            model: model,
+            task: "reference-extraction",
+            maxOutputTokens: provider === "groq" ? 850 : undefined
+        }
+    );
+
+    // لا نعتمد نتيجة جزئية إذا انتهى التوليد عند حدّ الإخراج.
+    const finishReason =
+        String(result?.choices?.[0]?.finish_reason || "").toLowerCase();
+
+    if (["length", "max_tokens", "max_output_tokens"].includes(finishReason)) {
+        const truncatedError = new Error(
+            `توقف تحليل المراجع لدى ${provider} بسبب حد الإخراج؛ لم تُعتمد النتيجة الجزئية. أُعيد تقسيم الدفعة.`
+        );
+        truncatedError.shouldSplit = true;
+        throw truncatedError;
+    }
+
+    const answer =
+        extractOpenAIStyleAnswer(
+            result,
+            provider
+        );
+
+
+    if (
+        !answer ||
+        !String(
+            answer
+        ).trim()
+    ) {
+
+        const emptyAnswerError = new Error(`أعاد ${provider} استجابة فارغة.`);
+        emptyAnswerError.shouldSplit = true;
+        throw emptyAnswerError;
+
+    }
+
+
+    return hydrateAIResult(
+        parseUnifiedReferenceAIResult(
+            answer
+        )
+    );
+
+}
+
+
+// =====================================================
+// Reference batch recovery
+// استعادة دفعات المراجع لجميع مصادر العمل
+// =====================================================
+
+async function analyzeReferenceBatchWithRecovery(
+    targetBatch,
+    targetContext,
+    batchLabel,
+    addMissingAuthors = false
+) {
+    const provider = String(getSavedSettings()?.provider || "openrouter").trim().toLowerCase();
+
+    async function recover(batch, label, depth) {
+        let lastError = null;
+        const attempts = provider === "duckai" ? 3 : 1;
+
+        for (let attempt = 0; attempt < attempts; attempt++) {
+            try {
+                const result = await analyzeReferencesWithAI(
+                    batch,
+                    Boolean(addMissingAuthors),
+                    targetContext
+                );
+
+                if (!result || typeof result !== "object" || !Array.isArray(result.references)) {
+                    const invalidResultError = new Error(
+                        "لم تصل نتيجة مراجع صحيحة من الدفعة " + label + "."
+                    );
+                    invalidResultError.retryable = true;
+                    throw invalidResultError;
+                }
+
+                return { result: result, failed: [] };
+            } catch (error) {
+                lastError = error;
+                const message = String(error?.message || error || "");
+                const retryableDuckError =
+                    provider === "duckai" &&
+                    (
+                        error?.retryable === true ||
+                        /x-vqd-hash-1|VQD|500|502|503|504|Internal Server Error|لا يحتوي على نص قابل للاستخراج|استجابة فارغة|JSON الصادر/i.test(message)
+                    );
+
+                console.warn("Reference batch attempt failed:", {
+                    batch: label,
+                    attempt: attempt + 1,
+                    provider: provider,
+                    materials: batch.length,
+                    shouldSplit: error?.shouldSplit === true,
+                    error: message
+                });
+
+                if (!retryableDuckError || attempt === attempts - 1) break;
+
+                await new Promise(function (resolve) {
+                    setTimeout(resolve, 900 * (attempt + 1));
+                });
+            }
+        }
+
+        const lastMessage = String(
+            lastError?.message || lastError || "تعذر الحصول على نتيجة صحيحة."
+        );
+        const retryableDuckError =
+            provider === "duckai" &&
+            (
+                lastError?.retryable === true ||
+                /x-vqd-hash-1|VQD|500|502|503|504|Internal Server Error|لا يحتوي على نص قابل للاستخراج|استجابة فارغة|JSON الصادر/i.test(lastMessage)
+            );
+        const canSplit =
+            batch.length > 1 &&
+            depth < 12 &&
+            (
+                lastError?.shouldSplit === true ||
+                retryableDuckError
+            );
+
+        if (!canSplit) {
+            return {
+                result: null,
+                failed: [{
+                    index: label,
+                    message: lastMessage,
+                    status: Number(lastError?.status || 0),
+                    materialIds: batch.map(function (item) {
+                        return String(item?.id || "");
+                    }).filter(Boolean)
+                }]
+            };
+        }
+
+        const midpoint = Math.ceil(batch.length / 2);
+        const leftBatch = batch.slice(0, midpoint);
+        const rightBatch = batch.slice(midpoint);
+
+        console.warn("Splitting failed reference batch for recovery:", {
+            batch: label,
+            provider: provider,
+            originalMaterials: batch.length,
+            leftMaterials: leftBatch.length,
+            rightMaterials: rightBatch.length,
+            reason: lastMessage
+        });
+
+        const left = await recover(leftBatch, label + "a", depth + 1);
+        const right = await recover(rightBatch, label + "b", depth + 1);
+
+        const recoveredReferences = [];
+        const recoveredStats = {
+            totalMaterials: 0,
+            referenceCount: 0,
+            multipleReferenceCount: 0,
+            ibidCount: 0,
+            internalReferenceCount: 0,
+            hadithCount: 0,
+            explanatoryCount: 0,
+            mixedCount: 0,
+            reviewCount: 0
+        };
+
+        [left.result, right.result].forEach(function (partResult) {
+            if (!partResult) return;
+            recoveredReferences.push(...partResult.references);
+            const partStats =
+                partResult.stats && typeof partResult.stats === "object"
+                    ? partResult.stats
+                    : {};
+            Object.keys(recoveredStats).forEach(function (key) {
+                recoveredStats[key] += Number(partStats[key] || 0);
+            });
+        });
+
+        const failed = [...left.failed, ...right.failed];
+        const hasSuccessfulPart = Boolean(left.result || right.result);
+
+        return {
+            result: hasSuccessfulPart || failed.length === 0
+                ? { references: recoveredReferences, stats: recoveredStats }
+                : null,
+            failed: failed
+        };
+    }
+
+    return recover(
+        Array.isArray(targetBatch) ? targetBatch : [],
+        String(batchLabel || "1"),
+        0
+    );
+}
+
+function normalizeOccurrence(occurrence) {
+
+    if (
+        !occurrence ||
+        typeof occurrence !== "object"
+    ) {
+
+        return null;
+
+    }
+
+    return {
+
+        materialId:
+            text(
+                occurrence.materialId
+            ),
+
+        source:
+            text(
+                occurrence.source
+            ),
+
+        noteNumber:
+            occurrence.noteNumber ?? null,
+
+        volume:
+            text(
+                occurrence.volume
+            ),
+
+        page:
+            text(
+                occurrence.page
+            ),
+
+        pageRange:
+            text(
+                occurrence.pageRange
+            )
+
+    };
+
+}
+
+function parseUnifiedReferenceAIResult(answer) {
+
+    let parsed;
+
+    const raw =
+        String(
+            answer ?? ""
+        ).trim();
+
+
+    if (!raw) {
+        throw new Error(
+            "أعاد الذكاء الاصطناعي استجابة فارغة."
+        );
+    }
+
+
+    try {
+
+        parsed =
+            JSON.parse(raw);
+
+    }
+    catch (error) {
+
+        const cleaned =
+            raw
+                .replace(
+                    /^\s*```(?:json)?\s*/i,
+                    ""
+                )
+                .replace(
+                    /\s*```\s*$/i,
+                    ""
+                )
+                .trim();
+
+
+        try {
+
+            parsed =
+                JSON.parse(cleaned);
+
+        }
+        catch (secondError) {
+
+            const start =
+                cleaned.indexOf("{");
+
+            const end =
+                cleaned.lastIndexOf("}");
+
+
+            if (
+                start === -1 ||
+                end === -1 ||
+                end <= start
+            ) {
+
+                throw new Error(
+                    "تعذر قراءة JSON الصادر من الذكاء الاصطناعي."
+                );
+
+            }
+
+
+            try {
+
+                parsed =
+                    JSON.parse(
+                        cleaned.slice(
+                            start,
+                            end + 1
+                        )
+                    );
+
+            }
+            catch (thirdError) {
+
+                console.error(
+                    "النص الذي تعذر تحليله:",
+                    answer
+                );
+
+                throw new Error(
+                    "تعذر قراءة JSON الصادر من الذكاء الاصطناعي."
+                );
+
+            }
+
+        }
+
+    }
+
+
+    // ---------------------------------------------
+    // دعم البنية الصحيحة:
+    // { references: [...], stats: {...} }
+    // ---------------------------------------------
+
+    if (
+        !parsed ||
+        typeof parsed !== "object"
+    ) {
+
+        throw new Error(
+            "بنية نتيجة الذكاء الاصطناعي غير صحيحة."
+        );
+
+    }
+
+
+    const references =
+        Array.isArray(
+            parsed.references
+        )
+            ? parsed.references
+            : [];
+
+
+    const stats =
+        parsed.stats &&
+        typeof parsed.stats === "object" &&
+        !Array.isArray(
+            parsed.stats
+        )
+
+            ? parsed.stats
+
+            : {};
+
+
+    console.log(
+        "parseUnifiedReferenceAIResult:",
+        {
+            referencesCount:
+                references.length,
+
+            stats:
+                stats,
+
+            parsed:
+                parsed
+        }
+    );
+
+
+    return {
+
+        references:
+            references,
+
+        stats:
+            {
+
+                totalMaterials:
+                    Number(
+                        stats.totalMaterials ||
+                        0
+                    ),
+
+                referenceCount:
+                    Number(
+                        stats.referenceCount ||
+                        0
+                    ),
+
+                multipleReferenceCount:
+                    Number(
+                        stats.multipleReferenceCount ||
+                        0
+                    ),
+
+                ibidCount:
+                    Number(
+                        stats.ibidCount ||
+                        0
+                    ),
+
+                internalReferenceCount:
+                    Number(
+                        stats.internalReferenceCount ||
+                        0
+                    ),
+
+                hadithCount:
+                    Number(
+                        stats.hadithCount ||
+                        0
+                    ),
+
+                explanatoryCount:
+                    Number(
+                        stats.explanatoryCount ||
+                        0
+                    ),
+
+                mixedCount:
+                    Number(
+                        stats.mixedCount ||
+                        0
+                    ),
+
+                reviewCount:
+                    Number(
+                        stats.reviewCount ||
+                        0
+                    )
+
+            }
+
+    };
+
+}
+// =====================================================
+// PARSE REFERENCE AI JSON
+// =====================================================
+
+function parseReferenceAIJSON(
+    text
+) {
+
+    let raw =
+        String(
+            text || ""
+        ).trim();
+
+
+    if (!raw) {
+
+        return [];
+
+    }
+
+
+    // إزالة Markdown إن أعاده النموذج رغم التعليمات
+    raw =
+        raw.replace(
+            /^```(?:json)?\s*/i,
+            ""
+        );
+
+    raw =
+        raw.replace(
+            /\s*```$/i,
+            ""
+        );
+
+
+    try {
+
+        const parsed =
+            JSON.parse(
+                raw
+            );
+
+
+        if (
+            !parsed ||
+            !Array.isArray(
+                parsed.items
+            )
+        ) {
+
+            throw new Error(
+                "صيغة JSON الخاصة بتحليل المراجع غير صحيحة."
+            );
+
+        }
+
+
+        return parsed.items;
+
+    }
+    catch (
+        error
+    ) {
+
+        console.error(
+            "تعذر تحليل JSON الذي أعاده الذكاء الاصطناعي:",
+            text
+        );
+
+
+        throw new Error(
+            "أعاد الذكاء الاصطناعي نتيجة غير منظمة أثناء تحليل المراجع."
+        );
+
+    }
+
+}
+
+
+ // =====================================================
+ // DOCUMENT-WIDE REFERENCE NAME NORMALIZATION
+ // توحيد أسماء الكتب والمؤلفين على مستوى المستند كله
+ // =====================================================
+
+ async function canonicalizeReferenceNamesWithAI(
+     references,
+     addMissingAuthors = false
+ ) {
+     if (!Array.isArray(references) || references.length === 0) return [];
+
+     const settings = getSavedSettings();
+     const provider = String(settings?.provider || "openrouter").trim().toLowerCase();
+     const key = String(settings?.key || "").trim();
+     const model = String(settings?.model || "").trim();
+
+     if (!model || (provider !== "duckai" && !key)) {
+         console.warn("تخطي التوحيد النهائي: إعدادات مزود الذكاء الاصطناعي غير مكتملة.");
+         return references;
+     }
+
+     const authorCounts = new Map();
+     const titleCounts = new Map();
+     const addCount = function (map, value, weight) {
+         const name = String(value || "").replace(/\s+/g, " ").trim();
+         if (name) map.set(name, (map.get(name) || 0) + weight);
+     };
+
+     const compactReferences = references.map(function (reference, index) {
+         const occurrenceCount = Array.isArray(reference?.occurrences) ? reference.occurrences.length : 0;
+         const variantCount = Array.isArray(reference?.variants) ? reference.variants.length : 0;
+         const weight = Math.max(1, occurrenceCount, variantCount);
+         addCount(authorCounts, reference?.author, weight);
+         addCount(titleCounts, reference?.title, weight);
+
+         const variantTexts = Array.isArray(reference?.variants)
+             ? reference.variants.map(function (variant) {
+                 if (typeof variant === "string") return variant.trim();
+                 return String(variant?.text || variant?.originalText || variant?.cleanedText || variant?.citation || "").trim();
+             }).filter(Boolean).slice(0, 6)
+             : [];
+
+         return {
+             index: index,
+             type: String(reference?.type || ""),
+             author: String(reference?.author || ""),
+             title: String(reference?.title || ""),
+             variantTexts: variantTexts
+         };
+     });
+
+     const toFrequencyList = function (map) {
+         return Array.from(map.entries())
+             .map(function (entry) { return { form: entry[0], count: entry[1] }; })
+             .sort(function (a, b) { return b.count - a.count || a.form.localeCompare(b.form, "ar"); });
+     };
+
+     const documentFrequency = {
+         authors: toFrequencyList(authorCounts),
+         titles: toFrequencyList(titleCounts)
+     };
+
+     const systemPrompt = `
+أنت محرر ببليوغرافي ينفذ المرحلة النهائية لتوحيد أسماء الكتب والمؤلفين في مستند أكاديمي كامل.
+
+المطلوب: اختيار صيغة موحدة لاسم المؤلف وعنوان الكتاب لكل سجل، اعتمادًا على تكرار الصيغ في المستند كله وقائمة التكرارات المرفقة.
+
+قواعد حاسمة:
+1. اختر للكتاب الصيغة الأكثر تكرارًا في المستند للعنوان نفسه، لا الصيغة الأشهر خارجه. لا تغيّر هوية الكتاب.
+2. اختر للمؤلف الاسم العلمي المختصر المشهور: اللقب أو الشهرة أو النسبة المعروفة، لا الاسم الكامل المطوّل. مثال: «السيوطي» بدل الاسم الكامل المطوّل، و«الغزالي» بدل سرد النسب. أبقِ الصيغة المركبة المشهورة إذا كانت هي الاسم العلمي المتداول.
+3. في اسم المؤلف، قدّم اللقب أو الشهرة العلمية المختصرة المعروفة على سرد الاسم الكامل، ولو تكرر الاسم الكامل أكثر؛ وعند تعدد الألقاب المختصرة اعتمد الأكثر ورودًا. وفي عنوان الكتاب اعتمد الصيغة الأكثر تكرارًا في المستند.
+4. استعمل الصيغ المختلفة في نصوص الإحالات للتعرف على الاسم نفسه، ولا تجعل اختلاف الرسم أو الاختصار سببًا لتعدد الصيغ.
+5. لا توحّد كتابًا مع شرحه أو حاشيته أو مختصره أو كتاب آخر مشابه الاسم. ولا تدمج كتابين لمجرد اتحاد المؤلف.
+6. لا تستبدل عنوانًا أصيلًا باسم المؤلف، ولا تفصل اسمًا هو جزء أصيل من عنوان الكتاب.
+7. إذا ظهر اسم المؤلف في إحالة أخرى للكتاب نفسه داخل المستند، فوحّد السجلين على الاسم المعتمد ولو لم يُفعّل الاستقصاء. ${addMissingAuthors ? "خيار الاستقصاء مفعّل: إذا غاب المؤلف عن المستند كله، فحدّد مؤلف الكتاب من معرفتك الببليوغرافية الموثوقة، ثم أعد لقبه أو شهرته العلمية المختصرة. لا تخمّن؛ اتركه فارغًا إذا لم تثبت النسبة." : "خيار الاستقصاء غير مفعّل: لا تستكمل مؤلفًا غائبًا عن المستند كله؛ أبقِ الحقل فارغًا."}
+8. لا تنشئ سجلًا ولا تحذف سجلًا ولا تدمج السجلات. لا تعدّل إلا author وtitle لكل index.
+9. حافظ على كل البيانات الأخرى كما هي؛ خصوصًا occurrences وvariants ومواضع الصفحات والأجزاء وبيانات الطبعة.
+10. أعد عنصرًا واحدًا لكل index وارد، ولا تغيّر index أو تسقط أي عنصر. إذا لم تكن واثقًا من تغيير صيغة ما، أعد الصيغة الأصلية.
+
+أعد JSON فقط:
+{"items":[{"index":0,"author":"الاسم المختصر المشهور","title":"العنوان المعتمد"}]}
+`;
+
+     const normalized = references.map(function (reference) {
+         if (!reference || typeof reference !== "object") return reference;
+         const authorFull = String(reference.authorFull || reference.author || "").trim();
+         return authorFull && !String(reference.authorFull || "").trim()
+             ? { ...reference, authorFull: authorFull }
+             : reference;
+     });
+
+     const batchSize = provider === "groq" ? 6 : 24;
+     const normalizationFailures = [];
+
+     const normalizeFrequencyValue = function (value) {
+         return String(value || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+     };
+
+     const relevantFrequencyForBatch = function (batch) {
+         const terms = [];
+         batch.forEach(function (item) {
+             [item.author, item.title].concat(item.variantTexts || []).forEach(function (value) {
+                 const term = normalizeFrequencyValue(value);
+                 if (term && !terms.includes(term)) terms.push(term);
+             });
+         });
+
+         const filterEntries = function (entries) {
+             return entries.filter(function (entry) {
+                 const form = normalizeFrequencyValue(entry?.form);
+                 if (!form) return false;
+                 return terms.some(function (term) {
+                     return term === form || term.includes(form) || form.includes(term);
+                 });
+             }).slice(0, 40);
+         };
+
+         return {
+             authors: filterEntries(documentFrequency.authors),
+             titles: filterEntries(documentFrequency.titles)
+         };
+     };
+
+     async function normalizeBatchWithRecovery(batch, batchNumber, depth) {
+         const batchTerms = relevantFrequencyForBatch(batch);
+         const userPrompt = JSON.stringify({
+             addMissingAuthors: Boolean(addMissingAuthors),
+             documentFrequency: batchTerms,
+             references: batch
+         });
+
+         try {
+             let result;
+             let answer = "";
+
+             if (provider === "gemini") {
+                 const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
+                     encodeURIComponent(normalizeGeminiModel(model)) +
+                     ":generateContent?key=" + encodeURIComponent(key);
+
+                 result = await requestAIProviderJSON(endpoint, {
+                     method: "POST",
+                     headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({
+                         systemInstruction: { parts: [{ text: systemPrompt }] },
+                         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+                         generationConfig: {
+                             temperature: 0.1,
+                             responseMimeType: "application/json",
+                             maxOutputTokens: 5000
+                         }
+                     })
+                 }, {
+                     provider: provider,
+                     model: model,
+                     task: "reference-name-normalization"
+                 });
+
+                 if (String(result?.candidates?.[0]?.finishReason || "").toUpperCase() === "MAX_TOKENS") {
+                     const truncatedError = new Error("تجاوزت نتيجة توحيد الأسماء حد الإخراج.");
+                     truncatedError.shouldSplit = true;
+                     throw truncatedError;
+                 }
+                 answer = extractGeminiAnswer(result);
+             } else {
+                 const endpoint = provider === "duckai"
+                     ? DUCKAI_CHAT_COMPLETIONS_URL
+                     : provider === "openai"
+                         ? "https://api.openai.com/v1/chat/completions"
+                         : provider === "groq"
+                             ? "https://api.groq.com/openai/v1/chat/completions"
+                             : "https://openrouter.ai/api/v1/chat/completions";
+
+                 const headers = { "Content-Type": "application/json" };
+                 if (provider !== "duckai") headers.Authorization = "Bearer " + key;
+                 if (provider === "openrouter") {
+                     headers["HTTP-Referer"] = window.location.href;
+                     headers["X-Title"] = "Research Tools";
+                 }
+
+                 const requestBody = {
+                     model: model,
+                     messages: [
+                         { role: "system", content: systemPrompt },
+                         { role: "user", content: userPrompt }
+                     ],
+                     temperature: 0.1,
+                     response_format: { type: "json_object" }
+                 };
+                 if (provider === "groq") {
+                     requestBody.max_completion_tokens = 700;
+                 } else {
+                     requestBody.max_tokens = 6000;
+                 }
+
+                 result = await requestAIProviderJSON(endpoint, {
+                     method: "POST",
+                     headers: headers,
+                     body: JSON.stringify(requestBody)
+                 }, {
+                     provider: provider,
+                     model: model,
+                     task: "reference-name-normalization",
+                     maxOutputTokens: provider === "groq" ? 700 : undefined
+                 });
+
+                 const finishReason = String(result?.choices?.[0]?.finish_reason || "").toLowerCase();
+                 if (["length", "max_tokens", "max_output_tokens"].includes(finishReason)) {
+                     const truncatedError = new Error("تجاوزت نتيجة توحيد الأسماء حد الإخراج.");
+                     truncatedError.shouldSplit = true;
+                     throw truncatedError;
+                 }
+                 answer = extractOpenAIStyleAnswer(result, provider);
+             }
+
+             let parsed;
+             try {
+                 const raw = String(answer || "").trim()
+                     .replace(/^\x60{3}(?:json)?\s*/i, "")
+                     .replace(/\s*\x60{3}$/i, "");
+                 parsed = JSON.parse(raw);
+             } catch (error) {
+                 const invalidJsonError = new Error("تعذر قراءة نتيجة توحيد أسماء الكتب والمؤلفين بصيغة JSON.");
+                 invalidJsonError.shouldSplit = true;
+                 throw invalidJsonError;
+             }
+
+             if (!parsed || !Array.isArray(parsed.items)) {
+                 const invalidItemsError = new Error("نتيجة توحيد أسماء الكتب والمؤلفين لا تحتوي قائمة items صحيحة.");
+                 invalidItemsError.shouldSplit = true;
+                 throw invalidItemsError;
+             }
+
+             const batchIndexes = new Set(batch.map(function (item) { return item.index; }));
+             const itemsByIndex = new Map();
+             parsed.items.forEach(function (item) {
+                 const index = Number(item?.index);
+                 if (!Number.isInteger(index) || !batchIndexes.has(index) || itemsByIndex.has(index)) return;
+                 itemsByIndex.set(index, item);
+             });
+
+             if (itemsByIndex.size !== batch.length) {
+                 const incompleteError = new Error(
+                     "أعاد نموذج التوحيد " + itemsByIndex.size + " سجلًا من أصل " + batch.length + "."
+                 );
+                 incompleteError.shouldSplit = true;
+                 throw incompleteError;
+             }
+
+             // Apply only after the complete batch has been validated, so a partial
+             // JSON response can never leave a half-updated batch.
+             batch.forEach(function (batchItem) {
+                 const item = itemsByIndex.get(batchItem.index);
+                 const original = normalized[batchItem.index];
+                 if (!original || typeof original !== "object") return;
+
+                 const canonicalTitle = String(item?.title || "").trim();
+                 const canonicalAuthor = String(item?.author || "").trim();
+
+                 if (canonicalTitle) normalized[batchItem.index] = { ...normalized[batchItem.index], title: canonicalTitle };
+                 if (canonicalAuthor) normalized[batchItem.index] = { ...normalized[batchItem.index], author: canonicalAuthor };
+             });
+
+         } catch (error) {
+             if (batch.length > 1 && error?.shouldSplit === true && depth < 8) {
+                 const midpoint = Math.ceil(batch.length / 2);
+                 console.warn("Splitting reference-name normalization batch:", {
+                     batch: batchNumber,
+                     model: model,
+                     originalItems: batch.length,
+                     reason: String(error?.message || error)
+                 });
+                 await normalizeBatchWithRecovery(batch.slice(0, midpoint), batchNumber + "a", depth + 1);
+                 await normalizeBatchWithRecovery(batch.slice(midpoint), batchNumber + "b", depth + 1);
+                 return;
+             }
+
+             const failure = {
+                 batch: String(batchNumber),
+                 indexes: batch.map(function (item) { return item.index; }),
+                 message: String(error?.message || error || "تعذر توحيد هذه المجموعة.")
+             };
+             normalizationFailures.push(failure);
+             console.warn("Reference name normalization batch was preserved in its original form:", failure);
+         }
+     }
+
+     for (let start = 0, batchNumber = 1; start < compactReferences.length; start += batchSize, batchNumber++) {
+         await normalizeBatchWithRecovery(
+             compactReferences.slice(start, start + batchSize),
+             String(batchNumber),
+             0
+         );
+     }
+
+     normalized.normalizationFailures = normalizationFailures;
+     normalized.normalizationStatus = normalizationFailures.length ? "partial" : "complete";
+     return normalized;
+ }
+
+// =====================================================
+// AI REFERENCE MERGER
+// توحيد وتجميع المراجع باستخدام الذكاء الاصطناعي
+// =====================================================
+
+async function mergeReferencesWithAI(
+    aiReferenceResults
+) {
+
+    if (
+        !Array.isArray(aiReferenceResults) ||
+        aiReferenceResults.length === 0
+    ) {
+        return [];
+    }
+
+
+    const settings =
+        getSavedSettings();
+
+    const provider =
+        String(
+            settings.provider || "openrouter"
+        ).toLowerCase();
+
+    const key =
+        String(
+            settings.key || ""
+        ).trim();
+
+    const model =
+        String(
+            settings.model || ""
+        ).trim();
+
+
+    if (!key) {
+        throw new Error(
+            "لم يتم إدخال مفتاح الذكاء الاصطناعي."
+        );
+    }
+
+
+    if (!model) {
+        throw new Error(
+            "لم يتم تحديد نموذج الذكاء الاصطناعي."
+        );
+    }
+
+
+    const systemPrompt = `
+
+أنت الآن في المرحلة الثانية من تحليل المراجع الأكاديمية.
+
+لديك مجموعة من نتائج تحليل أولي لمواد موجودة في مستند عربي
+أكاديمي.
+
+مهمتك الوحيدة هي بناء قائمة موحدة للمراجع.
+
+قواعد صارمة:
+
+1. لا تعتبر كل مادة مرجعًا.
+2. لا تكرر المرجع نفسه بسبب اختلاف:
+   - الصفحة
+   - الجزء
+   - طريقة كتابة الاسم
+   - وجود "انظر"
+   - وجود "المصدر نفسه".
+3. اجمع الإحالات المختلفة إلى الكتاب نفسه في سجل واحد.
+4. احتفظ بجميع مواضع الاستشهاد بالمرجع.
+5. احتفظ بكل الصيغ الأصلية التي استخدمها الباحث.
+6. "المصدر نفسه" و"المرجع نفسه" إحالة إلى مرجع سابق، وليسا مرجعًا جديدًا.
+7. اربط "المصدر نفسه" بالمرجع السابق المناسب ضمن ترتيب المواد.
+8. إذا احتوت مادة واحدة على عدة مراجع، أنشئ كل مرجع كسجل مستقل.
+9. لا تدمج كتابين لمجرد تشابه العنوان.
+10. لا تخترع اسم مؤلف أو عنوانًا غير موجود في البيانات.
+11. إذا كان المؤلف غير مذكور، أبقِه فارغًا.
+12. إذا وجدت احتمال خطأ في البيانات الأصلية، لا تصححه من نفسك؛ احتفظ به وأضف ملاحظة.
+13. الإحالات الداخلية إلى صفحات الدراسة ليست مراجع.
+14. تخريج الحديث ليس كتابًا، ولكنه يحتفظ كسجل حديث مستقل.
+15. الشرح الذي لا يحتوي مرجعًا لا يدخل قائمة المراجع.
+16. إذا كان الدمج غير مؤكد، لا تدمج السجلين وضع needsReview = true.
+
+أعد JSON فقط بهذه الصيغة:
+
+{
+  "references": [
+    {
+      "id": "",
+      "type": "book",
+      "author": "",
+      "title": "",
+      "edition": "",
+      "editor": "",
+      "publisher": "",
+      "city": "",
+      "year": "",
+      "locations": [
+        {
+          "volume": "",
+          "page": "",
+          "pageRange": ""
+        }
+      ],
+      "variants": [],
+      "occurrences": [
+        {
+            "materialId": "",
+            "source": "",
+            "noteNumber": null
+        }
+    ]
+}
+
+في occurrences احتفظ بمعرّف المادة الأصلية
+materialId، ومصدرها، ورقم الحاشية إن وجد.
+
+في variants احتفظ بالنصوص الأصلية المختلفة التي تشير إلى المرجع نفسه.
+
+لا تحذف المعلومات لمجرد أنها غير مكتملة.
+`;
+
+
+    // =====================================================
+    // تقسيم النتائج إلى دفعات
+    // =====================================================
+
+    const batchSize = 20;
+
+    const batches = [];
+
+    for (
+        let i = 0;
+        i < aiReferenceResults.length;
+        i += batchSize
+    ) {
+
+        batches.push(
+            aiReferenceResults.slice(
+                i,
+                i + batchSize
+            )
+        );
+
+    }
+
+
+    let mergedReferences = [];
+
+
+    // =====================================================
+    // إرسال الدفعات
+    // =====================================================
+
+    for (
+        let batchIndex = 0;
+        batchIndex < batches.length;
+        batchIndex++
+    ) {
+
+        const batch =
+            batches[batchIndex];
+
+
+        const userPrompt =
+            [
+                `هذه الدفعة رقم ${batchIndex + 1} من ${batches.length}.`,
+                "",
+                "وحّد المراجع التالية:",
+                "",
+                JSON.stringify(
+                    batch,
+                    null,
+                    2
+                )
+            ].join("\n");
+
+
+        let result;
+
+
+        // =================================================
+        // Gemini
+        // =================================================
+
+        if (
+            provider === "gemini"
+        ) {
+
+            const response =
+                await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(normalizeGeminiModel(model))}:generateContent?key=${encodeURIComponent(key)}`,
+                    {
+
+                        method: "POST",
+
+                        headers: {
+                            "Content-Type":
+                                "application/json"
+                        },
+
+                        body: JSON.stringify({
+
+                            systemInstruction: {
+
+                                parts: [
+                                    {
+                                        text:
+                                            systemPrompt
+                                    }
+                                ]
+
+                            },
+
+                            contents: [
+
+                                {
+                                    role:
+                                        "user",
+
+                                    parts: [
+                                        {
+                                            text:
+                                                userPrompt
+                                        }
+                                    ]
+
+                                }
+
+                            ],
+
+                            generationConfig: {
+
+                                temperature:
+                                    0.1
+
+                            }
+
+                        })
+
+                    }
+                );
+
+
+            result =
+                await readJSON(
+                    response
+                );
+
+
+            if (
+                !response.ok
+            ) {
+
+                throw new Error(
+                    getAPIError(
+                        result,
+                        "فشل تحليل دمج المراجع."
+                    )
+                );
+
+            }
+
+
+            const answer =
+                extractGeminiAnswer(
+                    result
+                );
+
+
+            mergedReferences.push(
+                ...parseReferenceMergeJSON(
+                    answer
+                )
+            );
+
+        }
+
+        // =================================================
+        // OpenAI / OpenRouter / Groq
+        // =================================================
+
+        else {
+
+            const endpoint =
+                provider === "openai"
+
+                    ? "https://api.openai.com/v1/chat/completions"
+
+                    : provider === "groq"
+
+                        ? "https://api.groq.com/openai/v1/chat/completions"
+
+                        : "https://openrouter.ai/api/v1/chat/completions";
+
+
+            const headers = {
+
+                "Content-Type":
+                    "application/json",
+
+                "Authorization":
+                    "Bearer " + key
+
+            };
+
+
+            if (
+                provider ===
+                "openrouter"
+            ) {
+
+                headers[
+                    "HTTP-Referer"
+                ] =
+                    window.location.href;
+
+                headers[
+                    "X-Title"
+                ] =
+                    "Research Tools";
+
+            }
+
+
+            const response =
+                await fetch(
+                    endpoint,
+                    {
+
+                        method: "POST",
+
+                        headers: headers,
+
+                        body: JSON.stringify({
+
+                            model:
+                                model,
+
+                            messages: [
+
+                                {
+                                    role:
+                                        "system",
+
+                                    content:
+                                        systemPrompt
+                                },
+
+                                {
+                                    role:
+                                        "user",
+
+                                    content:
+                                        userPrompt
+                                }
+
+                            ],
+
+                            temperature:
+                                0.1,
+
+                            max_tokens:
+                                provider ===
+                                "groq"
+                                    ? 7000
+                                    : 10000
+
+                        })
+
+                    }
+                );
+
+
+            result =
+                await readJSON(
+                    response
+                );
+
+
+            if (
+                !response.ok
+            ) {
+
+                throw new Error(
+                    getAPIError(
+                        result,
+                        "فشل تحليل دمج المراجع."
+                    )
+                );
+
+            }
+
+
+            const answer =
+                extractOpenAIStyleAnswer(
+                    result,
+                    provider
+                );
+
+
+            mergedReferences.push(
+                ...parseReferenceMergeJSON(
+                    answer
+                )
+            );
+
+        }
+
+    }
+
+
+    return mergedReferences;
+
+}
+
+// =====================================================
+// PARSE REFERENCE MERGE JSON
+// =====================================================
+
+function parseReferenceMergeJSON(
+    text
+) {
+
+    let raw =
+        String(
+            text || ""
+        ).trim();
+
+
+    if (!raw) {
+        return [];
+    }
+
+
+    raw =
+        raw.replace(
+            /^```(?:json)?\s*/i,
+            ""
+        );
+
+
+    raw =
+        raw.replace(
+            /\s*```$/i,
+            ""
+        );
+
+
+    try {
+
+        const parsed =
+            JSON.parse(
+                raw
+            );
+
+
+        if (
+            !parsed ||
+            !Array.isArray(
+                parsed.references
+            )
+        ) {
+
+            throw new Error(
+                "صيغة دمج المراجع غير صحيحة."
+            );
+
+        }
+
+
+        return parsed.references;
+
+    }
+    catch (
+        error
+    ) {
+
+        console.error(
+            "نتيجة دمج المراجع غير صالحة:",
+            text
+        );
+
+
+        throw new Error(
+            "أعاد الذكاء الاصطناعي نتيجة غير منظمة أثناء توحيد المراجع."
+        );
+
+    }
+
+}
+// =====================================================
+// Ask AI Diagnostics
+// =====================================================
+
+window.testAskAI =
+    async function (
+        text
+    ) {
+
+        try {
+
+            const answer =
+                await askAI(
+                    text
+                );
+
+
+            console.log(
+                "إجابة AI:",
+                answer
+            );
+
+
+            return answer;
+
+        }
+        catch (error) {
+
+            console.error(
+                "فشل askAI:",
+                error
+            );
+
+
+            return null;
+
+        }
+
+    };
+    
+// =====================================================
+// Research Tools
+// PART 7
+// Streaming Providers
+// Groq + Gemini + OpenRouter + OpenAI
+// =====================================================
+
+
+// =====================================================
+// Build Streaming History
+// بناء تاريخ المحادثة بدون تكرار السؤال الحالي
+// =====================================================
+
+function buildStreamingHistory(
+    documentContext
+) {
+
+    const messages = [];
+
+    const historyLimit =
+        documentContext && documentContext.found
+            ? 2
+            : 4;
+
+    if (
+        !currentChat ||
+        !Array.isArray(currentChat.messages)
+    ) {
+        return messages;
+    }
+
+    // الرسالة الحالية أضيفت قبل بناء الطلب؛ لا تُكرر.
+    const previousMessages = currentChat.messages.slice(0, -1);
+
+    // احتفظ بآخر الرسائل الحوارية، مع إبقاء جميع رسائل المكتبة
+    // السابقة في السجل؛ فهي مصدر السياق البحثي الأصلي.
+    const ordinaryIndexes = [];
+    previousMessages.forEach(function (msg, index) {
+        if (msg && msg.type !== "library" && msg.text) {
+            ordinaryIndexes.push(index);
+        }
+    });
+
+    const selectedIndexes = new Set(
+        ordinaryIndexes.slice(-historyLimit)
+    );
+
+    previousMessages.forEach(function (msg, index) {
+        if (msg && msg.type === "library") {
+            selectedIndexes.add(index);
+        }
+    });
+
+    // سقف موحد يمنع تضخم الطلب عند وجود عمليات بحث متعددة.
+    let libraryContextBudget = 24000;
+
+    previousMessages.forEach(function (msg, index) {
+        if (!msg || !msg.text || !selectedIndexes.has(index)) {
+            return;
+        }
+
+        // تمرير نتائج المكتبة الأصلية، لا النص المختصر المعروض فقط.
+        if (msg.type === "library") {
+            const results = Array.isArray(msg.libraryResults)
+                ? msg.libraryResults
+                : [];
+
+            const parts = [
+                "سياق نتائج بحث سابق في المكتبة",
+                "استعلام البحث: " + String(msg.libraryQuery || "غير محفوظ"),
+                "المكتبة/المزود: " + String(msg.libraryProvider || "غير محدد"),
+                "عدد النتائج المحفوظة: " + String(results.length),
+                "تعامل مع هذه البيانات بوصفها نتائج فعلية من البحث السابق، ولا تستبدلها بنتائج متخيلة."
+            ];
+
+            let remainingChars = Math.min(24000, libraryContextBudget);
+
+            results.forEach(function (item, resultIndex) {
+                if (!item || remainingChars <= 0) {
+                    return;
+                }
+
+                const fields = [];
+                [
+                    ["العنوان", "title"],
+                    ["الكتاب", "book"],
+                    ["المؤلف", "author"],
+                    ["المصدر", "source"],
+                    ["المجلد", "volume"],
+                    ["الجزء", "part"],
+                    ["الصفحة", "page"],
+                    ["الفصل", "chapter"]
+                ].forEach(function (field) {
+                    const value = item[field[1]];
+                    if (value !== undefined && value !== null && String(value).trim()) {
+                        fields.push(field[0] + ": " + String(value));
+                    }
+                });
+
+                let excerpt = String(
+                    item.text || item.snippet || item.content || ""
+                ).trim();
+
+                if (excerpt.length > 650) {
+                    excerpt = excerpt.substring(0, 650) + "…";
+                }
+
+                const record = [
+                    "النتيجة " + String(resultIndex + 1),
+                    fields.join(" | "),
+                    excerpt
+                ].filter(Boolean).join("\n");
+
+                const block = "\n\n" + record;
+                if (block.length > remainingChars) {
+                    parts.push(block.substring(0, remainingChars));
+                    remainingChars = 0;
+                } else {
+                    parts.push(block);
+                    remainingChars -= block.length;
+                }
+            });
+
+            if (!results.length) {
+                parts.push(String(msg.text).substring(0, 1200));
+            }
+
+            messages.push({
+                role: "assistant",
+                content: parts.join("\n")
+            });
+
+            libraryContextBudget = Math.max(
+                0,
+                libraryContextBudget - (Math.min(24000, libraryContextBudget) - remainingChars)
+            );
+
+            return;
+        }
+
+        let messageText = String(msg.text).trim();
+        const maxHistoryChars =
+            documentContext && documentContext.found ? 1000 : 1500;
+
+        if (messageText.length > maxHistoryChars) {
+            messageText = messageText.substring(0, maxHistoryChars) + "…";
+        }
+
+        messages.push({
+            role: msg.role === "ai" ? "assistant" : "user",
+            content: messageText
+        });
+    });
+
+    return messages;
+}
+
+
+function searchSavedReferences(
+    query,
+    scope
+) {
+
+    const normalizeArabic =
+        function (
+            value
+        ) {
+
+            return String(
+                value ||
+                ""
+            )
+                .toLowerCase()
+                .replace(
+                    /[\u064B-\u065F\u0670]/g,
+                    ""
+                )
+                .replace(
+                    /[إأآٱ]/g,
+                    "ا"
+                )
+                .replace(
+                    /ى/g,
+                    "ي"
+                )
+                .replace(
+                    /ؤ/g,
+                    "و"
+                )
+                .replace(
+                    /ئ/g,
+                    "ي"
+                )
+                .replace(
+                    /ة/g,
+                    "ه"
+                )
+                .replace(
+                    /ـ/g,
+                    ""
+                )
+                .trim();
+
+        };
+
+
+    const searchText =
+        normalizeArabic(
+            query
+        );
+
+
+    const genericReferenceQuestion =
+        /^(ما|ما هي|ماهو|ما هو|اذكر|اعرض|اعطني|بين|وضح|كم|عدد|من|هل|ما الكتب|ما المراجع|ما المؤلفين|ما المصادر|المراجع|الكتب|المؤلفون)\b/i
+            .test(
+                searchText
+            );
+
+
+    const allReferenceRecords =
+        [];
+
+
+    if (
+        !Array.isArray(
+            projects
+        )
+    ) {
+
+        return {
+
+            found:
+                false,
+
+            results:
+                [],
+
+            total:
+                0,
+
+            text:
+                ""
+
+        };
+
+    }
+
+
+    projects.forEach(
+        function (
+            project
+        ) {
+
+            if (
+                !project ||
+                !Array.isArray(
+                    project.references
+                )
+            ) {
+
+                return;
+
+            }
+
+
+            project.references.forEach(
+                function (
+                    reference,
+                    index
+                ) {
+
+                    if (
+                        !reference ||
+                        typeof reference !==
+                            "object"
+                    ) {
+
+                        return;
+
+                    }
+
+
+                    const referenceId =
+                        reference.id !==
+                            undefined &&
+                        reference.id !==
+                            null
+                            ? String(
+                                reference.id
+                            )
+                            : String(
+                                index
+                            );
+
+
+                    const projectId =
+                        project.id !==
+                            undefined &&
+                        project.id !==
+                            null
+                            ? String(
+                                project.id
+                            )
+                            : "";
+
+
+                    // ==========================================
+                    // المرجع المحدد
+                    // ==========================================
+
+                    if (
+                        scope &&
+                        scope.scope ===
+                            "specific" &&
+                        scope.type ===
+                            "reference"
+                    ) {
+
+                        if (
+                            String(
+                                scope.projectId ??
+                                scope.id ??
+                                ""
+                            ) !==
+                                projectId
+                        ) {
+
+                            return;
+
+                        }
+
+                    }
+
+
+                    const searchableParts =
+                        [
+
+                            reference.author,
+
+                            reference.title,
+
+                            reference.publisher,
+
+                            reference.city,
+
+                            reference.year,
+
+                            reference.volume,
+
+                            reference.page,
+
+                            reference.pageRange,
+
+                            reference.edition,
+
+                            reference.editor,
+
+                            reference.notes
+
+                        ];
+
+
+                    if (
+                        Array.isArray(
+                            reference.variants
+                        )
+                    ) {
+
+                        reference.variants.forEach(
+                            function (
+                                value
+                            ) {
+
+                                searchableParts.push(
+                                    value
+                                );
+
+                            }
+                        );
+
+                    }
+
+
+                    const searchableText =
+                        normalizeArabic(
+                            searchableParts
+                                .filter(
+                                    function (
+                                        value
+                                    ) {
+
+                                        return (
+                                            value !==
+                                                undefined &&
+                                            value !==
+                                                null &&
+                                            String(
+                                                value
+                                            ).trim() !==
+                                                ""
+                                        );
+
+                                    }
+                                )
+                                .join(
+                                    " "
+                                )
+                        );
+
+
+                    let score =
+                        0;
+
+
+                    // ==========================================
+                    // المرجع المحدد:
+                    // لا يحتاج أي تطابق نصي
+                    // ==========================================
+
+                    if (
+                        scope &&
+                        scope.scope ===
+                            "specific"
+                    ) {
+
+                        score =
+                            100000;
+
+                    }
+
+
+                    // ==========================================
+                    // جميع المراجع
+                    // الأسئلة العامة تعرض المراجع
+                    // ==========================================
+
+                    else if (
+                        !searchText ||
+                        genericReferenceQuestion
+                    ) {
+
+                        score =
+                            1;
+
+                    }
+
+
+                    // ==========================================
+                    // البحث النصي الحقيقي
+                    // ==========================================
+
+                    else {
+
+                        const queryTerms =
+                            searchText
+                                .split(
+                                    /\s+/
+                                )
+                                .filter(
+                                    Boolean
+                                );
+
+
+                        queryTerms.forEach(
+                            function (
+                                term
+                            ) {
+
+                                if (
+                                    searchableText.includes(
+                                        term
+                                    )
+                                ) {
+
+                                    score +=
+                                        2;
+
+                                }
+
+
+                                const title =
+                                    normalizeArabic(
+                                        reference.title
+                                    );
+
+
+                                const author =
+                                    normalizeArabic(
+                                        reference.author
+                                    );
+
+
+                                if (
+                                    title.includes(
+                                        term
+                                    )
+                                ) {
+
+                                    score +=
+                                        10;
+
+                                }
+
+
+                                if (
+                                    author.includes(
+                                        term
+                                    )
+                                ) {
+
+                                    score +=
+                                        8;
+
+                                }
+
+                            }
+                        );
+
+                    }
+
+
+                    if (
+                        score <=
+                            0
+                    ) {
+
+                        return;
+
+                    }
+
+
+                    allReferenceRecords.push(
+                        {
+
+                            ...reference,
+
+                            _researchReferenceId:
+                                referenceId,
+
+                            _researchProjectId:
+                                projectId,
+
+                            _researchProjectName:
+                                project.name ||
+                                "مشروع غير مسمى",
+
+                            _researchScore:
+                                score
+
+                        }
+                    );
+
+                }
+            );
+
+        }
+    );
+
+
+    allReferenceRecords.sort(
+        function (
+            a,
+            b
+        ) {
+
+            return (
+                Number(
+                    b._researchScore ||
+                    0
+                ) -
+                Number(
+                    a._researchScore ||
+                    0
+                )
+            );
+
+        }
+    );
+
+
+    const totalReferenceCount =
+        projects.reduce(
+            function (
+                total,
+                project
+            ) {
+
+                return (
+                    total +
+                    (
+                        project &&
+                        Array.isArray(
+                            project.references
+                        )
+                            ? project.references.length
+                            : 0
+                    )
+                );
+
+            },
+            0
+        );
+
+    const MAX_REFERENCE_RESULTS = 300;
+
+    const results =
+        allReferenceRecords.slice(
+            0,
+            MAX_REFERENCE_RESULTS
+        );
+
+
+    const formatValue =
+        function (
+            value
+        ) {
+
+            if (
+                value ===
+                    undefined ||
+                value ===
+                    null
+            ) {
+
+                return "";
+
+            }
+
+
+            const result =
+                String(
+                    value
+                ).trim();
+
+
+            return result;
+
+        };
+
+
+    const textParts =
+        results.map(
+            function (
+                reference,
+                index
+            ) {
+
+                const author =
+                    formatValue(
+                        reference.author
+                    );
+
+
+                const title =
+                    formatValue(
+                        reference.title
+                    );
+
+
+                const publisher =
+                    formatValue(
+                        reference.publisher
+                    );
+
+
+                const city =
+                    formatValue(
+                        reference.city
+                    );
+
+
+                const year =
+                    formatValue(
+                        reference.year
+                    );
+
+
+                const edition =
+                    formatValue(
+                        reference.edition
+                    );
+
+
+                const volume =
+                    formatValue(
+                        reference.volume
+                    );
+
+
+                const page =
+                    formatValue(
+                        reference.pageRange ||
+                        reference.page
+                    );
+
+
+                const occurrencesCount =
+                    Array.isArray(
+                        reference.occurrences
+                    )
+                        ? reference.occurrences.length
+                        : 0;
+
+
+                return [
+
+                    "=== المرجع " +
+                        String(
+                            index +
+                            1
+                        ) +
+                        " ===",
+
+                    "المشروع: " +
+                        reference._researchProjectName,
+
+                    "المؤلف: " +
+                        (
+                            author ||
+                            "غير محدد"
+                        ),
+
+                    "العنوان: " +
+                        (
+                            title ||
+                            "غير محدد"
+                        ),
+
+                    "الناشر: " +
+                        (
+                            publisher ||
+                            "غير محدد"
+                        ),
+
+                    "المدينة: " +
+                        (
+                            city ||
+                            "غير محددة"
+                        ),
+
+                    "السنة: " +
+                        (
+                            year ||
+                            "غير محددة"
+                        ),
+
+                    "الطبعة: " +
+                        (
+                            edition ||
+                            "غير محددة"
+                        ),
+
+                    "الجزء: " +
+                        (
+                            volume ||
+                            "غير محدد"
+                        ),
+
+                    "الصفحة: " +
+                        (
+                            page ||
+                            "غير محددة"
+                        ),
+
+                    "عدد مواضع الاستخدام المحفوظة: " +
+                        String(
+                            occurrencesCount
+                        )
+
+                ].join(
+                    "\n"
+                );
+
+            }
+        );
+
+
+    return {
+
+        found:
+            results.length >
+            0,
+
+        results:
+            results,
+
+        total:
+            results.length,
+
+        totalReferenceCount:
+            totalReferenceCount,
+
+        text:
+            textParts.join(
+                "\n\n"
+            )
+
+    };
+
+}
+
+// =====================================================
+// =====================================================
+// Research Memory Context
+// استرجاع النصوص الأصلية من عمليات البحث السابقة
+// =====================================================
+
+async function buildResearchMemoryContext(query) {
+
+    if (
+        !window.ResearchMemory ||
+        !currentChat ||
+        currentChat.id === undefined
+    ) {
+        return "";
+    }
+
+    const scope =
+        currentChat.projectId
+            ? {
+                type: "project",
+                id: currentChat.projectId
+            }
+            : {
+                type: "chat",
+                id: currentChat.id
+            };
+
+    try {
+
+        const results =
+            await window.ResearchMemory.search(
+                scope,
+                query,
+                8
+            );
+
+        if (!Array.isArray(results) || !results.length) {
+            return "";
+        }
+
+        const sections = [];
+        let totalChars = 0;
+        const maxChars = 12000;
+
+        results.forEach(function (result, index) {
+
+            if (totalChars >= maxChars) return;
+
+            const sourceText =
+                String(result.text || "").trim();
+
+            if (!sourceText) return;
+
+            const excerpt =
+                sourceText.slice(
+                    0,
+                    Math.min(
+                        sourceText.length,
+                        maxChars - totalChars
+                    )
+                );
+
+            const metadata = [
+                "المصدر: " + String(result.source || "غير محدد"),
+                "الكتاب: " + String(result.title || "غير محدد"),
+                "المؤلف: " + String(result.author || "غير محدد"),
+                result.part ? "الجزء: " + String(result.part) : "",
+                result.page ? "الصفحة: " + String(result.page) : "",
+                result.sectionTitle ? "الموضع: " + String(result.sectionTitle) : ""
+            ].filter(Boolean).join(" | ");
+
+            sections.push(
+                "[نتيجة محفوظة " + (index + 1) + "]\n" +
+                metadata + "\n" +
+                excerpt
+            );
+
+            totalChars += excerpt.length;
+        });
+
+        if (!sections.length) return "";
+
+        return [
+            "=== الذاكرة البحثية المسترجعة من عمليات سابقة ===",
+            "هذه نصوص أصلية محفوظة من نتائج بحث المستخدم السابقة، وليست استنتاجات مولدة.",
+            "استفد منها عند اتصالها بالسؤال، وميّز بين النص المنقول وشرحك التحليلي.",
+            "لا تخترع بيانات كتاب أو مؤلف أو جزء أو صفحة غير ظاهرة في بيانات النتيجة.",
+            "إذا لم تكن النتائج كافية أو وثيقة الصلة، فلا تفرض استخدامها.",
+            "",
+            sections.join("\n\n")
+        ].join("\n");
+
+    }
+    catch (error) {
+
+        console.warn(
+            "[ResearchMemory] تعذر استرجاع الذاكرة البحثية:",
+            error
+        );
+
+        return "";
+
+    }
+
+}
+
+
+// =====================================================
+// Research Knowledge Mapper
+// بناء خريطة معرفية من نتائج المكتبات المحفوظة
+// =====================================================
+
+async function buildResearchKnowledgeMap(scope, query, searchId) {
+
+    if (
+        !window.ResearchMemory ||
+        typeof streamAI !== "function"
+    ) {
+        return { status: "unavailable", batches: 0 };
+    }
+
+    const scopeId =
+        window.ResearchMemory.makeScopeId(scope);
+
+    const allResults =
+        await window.ResearchMemory.getResults(scopeId);
+
+    const pendingResults =
+        allResults.filter(function (item) {
+            return (
+                item &&
+                item.metadata &&
+                String(item.metadata.searchId || "") === String(searchId)
+            );
+        });
+
+    if (!pendingResults.length) {
+        return { status: "empty", batches: 0 };
+    }
+
+    const validIds = new Set(
+        pendingResults.map(function (item) {
+            return item.id;
+        })
+    );
+
+    const batchSize = 6;
+    let completedBatches = 0;
+    let failedBatches = 0;
+
+    for (
+        let offset = 0;
+        offset < pendingResults.length;
+        offset += batchSize
+    ) {
+
+        const batch =
+            pendingResults.slice(
+                offset,
+                offset + batchSize
+            );
+
+        const evidence = batch.map(function (item, index) {
+
+            return {
+                id: item.id,
+                source: item.source,
+                title: item.title,
+                author: item.author,
+                part: item.part,
+                page: item.page,
+                section: item.sectionTitle,
+                text: String(item.text || "").slice(0, 1800)
+            };
+
+        });
+
+        const prompt = [
+            "أنت محلل معرفي لمادة بحثية عربية. استخرج خريطة مفاهيم وعلاقات من الشواهد المرفقة فقط.",
+            "أعد JSON صالحًا فقط دون Markdown أو مقدمات، وفق البنية:",
+            '{"version":1,"summary":"...","nodes":[{"key":"معرف-ثابت-قصير","label":"المفهوم","description":"وصف موجز مستند إلى الشواهد","type":"concept","aliases":[],"resultIds":["معرف نتيجة"]}],"edges":[{"from":"معرف عقدة","to":"معرف عقدة","relation":"نوع العلاقة","evidenceResultIds":["معرف نتيجة"]}]}',
+            "قواعد ملزمة:",
+            "1) لا تستخرج مفهومًا أو علاقة لا يسندها نص النتائج.",
+            "2) اربط كل عقدة بمعرف نتيجة واحد على الأقل من المعرفات المعطاة حرفيًا.",
+            "3) اربط كل علاقة بمعرف شاهد واحد على الأقل.",
+            "4) استخدم مفاتيح قصيرة ثابتة بالعربية أو الإنجليزية، ولا تجعلها عناوين مطولة.",
+            "5) لا تخلط بين نص المصدر وتفسيرك؛ الوصف تلخيص تحليلي لا اقتباس.",
+            "6) لا تنشئ علاقة بين عقدتين إلا إذا كان النص يسندها.",
+            "7) إذا لم تتوافر مادة كافية، أعد عقدًا قليلة أو مصفوفتين فارغتين.",
+            "8) لا تخترع بيانات bibliographic أو صفحات.",
+            "سؤال البحث الأصلي: " + String(query || ""),
+            "الشواهد:",
+            JSON.stringify(evidence)
+        ].join("\n\n");
+
+        try {
+
+            const responseText =
+                await streamAI(
+                    prompt,
+                    function () {}
+                );
+
+            const cleaned =
+                String(responseText || "")
+                    .replace(/^\s*\x60{3}(?:json)?/i, "")
+                    .replace(/\x60{3}\s*$/i, "")
+                    .trim();
+
+            const firstBrace = cleaned.indexOf("{");
+            const lastBrace = cleaned.lastIndexOf("}");
+
+            if (
+                firstBrace < 0 ||
+                lastBrace <= firstBrace
+            ) {
+                throw new Error("لم يُرجع النموذج كائن JSON صالحًا.");
+            }
+
+            const parsed =
+                JSON.parse(
+                    cleaned.slice(firstBrace, lastBrace + 1)
+                );
+
+            const allowedNodes = new Set();
+            const nodes = (
+                Array.isArray(parsed.nodes)
+                    ? parsed.nodes
+                    : []
+            ).map(function (node) {
+
+                const refs = Array.isArray(node.resultIds)
+                    ? node.resultIds.filter(function (id) {
+                        return validIds.has(String(id));
+                    }).map(String)
+                    : [];
+
+                const key = String(node.key || "").trim();
+
+                if (!key || !refs.length) return null;
+
+                allowedNodes.add(key);
+
+                return {
+                    key: key,
+                    label: String(node.label || key).slice(0, 180),
+                    description: String(node.description || "").slice(0, 900),
+                    type: String(node.type || "concept").slice(0, 40),
+                    aliases: Array.isArray(node.aliases)
+                        ? node.aliases.slice(0, 12).map(function (value) {
+                            return String(value).slice(0, 100);
+                        })
+                        : [],
+                    resultIds: refs
+                };
+
+            }).filter(Boolean);
+
+            const edges = (
+                Array.isArray(parsed.edges)
+                    ? parsed.edges
+                    : []
+            ).map(function (edge) {
+
+                const from = String(edge.from || "").trim();
+                const to = String(edge.to || "").trim();
+                const refs = Array.isArray(edge.evidenceResultIds)
+                    ? edge.evidenceResultIds.filter(function (id) {
+                        return validIds.has(String(id));
+                    }).map(String)
+                    : [];
+
+                if (
+                    !from ||
+                    !to ||
+                    from === to ||
+                    !allowedNodes.has(from) ||
+                    !allowedNodes.has(to) ||
+                    !refs.length
+                ) {
+                    return null;
+                }
+
+                return {
+                    from: from,
+                    to: to,
+                    relation: String(edge.relation || "").slice(0, 160),
+                    evidenceResultIds: refs
+                };
+
+            }).filter(function (edge) {
+                return edge && edge.relation;
+            });
+
+            if (nodes.length || edges.length) {
+
+                await window.ResearchMemory.saveKnowledgeMap(
+                    scopeId,
+                    {
+                        version: 1,
+                        summary: String(parsed.summary || "").slice(0, 1800),
+                        nodes: nodes,
+                        edges: edges
+                    },
+                    "partial"
+                );
+
+            }
+
+            completedBatches += 1;
+
+        }
+        catch (error) {
+
+            failedBatches += 1;
+
+            console.warn(
+                "[ResearchMemory] تعذر تحليل دفعة معرفية:",
+                offset / batchSize + 1,
+                error
+            );
+
+        }
+
+    }
+
+    const finalStatus =
+        failedBatches === 0
+            ? "ready"
+            : completedBatches > 0
+                ? "partial"
+                : "failed";
+
+    try {
+
+        await window.ResearchMemory.saveKnowledgeMap(
+            scopeId,
+            {
+                version: 1,
+                summary: "خريطة معرفية محدثة من نتائج البحث المحفوظة.",
+                nodes: [],
+                edges: []
+            },
+            finalStatus
+        );
+
+    }
+    catch (statusError) {
+
+        console.warn(
+            "[ResearchMemory] تعذر تحديث حالة الخريطة:",
+            statusError
+        );
+
+    }
+
+    return {
+        status: finalStatus,
+        batches: completedBatches,
+        failedBatches: failedBatches,
+        results: pendingResults.length
+    };
+
+}
+
+
+// Build Streaming Context
+//
+// المسؤول عن:
+// 1) استدعاء محرك الاسترجاع.
+// 2) تجهيز تاريخ المحادثة.
+// 3) تجهيز السؤال + المادة المستخرجة.
+// 4) تعريف الإحالات المتاحة فعليًا للذكاء الاصطناعي.
+// 5) منع اختراع إحالات غير موجودة.
+//
+// جميع مزودي الذكاء الاصطناعي يعتمدون على هذه الدالة.
+// =====================================================
+
+// =====================================================
+// Build Streaming Context
+//
+// إذا كان هناك مستند نشط:
+//     → يستخرج سياق المستند
+//     → يرسل المادة إلى الذكاء الاصطناعي
+//
+// إذا لم يوجد مستند نشط:
+//     → تبقى الدردشة عامة
+//     → لا يتم فرض أي سياق مستندي
+// =====================================================
+
+async function buildStreamingContext(
+    text
+) {
+
+    // طلبات تحرير نص Word تمر عبر مزود الذكاء الاصطناعي الحالي،
+    // مع تجاوز الاسترجاع البحثي حتى لا يختلط النص المراد تحريره بسياق البحث.
+    const revisionRequest = window.__documentRevisionRequest;
+    if (revisionRequest && revisionRequest.systemPrompt && revisionRequest.userPrompt) {
+        currentCitationSources = [];
+        const history = [];
+        if (currentChat && Array.isArray(currentChat.messages)) {
+            currentChat.messages.slice(0, -1).filter(function (message) {
+                return message && message.type !== "library" && message.text;
+            }).slice(-2).forEach(function (message) {
+                history.push({
+                    role: message.role === "ai" ? "assistant" : "user",
+                    content: String(message.text).slice(0, 1200)
+                });
+            });
+        }
+        return {
+            documentContext: null,
+            messages: [
+                { role: "system", content: revisionRequest.systemPrompt },
+                ...history,
+                { role: "user", content: revisionRequest.userPrompt }
+            ],
+            userContent: revisionRequest.userPrompt
+        };
+    }
+
+    // =====================================================
+    // تحديد نطاق البحث
+    //
+    // null = محادثة عامة
+    // object = محادثة ذات سياق بحثي
+    // =====================================================
+
+    const scope =
+        (
+            researchScope &&
+            typeof researchScope === "object"
+        )
+            ? researchScope
+            : null;
+
+
+    // =====================================================
+    // المحادثة العامة
+    //
+    // لا تستخدم:
+    // - currentDocument
     // - Orama
     // - documentContext
     // - أي مادة مستخرجة من المستندات
@@ -27796,15 +37092,13 @@ async function sendMessage() {
 
     // Default agent route for supported providers, with host-approved edits.
     const agentSettings = getActiveAISettings();
-    if (["gemini", "duckai", "openai", "groq", "openrouter"].includes(agentSettings.provider) && !researchScope) {
+    if (["gemini", "duckai"].includes(agentSettings.provider) && !researchScope) {
         const agentChat = currentChat;
         const agentDocument = currentDocument;
         const agentProject = currentProject;
         const activeAgent = () => currentChat === agentChat && currentDocument === agentDocument && currentProject === agentProject;
         currentCitationSources = [];
         const answer = await runAgentChat({
-            wordTools: window.ChatGPTWordTools,
-            wordWorkspace: window.ChatGPTWordWorkspace,
             request: text,
             messages: agentChat.messages.slice(),
             chatId: agentChat.id,
