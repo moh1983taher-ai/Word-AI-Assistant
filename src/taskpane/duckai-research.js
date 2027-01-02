@@ -1,7 +1,7 @@
 "use strict";
 const {createProviderAdapter}=require("./provider-adapter");
 const {namedBook,compact,archiveId}=require("./book-research");
-const {planSurvey,survey,explicitBookSearch}=require("./research-survey");
+const {planResearch,survey}=require("./research-survey");
 const {session,resumeRequest}=require("./archive-progress");
 const endpoint="http://127.0.0.1:18080/v1/chat/completions";
 const reader="http://127.0.0.1:18081/";
@@ -36,24 +36,6 @@ function validLookup(name,args,entries){
     const key=keys[0];
     const marker=JSON.stringify(key)+":"+JSON.stringify(args[key]);
     return entries.some(entry=>entry.text.split(marker).slice(1).some(rest=>/^[,}]/.test(rest)));
-}
-
-function searchPlan(request,raw,approved){
-    let plan={};
-    try{if(!approved) plan=JSON.parse(raw)||{};}catch{/* Older models return a phrase. */}
-    const named=request.match(/(?:^|\s)(?:في |من |كتاب )?(?:كتاب )?[«"]?(ال[\u0621-\u064a]+)[»"]?\s+ل(ل[\u0621-\u064a]+)(?=\s|[،؟.?!]|$)/);
-    const quoted=request.match(/[«“"]([^»”"]+)[»”"]/);
-    const literal=value=>typeof value==="string" && value.trim() && request.includes(value.trim())?value.trim():"";
-    const title=request.match(/(?:كتاب|في)\s+[«"]([^»"]{1,160})[»"]/);
-    const book=literal(plan.book)||named?.[1]||title?.[1]||"";
-    const author=literal(plan.author)||(named?"ا"+named[2]:"");
-    let query=typeof plan.query==="string"?plan.query.trim():raw.trim();
-    if(approved || query===request || !query || query.startsWith("{")){
-        query=quoted?.[1]!==book && quoted?quoted[1]:request;
-        if(named && query===request) query=request.replace(named[0]," ").replace(/^(?:ابحث|بحث|عن|في|عبارة|قاعدة|\s)+/u,"").trim()||request;
-    }
-    const difficulty=book||author?"hard":(["easy","medium","hard"].includes(plan.difficulty)?plan.difficulty:"medium");
-    return {book,author,query,difficulty};
 }
 
 function pageRecords(value,records=new Map()){
@@ -185,7 +167,7 @@ async function connect(server,send){
         if(t.name==="shamela_open_many" && properties.pages){
             properties.pages.items={type:"object",properties:{book_id:{type:"integer"},page_id:{type:"integer"},scope:{enum:["page","section"]}},required:["book_id","page_id"]};
         }
-        return {name:t.name,schema:{type:"object",properties,required:schema.required||[]}};
+        return {name:t.name,description:String(t.description||"").slice(0,160),schema:{type:"object",properties,required:schema.required||[]}};
     });
     return {server,catalog};
 }
@@ -269,27 +251,27 @@ async function research(messages,settings,servers,send=rpc){
         const saved=resume && chat && session(chat,request);
         if(saved?.finished)return {provider:"duckai",model:settings.model,toolCalls:[],
             answer:"اكتملت جولة البحث السابقة في "+saved.scope.book+". لا توجد طلبات معلقة في هذه الجولة."};
-        const deep=saved?.scope||await planSurvey(messages,decide,controller.signal,explicitBookSearch,searchPlan,settings.approvedQuery);
-        const progress=chat ? (saved||session(chat,request,deep)) : undefined;
-        if(resume&&!deep)throw Error("لم أجد بحثًا سابقًا في الأرشيف في هذه المحادثة.");
-
-        if(deep)return await survey({scope:deep,request,progress,servers:saved?servers.filter(s=>s.id==="internet_archive"):servers,connect,read,send,signal:controller.signal,decide,settings});
-        let query=request;
-        // Agent calls contain only the query already approved by the user.
-        const direct=explicitBookSearch(request);
-        if(!direct && !settings.approvedQuery){
-            const context=messages.slice(-4,-1).map(m=>String(m.text||"").slice(-800));
-            const plan=await decide({request:"أعد في text من نوع answer سلسلة JSON بمفاتيح query لعبارة البحث دون العنوان والمؤلف، book وauthor للكتاب والمؤلف المذكورين صراحة في السؤال الأخير فقط أو سلسلة فارغة، وdifficulty من easy أو medium أو hard.\n"+request,
-                context:{previous:context},signal:controller.signal});
-            if(plan.type!=="answer") throw new Error("تعذّر تحديد عبارة البحث.");
-            query=plan.text.trim();
-        }
-        const scope=direct || searchPlan(request,query,settings.approvedQuery);
-        const bookProgress=chat ? session(chat,request,scope) : undefined;
-        query=scope.query;
-        if(!query || query.length>1000) throw new Error("اكتب عبارة بحث أقصر.");
+        if(saved)servers=servers.filter(s=>s.id==="internet_archive");
+        const connectionsById=new Map(),tools={};
+        await Promise.all(servers.map(async server=>{
+            try{
+                const connection=await connect(server,send);
+                connectionsById.set(server.id,connection);
+                tools[server.id]=connection.catalog.map(t=>({name:t.name,description:t.description,args:Object.keys(t.schema.properties)}));
+            }catch(e){connectionsById.set(server.id,e);}
+        }));
+        const getConnection=server=>{
+            const c=connectionsById.get(server.id);
+            if(c instanceof Error)throw c;
+            return c;
+        };
+        if(!Object.keys(tools).length)throw Error([...connectionsById.values()].map(e=>e.message).join("\n"));
+        const scope=saved?.scope||await planResearch(messages,decide,controller.signal,settings,tools);
+        const bookProgress=chat ? (saved||session(chat,request,scope)) : undefined;
+        if(saved || scope.mode!=="lookup")return await survey({scope,request,progress:bookProgress,servers,connect:getConnection,read,send,signal:controller.signal,decide,settings,tools});
+        const query=scope.query;
         const results=await Promise.allSettled(servers.map(async server=>{
-            const connection=await connect(server,send);
+            const connection=getConnection(server);
             connection.query=query;
             const has=(name,k)=>connection.catalog.some(t=>t.name===name && (!k||Object.hasOwn(t.schema.properties,k)));
             if(scope.book && ((server.id==="aljam3" && has("list_books")) || server.id==="internet_archive")){
@@ -335,7 +317,7 @@ async function research(messages,settings,servers,send=rpc){
         for(let i=0;i<=limit;i++){
             let decision;
             try{
-                decision=await decide({request,context:{query,scope,feedback,task:"تحقق من مطابقة المصدر والنص. للجامع استخدم list_books ثم search مع book_id ثم get_page. للأرشيف استخدم ia_search_book إن توفر، واعتمد visual_text وvisual_page_number مع page_url فقط للتوثيق. لا تعتمد OCR أو رقم الصورة كصفحة مطبوعة. إن لم يكف الدليل فتابع البحث الآن بعبارة أقصر من السؤال أو صفحة نتائج أخرى. للشاملة استخدم shamela_find_scoped مع query وbook_names أو author_names ثم shamela_open_many مع pages تحوي book_id وpage_id من النتائج. اقرأ السياق عند الحاجة. لا تنسب النص إلى كتاب آخر. أجب مع روابط الصفحات عند كفاية الدليل أو نفاد الأدوات."},
+                decision=await decide({request:settings.originalRequest||request,context:{query,scope,feedback,task:"تحقق من مطابقة المصدر والنص. للجامع استخدم list_books ثم search مع book_id ثم get_page. للأرشيف استخدم ia_search_book إن توفر، واعتمد visual_text وvisual_page_number مع page_url فقط للتوثيق. لا تعتمد OCR أو رقم الصورة كصفحة مطبوعة. إن لم يكف الدليل فتابع البحث الآن بعبارة أقصر من السؤال أو صفحة نتائج أخرى. للشاملة استخدم shamela_find_scoped مع query وbook_names أو author_names ثم shamela_open_many مع pages تحوي book_id وpage_id من النتائج. اقرأ السياق عند الحاجة. لا تنسب النص إلى كتاب آخر. أجب مع روابط الصفحات عند كفاية الدليل أو نفاد الأدوات."},
                     transcript:evidenceWindow(entries),retryTranscript:n=>evidenceWindow(entries,n),
                     catalog:i<limit?catalog:[],signal:controller.signal});
             }catch(error){

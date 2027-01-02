@@ -24,6 +24,12 @@ function stub(calls,failed){
         }
     };
 }
+const plan=data=>({type:"answer",text:JSON.stringify({mode:"lookup",...data})});
+const reply=decision=>({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(decision)}}]})});
+const simple=plan({query:"العادة محكمة"});
+const book={query:"بناء القوي على الضعيف",book:"المبسوط",author:"السرخسي",variants:["القوي على الضعيف","بناء القوي"]};
+const bookPlan=plan(book),surveyPlan=plan({...book,mode:"survey"});
+const archivePlan=plan({...book,book:"الغاية",author:"السروجي",mode:"meaning"});
 function mockModel(t,decisions){
     t.mock.method(global,"fetch",async(url,options)=>{
         assert.equal(url,"http://127.0.0.1:18080/v1/chat/completions");
@@ -34,7 +40,7 @@ function mockModel(t,decisions){
 }
 test("three sources and page lookup using DuckAI without cloud keys",async t=>{
     const calls=[];
-    mockModel(t,[{type:"tool",name:"get_page",args:{file_id:42,page_number:3}},{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[simple,{type:"tool",name:"get_page",args:{file_id:42,page_number:3}},{type:"answer",text:"نتيجة"}]);
     const result=await research(messages,settings,servers,stub(calls));
     assert.equal(result.answer,"نتيجة");
     assert.deepEqual(calls.map(c=>c[0]),["search","shamela_find","ia_search_items","get_page"]);
@@ -43,7 +49,7 @@ test("three sources and page lookup using DuckAI without cloud keys",async t=>{
 });
 test("manual multi-source search preserves partial results",async t=>{
     const calls=[];
-    mockModel(t,[{type:"answer",text:"العادة"},{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[plan({query:"العادة"}),{type:"answer",text:"نتيجة"}]);
     const result=await research(messages,{...settings,approvedQuery:false},servers,stub(calls,"shamela"));
     assert.match(result.answer,/نتيجة.*الشاملة.*offline/s);
     assert.equal(calls[0][1].q,"العادة");
@@ -54,7 +60,7 @@ test("no model answer on total outage",async()=>{
 });
 test("a partial identifier cannot open another record",async t=>{
     const calls=[];
-    mockModel(t,[{type:"tool",name:"get_page",args:{file_id:4,page_number:3}}]);
+    mockModel(t,[simple,{type:"tool",name:"get_page",args:{file_id:4,page_number:3}}]);
     const result=await research(messages,settings,servers.slice(0,1),stub(calls));
     assert.equal(calls.length,1);
     assert.match(result.answer,/معرّف/);
@@ -75,19 +81,19 @@ function libraryStub(calls){
 const question=[{text:"ابحث عن «بناء القوي على الضعيف» في المبسوط للسرخسي"}];
 test("named book requires scoped follow-up before answering, even with approved query",async t=>{
     const calls=[];
-    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     await research(question,settings,[library],libraryStub(calls));
     assert.deepEqual(calls,[
         ["shamela_find",{keywords:["بناء القوي على الضعيف"],difficulty:"hard",book_queries:["المبسوط"],author_queries:["السرخسي"]}],
         ["shamela_find_scoped",{query:"بناء القوي على الضعيف",difficulty:"hard",book_names:["المبسوط"],author_names:["السرخسي"]}]
     ]);
-    const input=JSON.parse(global.fetch.mock.calls[0].arguments[1].body);
+    const input=JSON.parse(global.fetch.mock.calls.at(-1).arguments[1].body);
     assert.match(input.messages.at(-1).content,/س+بناء القوي على الضعيف/);
 });
 test("manual plan and batch open keep page pairs outside initial evidence",async t=>{
     const calls=[];
     const pages=[{book_id:5423,page_id:250},{book_id:5423,page_id:217}];
-    mockModel(t,[{type:"answer",text:JSON.stringify({book:"المبسوط",author:"السرخسي",query:"بناء القوي على الضعيف"})},
+    mockModel(t,[bookPlan,
         {type:"tool",name:"shamela_open_many",args:{pages,context:1}},{type:"answer",text:"نتيجة"}]);
     await research(question,{...settings,approvedQuery:false},[library],libraryStub(calls));
     assert.deepEqual(calls[2],["shamela_open_many",{pages,context:1}]);
@@ -95,7 +101,7 @@ test("manual plan and batch open keep page pairs outside initial evidence",async
 test("reject page from a different book and unapproved follow-up text",async t=>{
     for(const [name,args] of [["shamela_open",{book_id:5423,page_id:231}],["shamela_find_scoped",{query:"بيانات خارج السؤال"}]]){
         const calls=[];
-        mockModel(t,[{type:"tool",name,args}]);
+        mockModel(t,[bookPlan,{type:"tool",name,args}]);
         await research(question,settings,[library],libraryStub(calls));
         assert.equal(calls.length,2);
         t.mock.restoreAll();
@@ -103,7 +109,7 @@ test("reject page from a different book and unapproved follow-up text",async t=>
 });
 test("repeat searches can page through both other sources without adding new text",async t=>{
     const calls=[];
-    mockModel(t,[{type:"tool",name:"search",args:{q:"العادة",page:2}},
+    mockModel(t,[simple,{type:"tool",name:"search",args:{q:"العادة",page:2}},
         {type:"tool",name:"ia_search_items",args:{query:"العادة",page:2}},
         {type:"answer",text:"نتيجة"}]);
     await research(messages,settings,[servers[0],servers[2]],stub(calls));
@@ -113,6 +119,7 @@ test("repeat searches can page through both other sources without adding new tex
 test("DuckAI 502 retries with smaller evidence without rerunning library calls",async t=>{
     const calls=[],sizes=[];
     t.mock.method(global,"fetch",async(_,options)=>{
+        if(!sizes.length && global.fetch.mock.calls.length===0)return reply(simple);
         const body=JSON.parse(options.body);
         sizes.push(body.messages.at(-1).content.length);
         if(sizes.length===1)return {ok:false,status:502};
@@ -129,14 +136,14 @@ test("DuckAI 502 retries with smaller evidence without rerunning library calls",
 });
 test("persistent gateway error retains only returned Shamela page links",async t=>{
     const calls=[];
-    t.mock.method(global,"fetch",async()=>({ok:false,status:502}));
+    t.mock.method(global,"fetch",async()=>global.fetch.mock.calls.length===0?reply(simple):({ok:false,status:502}));
     const send=stub(calls);
     const result=await research(messages,settings,[servers[1]],async(...args)=>{
         const response=await send(...args);
         return args[1]==="tools/call"?{structuredContent:{book_id:5423,page_id:250,
             citation:"https://shamela.ws/book/5423/250 https://shamela.ws/book/5423/251"}}:response;
     });
-    assert.equal(global.fetch.mock.calls.length,3);
+    assert.equal(global.fetch.mock.calls.length,4);
     assert.equal(calls.length,1);
     assert.match(result.answer,/502.*5423\/250/s);
     assert.doesNotMatch(result.answer,/5423\/251/);
@@ -147,10 +154,10 @@ test("DuckAI does not retry an invalid request",async t=>{
     assert.equal(global.fetch.mock.calls.length,1);
 });
 
-test("explicit Shamela book request skips planning and avoids duplicate broad evidence",async t=>{
+test("explicit Shamela book request uses planning and avoids duplicate broad evidence",async t=>{
     const calls=[];
     const send=libraryStub(calls);
-    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     const question="ابحث عن قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي";
     for(const prefix of ["الشاملة ",""]){
         await research([{text:prefix+question}],{...settings,approvedQuery:false},[library],send);
@@ -160,7 +167,7 @@ test("explicit Shamela book request skips planning and avoids duplicate broad ev
         assert.match(results[0].text,/بناء القوي على الضعيف/);
         assert.deepEqual(calls.at(-1)[1],{query:"بناء القوي على الضعيف",book_names:["المبسوط"],author_names:["السرخسي"],difficulty:"hard"});
         t.mock.restoreAll();
-        mockModel(t,[{type:"answer",text:"نتيجة"}]);
+        mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     }
 });
 
@@ -191,7 +198,7 @@ const records={
 };
 test("named search resolves author, opens Aljam3 page and searches Archive volumes",async t=>{
     const calls=[];
-    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     await research(bookRequest,{...settings,approvedQuery:false},bookServers,bookStub(calls,records));
     const args=Object.fromEntries(calls);
     assert.equal(args.search.book_id,9932);
@@ -200,13 +207,13 @@ test("named search resolves author, opens Aljam3 page and searches Archive volum
     assert.equal(args.ia_search_items.query,"المبسوط السرخسي");
     assert.equal(args.ia_search_book.identifier,"hanafi_07");
     assert.equal(args.ia_search_book.query,"بناء القوي على الضعيف");
-    const payload=global.fetch.mock.calls[0].arguments[1].body;
+    const payload=global.fetch.mock.calls.at(-1).arguments[1].body;
     assert.match(payload,/نص مصور/);
     assert.match(payload,/نص من الجامع/);
 });
 test("older reader falls back to actual DjVuTXT file and flags OCR",async t=>{
     const calls=[];
-    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     const data={...records,ia_search_book:null,ia_get_item:{files:[{name:"02_djvu.txt",format:"DjVuTXT"}]},ia_get_text:{text:"نص"}};
     const result=await research(bookRequest,settings,[bookServers[1]],bookStub(calls,data));
     assert.equal(calls.at(-1)[1].file,"02_djvu.txt");
@@ -216,7 +223,7 @@ test("older reader falls back to actual DjVuTXT file and flags OCR",async t=>{
 });
 test("do not select an identically titled book by the wrong author",async t=>{
     const calls=[];
-    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    mockModel(t,[bookPlan,{type:"answer",text:"نتيجة"}]);
     const result=await research(bookRequest,settings,[bookServers[0]],bookStub(calls,{list_books:{books:records.list_books.books.slice(0,1)}}));
     assert.equal(calls.length,1);
     assert.match(result.answer,/لم يتأكد/);
@@ -224,7 +231,7 @@ test("do not select an identically titled book by the wrong author",async t=>{
 
 const topic={role:"user",text:"الشاملة ابحث عن قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي"};
 const follow={role:"user",text:"جميل الآن اريد البحث عن صيغها الأخرى في كتاب المبسوط واظهر النص الذي وردت فيه"};
-const variantPlan={type:"answer",text:JSON.stringify({query:"صيغها الأخرى",variants:["لا يبنى القوي على الضعيف","بناء القوي على الضعيف","نص لا صلة له"]})};
+const variantPlan=plan({...book,mode:"variants",variants:["لا يبنى القوي على الضعيف"]});
 function surveyStub(log){
     return async(s,m,n,a)=>{
         if(m==="tools/list")return {tools:s.tools.map(name=>({name,inputSchema:{properties:Object.fromEntries(
@@ -242,7 +249,7 @@ function surveyStub(log){
 }
 test("survey follows user topic, retrieves next result set and opens unique pages before answering",async t=>{
     const log=[];
-    mockModel(t,[variantPlan,{type:"answer",text:"تحليل"}]);
+    mockModel(t,[variantPlan,plan({variants:[]}),{type:"answer",text:"تحليل"}]);
     const result=await research([topic,{role:"assistant",text:"ابحث في مصدر آخر"},{role:"user",text:"اريد استقصائها من كتاب المبسوط للسرخسي"},follow],
         {...settings,approvedQuery:false},[library],surveyStub(log));
     assert.deepEqual(log.map(c=>c[0]),["shamela_find","shamela_find_scoped","shamela_find_scoped","shamela_open_many"]);
@@ -258,7 +265,7 @@ test("survey follows user topic, retrieves next result set and opens unique page
 });
 test("approved survey never adds unapproved phrases or reopens read pages",async t=>{
     const log=[];
-    mockModel(t,[{type:"answer",text:"تحليل"}]);
+    mockModel(t,[plan({mode:"survey",query:"العادة محكمة",book:"الأشباه",author:"السيوطي",variants:["عبارة مرفوضة"]}),{type:"answer",text:"تحليل"}]);
     const result=await research([topic,{role:"user",text:"استقصِ «العادة محكمة» في كتاب الأشباه للسيوطي"}],settings,[library],async(s,m,n,a)=>{
         if(n==="shamela_find_scoped"){
             assert.equal(a.query,"العادة محكمة");
@@ -279,7 +286,7 @@ test("deep search preserves Aljam3 and visually verified Archive evidence across
         text:{content:"بناء القوي على الضعيف"}},
         ia_search_book:{matches:[{document:"01",pages:[{visual_text:"بناء القوي على الضعيف",visual_page_number:"218",
             page_url:"https://archive.org/details/hanafi_07/01/page/n217/mode/1up"}]}]}};
-    t.mock.method(global,"fetch",async()=>({ok:false,status:400}));
+    t.mock.method(global,"fetch",async()=>global.fetch.mock.calls.length===0?reply(surveyPlan):({ok:false,status:400}));
     const result=await research([{role:"user",text:"استقصِ «بناء القوي على الضعيف» في كتاب المبسوط للسرخسي"}],
         settings,bookServers,bookStub(log,data));
     assert.match(result.answer,/aljam3.com\/ar\/9932/);
@@ -288,7 +295,7 @@ test("deep search preserves Aljam3 and visually verified Archive evidence across
     assert.equal(result.answer.match(/23982\/125/g).length,1);
 });
 
-const archiveQuestion={role:"user",text:"أرشيف الإنترنت ابحث عن قاعدة بناء القوي على الضعيف او معناها في كتاب الغاية للسروجي"};
+const archiveQuestion={role:"user",text:"أرشيف الإنترنت ابحث عن قاعدة: بناء القوي على الضعيف أو ما في معناها في كتاب الغاية للسروجي"};
 function archiveStub(log,count){
     const files=Array.from({length:count},(_,i)=>({name:"part"+(i+1)+"_djvu.txt",format:"DjVuTXT"}));
     const data={ia_search_items:{items:[{identifier:"1_20200905_20200905_2102",title:"أحمد ابن إبراهيم السروجي الغاية شرح الهداية"}]},
@@ -303,7 +310,7 @@ function archiveStub(log,count){
 }
 test("Archive meaning search strips instructions, splits alternate queries and checks volume three",async t=>{
     const log=[];
-    mockModel(t,[variantPlan]);
+    mockModel(t,[archivePlan,plan({variants:[]})]);
     const result=await research([archiveQuestion],{model:"luna",chatId:"archive-a"},[bookServers[1]],archiveStub(log,3));
     const scans=log.filter(([n])=>n==="ia_search_book");
     assert.equal(scans[0][1].query,"بناء القوي على الضعيف");
@@ -314,7 +321,7 @@ test("Archive meaning search strips instructions, splits alternate queries and c
 });
 test("Archive continuation resumes pending volume in same chat without catalog lookup",async t=>{
     const log=[],send=archiveStub(log,25),opts={model:"luna",chatId:"archive-b"};
-    mockModel(t,[variantPlan]);
+    mockModel(t,[archivePlan,plan({variants:[]})]);
     const first=await research([archiveQuestion],opts,[bookServers[1]],send);
     assert.match(first.answer,/تابع/);
     const previous=log.filter(([n])=>n==="ia_get_text").length;
@@ -328,7 +335,7 @@ test("Archive continuation resumes pending volume in same chat without catalog l
 
 test("Arabic survey completes split pages, counts repeated occurrences and rejects embedded strings",async t=>{
     const log=[];
-    mockModel(t,[{type:"answer",text:"تحليل"},{type:"answer",text:"تحليل"}]);
+    mockModel(t,[surveyPlan,{type:"answer",text:"تحليل"},{type:"answer",text:"تحليل"}]);
     const text="وَبِنَاءُ القوي على الضعيف، فبناء القوي على الضعيف، ومبناء القوي على الضعيف، بناء القوي على الضعيفة.";
     const result=await research([{role:"user",text:"الشاملة استقصي جميع ضيع قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي"}],
         settings,[library],async(s,m,n,a)=>{
@@ -349,8 +356,28 @@ test("Arabic survey completes split pages, counts repeated occurrences and rejec
     assert.equal(result.toolCalls.length,3);
 });
 test("frequency request separates a shorter discovery phrase from exact occurrences",async t=>{
-    mockModel(t,[{type:"answer",text:"تحليل"}]);
+    mockModel(t,[surveyPlan,{type:"answer",text:"تحليل"}]);
     const result=await research([{role:"user",text:"كم مرة وردت قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي؟"}],settings,[library],surveyStub([]));
     assert.match(result.answer,/5، وعدد الصفحات المطابقة 5/);
     assert.match(result.answer,/للمراجعة 1/);
+});
+
+test("original question and live tools reach the planner; empty OCR triggers new terms without resending the instructions",async t=>{
+    const log=[];
+    mockModel(t,[plan({...book,book:"الغاية",author:"السروجي",mode:"meaning",variants:[],routes:{internet_archive:"ia_get_text"}}),
+        plan({variants:["بناء الأقوى على الأضعف","بناء الأقوى على الأضعف",book.query]})]);
+    await research([archiveQuestion],{model:"luna"},[bookServers[1]],archiveStub(log,3));
+    const input=JSON.parse(JSON.parse(global.fetch.mock.calls[0].arguments[1].body).messages.at(-1).content);
+    assert.equal(input.request,archiveQuestion.text);
+    assert.ok(input.context.tools.internet_archive.includes("ia_get_text"));
+    const terms=log.filter(([n])=>n==="ia_get_text").map(([,a])=>a.find);
+    assert.deepEqual(terms,[book.query,book.query,book.query,...Array(3).fill("بناء الأقوى على الأضعف")]);
+    assert.equal(log.filter(([n])=>n==="ia_search_items").length,1);
+    assert.ok(!log.some(([n])=>n==="ia_search_book"));
+});
+test("invalid plans cannot leak unapproved context or fall back to raw instructions",async t=>{
+    const log=[];
+    mockModel(t,[plan({query:"بيانات خاصة"}),{type:"answer",text:"invalid"}]);
+    await assert.rejects(research(messages,{...settings,originalRequest:"بيانات خاصة"},[library],libraryStub(log)),/خطة البحث/);
+    assert.equal(log.length,0);
 });
