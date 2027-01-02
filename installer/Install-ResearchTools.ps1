@@ -38,14 +38,83 @@ function Test-PathWithin([string]$Candidate,[string]$Directory) {
     } catch { return $false }
 }
 
+function Test-OldLauncher([string]$Command,[string[]]$Paths) {
+    $line = [Environment]::ExpandEnvironmentVariables($Command).Trim()
+    $hostPattern = '(?:[wc]script(?:\.exe)?|' + [regex]::Escape($env:WINDIR) + '\\(?:System32|SysWOW64)\\[wc]script\.exe)'
+    $line = $line -replace ('^"?' + $hostPattern + '"?\s+(?:(?://(?:B|NoLogo|E:VBScript))\s+)*'),''
+    foreach ($path in $Paths) {
+        if ($line -ieq $path -or $line -ieq ('"' + $path + '"')) { return $true }
+    }
+    return $false
+}
+
+function Remove-OldStartup([string[]]$Paths,[string]$Startup,[string[]]$Keys,[object[]]$Tasks) {
+    $archive = Join-Path $Backup ('Startup-' + [guid]::NewGuid().ToString('N'))
+    $index = 0
+    foreach ($key in $Keys) {
+        if (!(Test-Path -LiteralPath $key)) { continue }
+        $reg = Get-Item -LiteralPath $key
+        foreach ($name in $reg.GetValueNames()) {
+            if (!$name) { continue }
+            $raw = $reg.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($raw -isnot [string] -or !(Test-OldLauncher $raw $Paths)) { continue }
+            New-Item -ItemType Directory -Path $archive -Force | Out-Null
+            $index++
+            [pscustomobject]@{Key=$key;Name=$name;Value=$raw;Kind=$reg.GetValueKind($name).ToString()} |
+                Export-Clixml -LiteralPath (Join-Path $archive "run-$index.xml")
+            $writer = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($reg.Name.Substring('HKEY_CURRENT_USER\'.Length),$true)
+            try {
+                if ($writer.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq $raw) {
+                    $writer.DeleteValue($name)
+                    Log "Removed old launcher: $key\$name"
+                }
+            } finally { $writer.Dispose() }
+        }
+    }
+    if ($Startup -and (Test-Path -LiteralPath $Startup)) {
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($file in Get-ChildItem -LiteralPath $Startup -File -Filter '*.lnk' -Force) {
+            try {
+                $link = $shell.CreateShortcut($file.FullName)
+                $command = '"' + $link.TargetPath + '" ' + $link.Arguments
+                if (Test-OldLauncher $command $Paths) {
+                    New-Item -ItemType Directory -Path $archive -Force | Out-Null
+                    Move-Item -LiteralPath $file.FullName -Destination $archive
+                    Log "Archived old shortcut: $($file.Name)"
+                }
+            } catch { Log ('Startup shortcut: ' + $_.Exception.Message) }
+        }
+    }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    foreach ($task in $Tasks) {
+        if ($task.Principal.UserId -notin @($identity.Name,$identity.User.Value,$env:USERNAME)) { continue }
+        $actions = @($task.Actions)
+        if (!$actions.Count) { continue }
+        $other = @($actions | Where-Object {
+            !(Test-OldLauncher ('"' + ([string]$_.Execute).Trim('"') + '" ' + $_.Arguments) $Paths)
+        })
+        if ($other.Count) { continue }
+        New-Item -ItemType Directory -Path $archive -Force | Out-Null
+        $index++
+        Export-ScheduledTask -InputObject $task | Set-Content -LiteralPath (Join-Path $archive "task-$index.xml") -Encoding Unicode
+        Unregister-ScheduledTask -InputObject $task -Confirm:$false
+        Log "Removed old launcher task: $($task.TaskPath)$($task.TaskName)"
+    }
+}
+
 function Remove-LegacyLocalMcpServices {
     $legacyLaunchers = @(
         (Join-Path $Root 'ResearchTools-Launcher.vbs'),
         (Join-Path $DuckRuntime 'ResearchTools-Launcher.vbs')
     )
-    foreach ($taskName in @($LegacyTaskName,$ProviderTaskName)) {
-        try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch { Log $_.Exception.Message }
-        try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch { Log $_.Exception.Message }
+    $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+              'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
+              'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')
+    $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue)
+    Remove-OldStartup $legacyLaunchers ([Environment]::GetFolderPath('Startup')) $keys $tasks
+    foreach ($taskName in @($ProviderTaskName)) {
+        try { Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue } catch { Log $_.Exception.Message }
+        try { Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue } catch { Log $_.Exception.Message }
     }
 
     $stopped = 0

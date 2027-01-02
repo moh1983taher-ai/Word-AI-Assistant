@@ -163,3 +163,60 @@ test("explicit Shamela book request skips planning and avoids duplicate broad ev
         mockModel(t,[{type:"answer",text:"نتيجة"}]);
     }
 });
+
+const bookServers=[
+    {...servers[0],tools:["list_books","search","get_page"]},
+    {...servers[2],tools:["ia_search_items","ia_get_item","ia_get_text"]}
+];
+const bookRequest=[{text:"ابحث عن قاعدة بناء القوي على الضعيف في كتاب المبسوط للسرخسي"}];
+function bookStub(calls,data){
+    return async(s,m,n,args)=>{
+        if(m==="tools/list"){
+            const names=s.id==="internet_archive"?[...s.tools,"ia_search_book"]:s.tools;
+            return {tools:names.map(name=>({name,inputSchema:{properties:Object.fromEntries(
+                "q per_page file_id book_id page_number max_chars offset identifier query mediatype rows max_documents max_matches format max_files file find".split(" ").map(k=>[k,{}]))}}))};
+        }
+        if(m!=="tools/call")return stub(calls)(s,m);
+        calls.push([n,args]);
+        if(!data[n])throw Error("MCP HTTP 400");
+        return {structuredContent:data[n]};
+    };
+}
+const records={
+    list_books:{books:[{id:2,title:"المبسوط",author:{name:"آخر"}},{id:9932,title:"المبسوط",author:{name:"السرخسي شمس الدين"}}]},
+    search:{results:[{file_id:23982,page_number:125,book:{id:9932}}]},
+    get_page:{page:{page_number:125,file_id:23982},text:{content:"نص من الجامع"}},
+    ia_search_items:{items:[{identifier:"other",title:"المبسوط"},{identifier:"hanafi_07",title:"المبسوط - شمس الدين السرخسي"}]},
+    ia_search_book:{matches:[{pages:[{visual_text:"نص مصور",visual_page_number:"218"}]}]}
+};
+test("named search resolves author, opens Aljam3 page and searches Archive volumes",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    await research(bookRequest,{...settings,approvedQuery:false},bookServers,bookStub(calls,records));
+    const args=Object.fromEntries(calls);
+    assert.equal(args.search.book_id,9932);
+    assert.equal(args.get_page.file_id,23982);
+    assert.equal(args.get_page.page_number,125);
+    assert.equal(args.ia_search_items.query,"المبسوط السرخسي");
+    assert.equal(args.ia_search_book.identifier,"hanafi_07");
+    assert.equal(args.ia_search_book.query,"بناء القوي على الضعيف");
+    const payload=global.fetch.mock.calls[0].arguments[1].body;
+    assert.match(payload,/نص مصور/);
+    assert.match(payload,/نص من الجامع/);
+});
+test("older reader falls back to actual DjVuTXT file and flags OCR",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    const data={...records,ia_search_book:null,ia_get_item:{files:[{name:"02_djvu.txt",format:"DjVuTXT"}]},ia_get_text:{text:"نص"}};
+    const result=await research(bookRequest,settings,[bookServers[1]],bookStub(calls,data));
+    assert.equal(calls.at(-1)[1].file,"02_djvu.txt");
+    assert.equal(calls.at(-1)[1].find,"بناء القوي على الضعيف");
+    assert.match(result.answer,/استكشافية/);
+});
+test("do not select an identically titled book by the wrong author",async t=>{
+    const calls=[];
+    mockModel(t,[{type:"answer",text:"نتيجة"}]);
+    const result=await research(bookRequest,settings,[bookServers[0]],bookStub(calls,{list_books:{books:records.list_books.books.slice(0,1)}}));
+    assert.equal(calls.length,1);
+    assert.match(result.answer,/لم يتأكد/);
+});
