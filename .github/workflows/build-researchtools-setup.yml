@@ -162,7 +162,7 @@ jobs:
           $tag = 'researchtools-setup-v1.4.0'
           $title = 'ResearchTools Cloud MCP Setup v1.4.0'
           $notes = @'
-          يدعم البحث في الجامع والشاملة وأرشيف الإنترنت عبر DuckAI باستخدام قارئ محلي للقراءة فقط يعمل تلقائيًا مع محرك Duck2API المثبت مسبقًا. يبقى البحث السحابي مع Gemini وGroq متاحًا.
+          يحافظ على محرك Duck2API المثبت مسبقًا دون قارئ مصادر محلي. يبقى البحث السحابي مع Gemini وGroq متاحًا.
           لا يغيّر هذا الإصدار ملفات التطوير في C:\Word AI Assistant v2.
           '@
           Set-Content -LiteralPath 'release-notes.txt' -Value $notes -Encoding UTF8
