@@ -3,7 +3,7 @@
   if (window.__researchToolsChatGptHandoff) return;
   window.__researchToolsChatGptHandoff = true;
 
-  const CONNECTOR_BUILD = "2026.12.07.192";
+  const CONNECTOR_BUILD = "2027.01.02.193";
   console.info("Research Tools ChatGPT connector build", CONNECTOR_BUILD);
 
   const COMPOSER_SELECTORS = [
@@ -39,7 +39,7 @@
     'main article',
     'main [role="article"]'
   ];
-  const RESPONSE_TIMEOUT_MS = 360000;
+  const RESPONSE_TIMEOUT_MS = 900000;
   // New Word conversations are opened inside the researcher's dedicated ChatGPT project.
   const WORD_ASSISTANT_PROJECT_URL = "https://chatgpt.com/g/g-p-6b11965f8ef08191b04fd62fae494acb/project";
   let busy = false;
@@ -578,7 +578,10 @@
         const node = allMessages[i];
         if (node.getAttribute("data-message-author-role") === "user") return null;
         if (node.getAttribute("data-message-author-role") !== "assistant" || hasReasoningUiMarker(node)) continue;
-        const text = readAssistantText(node);
+        const bodies = Array.from(node.querySelectorAll('.markdown, [data-testid="assistant-message-content"]')).filter(body => isVisible(body) && !hasReasoningUiMarker(body));
+        const body = bodies.filter(item => !bodies.some(other => other !== item && other.contains(item))).pop();
+        if (!body) continue;
+        const text = readAssistantText(body);
         if (text) return { node, text };
       }
     }
@@ -592,6 +595,7 @@
     const normalizedPrompt = String(expectedPrompt || "").replace(/\s+/g, " ").trim();
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
       const node = nodes[i];
+      if (!hasAnswerActions(node)) continue;
       const text = readAssistantText(node);
       const normalizedText = text.replace(/\s+/g, " ").trim();
       if (normalizedPrompt &&
@@ -684,7 +688,10 @@
           return;
         }
 
-        if (!latest || hasReasoningUiMarker(latest.node)) return;
+        if (!latest || hasReasoningUiMarker(latest.node) || !hasAnswerActions(latest.node)) {
+          stableSince = 0;
+          return;
+        }
 
         if (!captureNoticeShown) {
           captureNoticeShown = true;
@@ -702,8 +709,7 @@
         const stableFor = Date.now() - stableSince;
         // A visible stop/streaming signal must disappear before the answer
         // can be accepted. Fast responses use a longer fallback quiet window.
-        const requiredQuietMs = hasAnswerActions(latest.node) ? 750 :
-          generationObserved ? 2200 : 9000;
+        const requiredQuietMs = 5000;
         if (stableFor >= requiredQuietMs) {
           const answer = latest.text.trim();
           if (answer) {
