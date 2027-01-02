@@ -322,7 +322,7 @@ assert.match(source, /resultCallId !== callId/);
 assert.match(source, /function validateResearchResult[\s\S]*?allowedServers\.length > 0[\s\S]*?toolCalls\.length === 0/);
 assert.match(
   source,
-  /const history = bridge\.getMessages\(chatId\)[\s\S]*?callCloudResearch\(history, settings, cloudServerIds\)/,
+  /const history = bridge\.getMessages\(chatId\)[\s\S]*?callCloudResearch\(history, settings, cloudServerIds, chatId\)/,
   "MCP must use the active ordinary chat history and call the cloud provider directly."
 );
 assert.doesNotMatch(
@@ -533,8 +533,8 @@ assert.deepEqual(
   Object.assign({}, thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash-lite")),
   { thinking_level: "medium" }
 );
-assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.6-flash"), null);
-assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash"), null);
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.6-flash").thinking_level, "high");
+assert.equal(thinkingConfigContext.__getGeminiGenerationConfig("gemini-3.5-flash").thinking_level, "high");
 
 assert.equal(
   responseHelpers.isGeminiOverloadError(new Error("service_unavailable: high demand")),
@@ -590,3 +590,19 @@ assert.equal(responseHelpers.isGeminiOverloadError(new Error("429 RESOURCE_EXHAU
   console.error(error);
   process.exitCode = 1;
 });
+
+// Gemini review must reuse the official interaction and preserve the original evidence.
+assert.match(source, /previous_interaction_id: interaction\.id/);
+assert.match(source, /toolCalls = toolCalls\.concat\(extractGeminiToolCalls\(reviewed, selectedServerIds\)\)/);
+assert.match(source, /evidence: results\.find/);
+assert.match(source, /تعذر استكمال مراجعة الأدلة/);
+
+assert.match(source, /geminiSessions\.get\(chatId\)/);
+assert.match(source, /requestBody\.previous_interaction_id = session\.id/);
+assert.match(source, /session\.scope === scope/);
+assert.match(source, /session\.historyLength \+ 2 === messages\.length/);
+
+const fullGeminiPrompt = buildResearchInput([{role:"user",text:veryLongLatestQuestion}], ["shamela"], "gemini-3.5-flash");
+assert.ok(fullGeminiPrompt.includes(veryLongLatestQuestion));
+assert.equal(streamedCalls[0].arguments.query, "الفقه");
+assert.equal(streamedCalls[0].evidence.result[0].text, "نتيجة البحث");
